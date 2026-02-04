@@ -12,7 +12,7 @@ import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
-import { LayoutDashboard, Sparkles, CheckCircle, XCircle, UserX, MoreVertical } from 'lucide-vue-next'
+import { LayoutDashboard, Sparkles, CheckCircle, XCircle, UserX } from 'lucide-vue-next'
 import TimelineWidget from '@/components/TimelineWidget.vue'
 
 const route = useRoute()
@@ -36,9 +36,6 @@ const fetchAppointments = async () => {
     isLoading.value = true
     const dateStr = selectedDate.value.toString()
     appointments.value = await api.get(`/appointments/?date=${dateStr}`)
-    // Simulation for markers (In production, this should be a real separate call)
-    // We are just simulating having data for the current day + some random ones for UI demo
-    // The real implementation requires backend support for "monthly summary"
   } catch (error) {
     console.error('Failed to fetch appointments:', error)
   } finally {
@@ -46,8 +43,6 @@ const fetchAppointments = async () => {
   }
 }
 
-// Mock data for calendar dots (to be replaced by real API)
-// Real data for calendar dots - now storing appointment details
 const appointmentMarkers = ref<Record<string, Array<{status: string}>>>({})
 
 const getStatusColor = (status: string) => {
@@ -67,7 +62,6 @@ const fetchMonthAppointments = async () => {
         const year = date.year
         const month = date.month
         
-        // Calculate start and end of month
         const start_date = `${year}-${String(month).padStart(2, '0')}-01`
         const lastDay = new Date(year, month, 0).getDate() 
         const end_date = `${year}-${String(month).padStart(2, '0')}-${lastDay}`
@@ -76,7 +70,6 @@ const fetchMonthAppointments = async () => {
         
         const map: Record<string, Array<{status: string}>> = {}
         data.forEach((app: any) => {
-             // start_time is "YYYY-MM-DDTHH:MM:SS"
              const d = app.start_time.split('T')[0]
              if (!map[d]) map[d] = []
              map[d].push({ status: app.status })
@@ -132,13 +125,17 @@ const handleCreateAppointment = async () => {
   }
 }
 
+const updatingId = ref<string | null>(null)
 const handleUpdateStatus = async (appointmentId: string, newStatus: string) => {
   try {
+    updatingId.value = appointmentId
     await api.patch(`/appointments/${appointmentId}`, null, { params: { status: newStatus } })
     await fetchAppointments()
     await fetchMonthAppointments()
   } catch (error) {
     console.error('Failed to update appointment status:', error)
+  } finally {
+    updatingId.value = null
   }
 }
 
@@ -168,7 +165,6 @@ onMounted(() => {
 
 watch(selectedDate, (newDate, oldDate) => {
     fetchAppointments()
-    // Optimisation: only fetch month if month actually changed
     if (!oldDate || newDate.month !== oldDate.month || newDate.year !== oldDate.year) {
         fetchMonthAppointments()
     }
@@ -236,7 +232,6 @@ watch(selectedDate, (newDate, oldDate) => {
           <Calendar v-model="selectedDate" class="rounded-3xl border-none p-0 mx-auto bg-transparent">
              <template #day-content="{ date }">
                 <div v-if="hasAppointments(date)" class="absolute inset-0 pointer-events-none z-20 overflow-visible">
-                   <!-- Circular Halo of indicators around the date number -->
                    <div 
                      v-for="(appointment, idx) in getAppointmentsForDate(date).slice(0, 8)" 
                      :key="idx"
@@ -285,17 +280,10 @@ watch(selectedDate, (newDate, oldDate) => {
              <p class="text-slate-400 text-sm">Nenhum compromisso para hoje.</p>
           </div>
           <div v-else class="flex flex-col relative px-8 py-8">
-            <!-- Timeline -->
             <div v-for="(app, index) in appointments" :key="app.id" class="relative pl-12 pb-10 last:pb-0 group">
-               <!-- Timeline Line -->
                <div v-if="index !== appointments.length - 1" class="timeline-line group-hover:bg-slate-200 transition-colors"></div>
-               <!-- Timeline Dot -->
                <div class="timeline-dot bg-slate-900 group-hover:scale-125 transition-transform duration-300 shadow-sm"></div>
-               
-               <!-- Time -->
                <div class="absolute left-0 top-1.5 w-12 text-sm font-bold text-slate-900">{{ formatTime(app.start_time) }}</div>
-               
-               <!-- Content Card -->
                <div class="bg-white/40 border border-white/40 p-5 rounded-[1.5rem] shadow-sm hover:shadow-md hover:bg-white/60 transition-all cursor-pointer group-hover:translate-x-1 duration-300 relative overflow-hidden">
                  <div class="absolute top-0 right-0 w-16 h-16 bg-gradient-to-br from-slate-100/20 to-transparent rounded-bl-[2rem] pointer-events-none"></div>
                  <div class="flex justify-between items-start">
@@ -313,37 +301,42 @@ watch(selectedDate, (newDate, oldDate) => {
                        </div>
                      </div>
                    </div>
-                   <div class="flex items-center gap-1">
-                     <Button 
-                       v-if="app.status.toLowerCase() !== 'pago'"
-                       variant="ghost" 
-                       size="icon" 
-                       class="rounded-full text-emerald-500 hover:bg-emerald-50"
-                       title="Marcar como Pago"
-                       @click="handleUpdateStatus(app.id, 'Pago')"
-                     >
-                       <CheckCircle class="w-4 h-4" />
-                     </Button>
-                     <Button 
-                       v-if="app.status.toLowerCase() !== 'faltou' && app.status.toLowerCase() !== 'pago'"
-                       variant="ghost" 
-                       size="icon" 
-                       class="rounded-full text-amber-500 hover:bg-amber-50"
-                       title="Paciente Faltou"
-                       @click="handleUpdateStatus(app.id, 'Faltou')"
-                     >
-                       <UserX class="w-4 h-4" />
-                     </Button>
-                     <Button 
-                       v-if="app.status.toLowerCase() !== 'cancelado' && app.status.toLowerCase() !== 'pago'"
-                       variant="ghost" 
-                       size="icon" 
-                       class="rounded-full text-red-400 hover:bg-red-50"
-                       title="Cancelar"
-                       @click="handleUpdateStatus(app.id, 'Cancelado')"
-                     >
-                       <XCircle class="w-4 h-4" />
-                     </Button>
+                   <div class="flex items-center gap-1 min-w-[124px] justify-end">
+                      <div v-if="updatingId === app.id" class="px-4">
+                        <Spinner class="w-4 h-4 text-slate-400" />
+                      </div>
+                      <template v-else>
+                        <Button 
+                          v-if="app.status.toLowerCase() !== 'pago'"
+                          variant="ghost" 
+                          size="icon" 
+                          class="rounded-full text-emerald-500 hover:bg-emerald-50"
+                          title="Marcar como Pago"
+                          @click.stop="handleUpdateStatus(app.id, 'Pago')"
+                        >
+                          <CheckCircle class="w-4 h-4" />
+                        </Button>
+                        <Button 
+                          v-if="app.status.toLowerCase() !== 'faltou' && app.status.toLowerCase() !== 'pago'"
+                          variant="ghost" 
+                          size="icon" 
+                          class="rounded-full text-amber-500 hover:bg-amber-50"
+                          title="Paciente Faltou"
+                          @click.stop="handleUpdateStatus(app.id, 'Faltou')"
+                        >
+                          <UserX class="w-4 h-4" />
+                        </Button>
+                        <Button 
+                          v-if="app.status.toLowerCase() !== 'cancelado' && app.status.toLowerCase() !== 'pago'"
+                          variant="ghost" 
+                          size="icon" 
+                          class="rounded-full text-red-400 hover:bg-red-50"
+                          title="Cancelar"
+                          @click.stop="handleUpdateStatus(app.id, 'Cancelado')"
+                        >
+                          <XCircle class="w-4 h-4" />
+                        </Button>
+                      </template>
                    </div>
                  </div>
                  <p v-if="app.notes" class="mt-4 text-sm text-slate-500 pl-16">{{ app.notes }}</p>
@@ -362,9 +355,8 @@ watch(selectedDate, (newDate, oldDate) => {
 </template>
 
 <style scoped>
-/* Fix for Calendar Cell Size consistency and layout */
 :deep([data-slot="calendar-cell-trigger"]) {
-  width: 2.75rem !important; /* ~44px */
+  width: 2.75rem !important;
   height: 2.75rem !important;
   font-size: 0.95rem;
   position: relative;

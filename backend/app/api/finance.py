@@ -1,7 +1,11 @@
 from fastapi import APIRouter, HTTPException, Depends
 from app.services.firebase import firebase_service
 from app.services.auth import get_psychologist_id
-from app.models.schemas import FinancialRecord, RecurringExpense, Patient, Appointment, FinancialRecordType, RecurringExpenseType
+from app.models.schemas import (
+    FinancialRecord, RecurringExpense, Patient, Appointment, 
+    FinancialRecordType, RecurringExpenseType,
+    RecurringExpenseCreate, FinancialRecordCreate
+)
 from typing import List, Dict, Optional
 from datetime import datetime, timedelta
 import calendar
@@ -13,110 +17,113 @@ async def get_dashboard(psychologist_id: str = Depends(get_psychologist_id)):
     """
     Calculates financial history and forecast for the current month.
     """
-    now = datetime.utcnow()
-    year = now.year
-    month = now.month
-    
-    # Get last day of month
-    _, last_day = calendar.monthrange(year, month)
-    start_of_month = datetime(year, month, 1)
-    end_of_month = datetime(year, month, last_day, 23, 59, 59)
-
-    # 1. Fetch History (Realized) - Records within the current month
-    filters = [
-        ("psychologist_id", "==", psychologist_id),
-        ("date", ">=", start_of_month),
-        ("date", "<=", end_of_month)
-    ]
-    records = firebase_service.list("financial_records", FinancialRecord, filters=filters)
-    
-    total_realized_revenue = sum(r.amount for r in records if r.type == FinancialRecordType.REVENUE)
-    total_realized_expense = sum(r.amount for r in records if r.type == FinancialRecordType.EXPENSE)
-
-    # 2. Fetch Patients for Forecast
-    patient_filters = [("psychologist_id", "==", psychologist_id)]
-    patients = firebase_service.list("patients", Patient, filters=patient_filters)
-    
-    # 3. Calculate Forecasted Revenue
-    # We look at future appointments or recurring patterns
-    # For now, let's use the recurrence pattern in the Patient model to estimate
-    forecasted_revenue = 0.0
-    
-    for p in patients:
-        # Prioritize monthly value if set, otherwise use per-session recurrence logic
-        if p.value_per_month and p.value_per_month > 0:
-            forecasted_revenue += p.value_per_month
-        elif p.value_per_session and p.value_per_session > 0:
-            # Simple estimation: Semanal = ~4 sessions, Quinzenal = 2, Mensal = 1
-            multiplier = 4 if p.recurrence == "Semanal" else (2 if p.recurrence == "Quinzenal" else 1)
-            
-            # Check discharge date
-            if p.discharge_date:
-                try:
-                    dd = datetime.fromisoformat(p.discharge_date)
-                    if dd < start_of_month:
-                        continue # Already discharged
-                    elif dd < end_of_month:
-                        # Partial month - just a primitive check for now
-                        multiplier = multiplier // 2 # Rough estimate
-                except ValueError:
-                    pass
-            
-            forecasted_revenue += (p.value_per_session * multiplier)
-
-    # 4. Calculate Forecasted Expenses
-    expense_filters = [("psychologist_id", "==", psychologist_id)]
-    recurring_expenses = firebase_service.list("recurring_expenses", RecurringExpense, filters=expense_filters)
-    
-    forecasted_expense = 0.0
-    for re in recurring_expenses:
-        if re.type == RecurringExpenseType.FIXED:
-            forecasted_expense += re.amount
-        elif re.type == RecurringExpenseType.PERCENTAGE and re.percentage:
-            # Percentage based on forecasted revenue
-            forecasted_expense += (forecasted_revenue * (re.percentage / 100))
-
-    # 5. Trend Data (Last 6 Months)
-    trend = []
-    for i in range(5, -1, -1):
-        target_date = now - timedelta(days=30 * i)
-        t_year = target_date.year
-        t_month = target_date.month
-        _, t_last_day = calendar.monthrange(t_year, t_month)
+    try:
+        now = datetime.utcnow()
+        year = now.year
+        month = now.month
         
-        t_start = datetime(t_year, t_month, 1)
-        t_end = datetime(t_year, t_month, t_last_day, 23, 59, 59)
-        
-        t_filters = [
+        # Get last day of month
+        _, last_day = calendar.monthrange(year, month)
+        start_of_month = datetime(year, month, 1)
+        end_of_month = datetime(year, month, last_day, 23, 59, 59)
+
+        # 1. Fetch all records for the last 6 months
+        six_months_ago = now.replace(day=1) - timedelta(days=180)
+        all_filters = [
             ("psychologist_id", "==", psychologist_id),
-            ("date", ">=", t_start),
-            ("date", "<=", t_end)
+            ("date", ">=", six_months_ago)
         ]
-        t_records = firebase_service.list("financial_records", FinancialRecord, filters=t_filters)
         
-        t_revenue = sum(r.amount for r in t_records if r.type == FinancialRecordType.REVENUE)
-        t_expense = sum(r.amount for r in t_records if r.type == FinancialRecordType.EXPENSE)
+        all_records = firebase_service.list("financial_records", FinancialRecord, filters=all_filters)
         
-        trend.append({
-            "month": calendar.month_name[t_month][:3],
-            "revenue": t_revenue,
-            "expense": t_expense
-        })
+        # Ensure all records have valid datetime objects for sorting/filtering
+        valid_records = []
+        for r in all_records:
+            if isinstance(r.date, str):
+                try:
+                    r.date = datetime.fromisoformat(r.date.replace("Z", "+00:00"))
+                except:
+                    continue
+            valid_records.append(r)
+        
+        all_records = valid_records
 
-    return {
-        "realized": {
-            "revenue": total_realized_revenue,
-            "expense": total_realized_expense,
-            "balance": total_realized_revenue - total_realized_expense
-        },
-        "forecast": {
-            "revenue": forecasted_revenue,
-            "expense": forecasted_expense,
-            "balance": forecasted_revenue - forecasted_expense
-        },
-        "records": records,
-        "trend": trend
-    }
+        # 2. Calculate Realized for current month
+        records = [r for r in all_records if start_of_month <= r.date <= end_of_month]
+        total_realized_revenue = sum(r.amount for r in records if r.type == FinancialRecordType.REVENUE)
+        total_realized_expense = sum(r.amount for r in records if r.type == FinancialRecordType.EXPENSE)
+
+        # 3. Fetch Patients for Forecast
+        patient_filters = [("psychologist_id", "==", psychologist_id)]
+        patients = firebase_service.list("patients", Patient, filters=patient_filters)
+        
+        forecasted_revenue = 0.0
+        for p in patients:
+            # Per user feedback: monthly package is a fixed price
+            if p.payment_modality == "pacote_mensal" and p.value_per_month:
+                forecasted_revenue += p.value_per_month
+            elif p.value_per_month and p.value_per_month > 0:
+                forecasted_revenue += p.value_per_month
+            elif p.value_per_session and p.value_per_session > 0:
+                multiplier = 4 if p.recurrence == "Semanal" else (2 if p.recurrence == "Quinzenal" else 1)
+                forecasted_revenue += (p.value_per_session * multiplier)
+
+        # 4. Calculate Forecasted Expenses
+        expense_filters = [("psychologist_id", "==", psychologist_id)]
+        recurring_expenses = firebase_service.list("recurring_expenses", RecurringExpense, filters=expense_filters)
+        
+        forecasted_expense = 0.0
+        for re in recurring_expenses:
+            if re.type == RecurringExpenseType.FIXED:
+                forecasted_expense += re.amount
+            elif re.type == RecurringExpenseType.PERCENTAGE and re.percentage:
+                forecasted_expense += (forecasted_revenue * (re.percentage / 100))
+
+        # 5. Trend Data (Last 6 Months)
+        trend = []
+        for i in range(5, -1, -1):
+            target_date = now - timedelta(days=30 * i)
+            t_year = target_date.year
+            t_month = target_date.month
+            _, t_last_day = calendar.monthrange(t_year, t_month)
+            
+            t_start = datetime(t_year, t_month, 1)
+            t_end = datetime(t_year, t_month, t_last_day, 23, 59, 59)
+            
+            t_records = [r for r in all_records if t_start <= r.date <= t_end]
+            
+            t_revenue = sum(r.amount for r in t_records if r.type == FinancialRecordType.REVENUE)
+            t_expense = sum(r.amount for r in t_records if r.type == FinancialRecordType.EXPENSE)
+            
+            trend.append({
+                "month": calendar.month_name[t_month][:3],
+                "revenue": t_revenue,
+                "expense": t_expense
+            })
+
+        return {
+            "realized": {
+                "revenue": total_realized_revenue,
+                "expense": total_realized_expense,
+                "balance": total_realized_revenue - total_realized_expense
+            },
+            "forecast": {
+                "revenue": forecasted_revenue,
+                "expense": forecasted_expense,
+                "balance": forecasted_revenue - forecasted_expense
+            },
+            "records": sorted(records, key=lambda x: x.date, reverse=True),
+            "trend": trend
+        }
+    except Exception as e:
+        print(f"Error in get_dashboard: {str(e)}")
+        # Return a safe empty state instead of crashing
+        return {
+            "realized": {"revenue": 0, "expense": 0, "balance": 0},
+            "forecast": {"revenue": 0, "expense": 0, "balance": 0},
+            "records": [],
+            "trend": []
+        }
 
 @router.get("/records", response_model=List[FinancialRecord])
 async def list_records(patient_id: Optional[str] = None, psychologist_id: str = Depends(get_psychologist_id)):
@@ -126,9 +133,16 @@ async def list_records(patient_id: Optional[str] = None, psychologist_id: str = 
     return firebase_service.list("financial_records", FinancialRecord, filters=filters)
 
 @router.post("/records", response_model=str)
-async def create_record(record_in: FinancialRecord, psychologist_id: str = Depends(get_psychologist_id)):
-    record_in.psychologist_id = psychologist_id
-    return firebase_service.create("financial_records", record_in)
+async def create_record(record_in: FinancialRecordCreate, psychologist_id: str = Depends(get_psychologist_id)):
+    record = FinancialRecord(
+        psychologist_id=psychologist_id,
+        patient_id=record_in.patient_id,
+        amount=record_in.amount,
+        description=record_in.description,
+        date=record_in.date or datetime.utcnow(),
+        type=record_in.type
+    )
+    return firebase_service.create("financial_records", record)
 
 @router.put("/records/{record_id}", response_model=bool)
 async def update_record(record_id: str, record_in: FinancialRecord, psychologist_id: str = Depends(get_psychologist_id)):
@@ -153,9 +167,15 @@ async def list_recurring_expenses(psychologist_id: str = Depends(get_psychologis
     return firebase_service.list("recurring_expenses", RecurringExpense, filters=filters)
 
 @router.post("/recurring-expenses", response_model=str)
-async def create_recurring_expense(expense_in: RecurringExpense, psychologist_id: str = Depends(get_psychologist_id)):
-    expense_in.psychologist_id = psychologist_id
-    return firebase_service.create("recurring_expenses", expense_in)
+async def create_recurring_expense(expense_in: RecurringExpenseCreate, psychologist_id: str = Depends(get_psychologist_id)):
+    expense = RecurringExpense(
+        psychologist_id=psychologist_id,
+        description=expense_in.description,
+        amount=expense_in.amount,
+        type=expense_in.type,
+        percentage=expense_in.percentage
+    )
+    return firebase_service.create("recurring_expenses", expense)
 
 @router.put("/recurring-expenses/{expense_id}", response_model=bool)
 async def update_recurring_expense(expense_id: str, expense_in: RecurringExpense, psychologist_id: str = Depends(get_psychologist_id)):

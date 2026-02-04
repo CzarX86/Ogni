@@ -1,0 +1,13 @@
+{
+  "name": "psicosecretary-root",
+  "private": true,
+  "scripts": {
+    "dev": "NODE_OPTIONS='--max-old-space-size=2048' concurrently \"cd backend && source venv/bin/activate && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload\" \"cd frontend && pnpm dev\"",
+    "dev:emulator": "NODE_OPTIONS='--max-old-space-size=2048' concurrently \"export JAVA_OPTS='-Xms512m -Xmx1024m' && firebase emulators:start --import=./.firebase-data --export-on-exit=./.firebase-data\" \"cd backend && source venv/bin/activate && export FIRESTORE_EMULATOR_HOST='localhost:8080' && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload\" \"cd frontend && pnpm dev\"",
+    "dev:prod-db": "NODE_OPTIONS='--max-old-space-size=2048' concurrently \"cd backend && source venv/bin/activate && unset FIRESTORE_EMULATOR_HOST && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload\" \"cd frontend && pnpm dev --mode production-local\"",
+    "clean": "rm -rf .bash_history .python_history frontend/node_modules/.vite .firebase/hosting.*.cache *.log && lsof -ti:8000,5173,8080,9099,9199,4000,4400,4500,5001 | xargs kill -9 2>/dev/null || true"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

@@ -111,8 +111,9 @@ async def update_appointment_status(
 ):
     """
     Updates the status of an appointment.
-    If status is changed to 'Pago' (or similar localized/status equivalent), 
-    it automatically creates a financial record.
+    If status is changed to 'Pago':
+    - For per-session patients: creates a financial record
+    - For package patients: we don't automatically create a record (posthumous billing)
     """
     appointment = firebase_service.get("appointments", appointment_id, Appointment)
     if not appointment or appointment.psychologist_id != psychologist_id:
@@ -124,26 +125,34 @@ async def update_appointment_status(
     
     firebase_service.update("appointments", appointment_id, appointment)
     
-    # Automation: Create financial record if status is "Pago" (case insensitive check)
+    # Automation: Handle payment when status is "Pago"
     if status.lower() == "pago" and old_status.lower() != "pago":
-        # Check if record already exists to avoid duplicates
-        record_desc = f"Sessão: {appointment.patient_name or 'Paciente'}"
+        from app.models.schemas import PaymentModality, FinancialRecord, FinancialRecordType
+        patient = firebase_service.get("patients", appointment.patient_id, Patient)
         
-        # Determine amount: use appointment amount or patient value
-        amount = appointment.amount
-        if amount <= 0:
-            patient = firebase_service.get("patients", appointment.patient_id, Patient)
-            if patient:
-                amount = patient.value_per_session
-        
-        financial_record = FinancialRecord(
-            psychologist_id=psychologist_id,
-            patient_id=appointment.patient_id,
-            amount=amount,
-            description=record_desc,
-            date=datetime.utcnow(),
-            type=FinancialRecordType.REVENUE
-        )
-        firebase_service.create("financial_records", financial_record)
+        if patient:
+            # Check payment modality
+            if patient.payment_modality == PaymentModality.MONTHLY_PACKAGE:
+                # Monthly packages: the user handles billing manually or postponed
+                # We don't create individual records per session
+                pass
+            else:
+                # Per-session payment: create financial record
+                record_desc = f"Sessão: {appointment.patient_name or 'Paciente'}"
+                
+                # Determine amount: use appointment amount or patient value
+                amount = appointment.amount
+                if amount <= 0:
+                    amount = patient.value_per_session
+                
+                financial_record = FinancialRecord(
+                    psychologist_id=psychologist_id,
+                    patient_id=appointment.patient_id,
+                    amount=amount,
+                    description=record_desc,
+                    date=datetime.utcnow(),
+                    type=FinancialRecordType.REVENUE
+                )
+                firebase_service.create("financial_records", financial_record)
         
     return appointment

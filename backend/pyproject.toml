@@ -1,0 +1,23 @@
+[tool.poetry]
+name = "backend"
+version = "0.1.0"
+description = "RorschApp Backend"
+authors = ["CzarX86 <julio.cezar@outlook.com>"]
+readme = "README.md"
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.10"
+fastapi = "^0.109.0"
+uvicorn = "^0.27.0"
+agno = "^2.4.7"
+firebase-admin = "^6.4.0"
+pydantic = "^2.6.0"
+python-dotenv = "^1.0.0"
+email-validator = "^2.3.0"
+standard = "^1.0.3"
+openai = "^2.16.0"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

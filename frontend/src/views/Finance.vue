@@ -17,11 +17,23 @@ const recurringExpenses = ref<any[]>([])
 const pendingSessions = ref<any[]>([])
 const activeTab = ref('overview')
 
+const isSubmittingExpense = ref(false)
+const isSubmittingRecord = ref(false)
+const deletingId = ref<string | null>(null)
+const markingPaidId = ref<string | null>(null)
+
 const newExpense = ref({
   description: '',
   amount: 0,
   type: 'fixo',
   percentage: 0
+})
+
+const newRecord = ref({
+  description: '',
+  amount: 0,
+  type: 'receita',
+  date: new Date().toISOString().split('T')[0]
 })
 
 const fetchDashboard = async () => {
@@ -33,62 +45,91 @@ const fetchDashboard = async () => {
     // Fetch pending sessions (Completed but not Paid)
     const allAppointments = await api.get('/appointments/')
     
-    // Simplifying: any sessions not 'Pago' and in the past.
     const now = new Date()
     pendingSessions.value = allAppointments.filter((a: any) => {
       const isPast = new Date(a.start_time) < now
       return isPast && a.status.toLowerCase() !== 'pago' && a.status.toLowerCase() !== 'cancelado'
     })
-  } catch (error) {
+  } catch (error: any) {
     console.error('Failed to fetch finance data:', error)
+    if (error.message?.includes('401')) {
+      window.location.href = '/login'
+    }
   } finally {
     isLoading.value = false
   }
 }
 
 const addExpense = async () => {
+  if (!newExpense.value.description) return
   try {
+    isSubmittingExpense.value = true
     await api.post('/finance/recurring-expenses', newExpense.value)
     newExpense.value = { description: '', amount: 0, type: 'fixo', percentage: 0 }
-    fetchDashboard()
+    await fetchDashboard()
   } catch (error) {
      console.error('Failed to add expense:', error)
+  } finally {
+    isSubmittingExpense.value = false
+  }
+}
+
+const addRecord = async () => {
+  if (!newRecord.value.description) return
+  try {
+    isSubmittingRecord.value = true
+    await api.post('/finance/records', newRecord.value)
+    newRecord.value = { description: '', amount: 0, type: 'receita', date: new Date().toISOString().split('T')[0] }
+    await fetchDashboard()
+  } catch (error) {
+    console.error('Failed to add record:', error)
+  } finally {
+    isSubmittingRecord.value = false
   }
 }
 
 const deleteExpense = async (id: string) => {
   if (!confirm('Deseja excluir esta despesa recorrente?')) return
   try {
+    deletingId.value = id
     await api.delete(`/finance/recurring-expenses/${id}`)
-    fetchDashboard()
+    await fetchDashboard()
   } catch (error) {
     console.error('Failed to delete expense:', error)
+  } finally {
+    deletingId.value = null
   }
 }
 
 const deleteRecord = async (id: string) => {
   if (!confirm('Deseja excluir este lançamento?')) return
   try {
+    deletingId.value = id
     await api.delete(`/finance/records/${id}`)
-    fetchDashboard()
+    await fetchDashboard()
   } catch (error) {
     console.error('Failed to delete record:', error)
+  } finally {
+    deletingId.value = null
   }
 }
 
 const markAsPaid = async (appointmentId: string) => {
   try {
+    markingPaidId.value = appointmentId
     await api.patch(`/appointments/${appointmentId}`, null, { params: { status: 'Pago' } })
-    fetchDashboard()
+    await fetchDashboard()
   } catch (error) {
     console.error('Failed to mark as paid:', error)
+  } finally {
+    markingPaidId.value = null
   }
 }
 
 onMounted(fetchDashboard)
 
 const formatCurrency = (value: number) => {
-  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value)
+  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value ?? 0)
 }
 </script>
 
@@ -99,7 +140,7 @@ const formatCurrency = (value: number) => {
       <p class="text-slate-500 text-sm mt-1">Visão geral de faturamento e despesas mensais.</p>
     </header>
 
-    <div v-if="isLoading" class="flex justify-center py-20"><Spinner class="w-10 h-10 text-slate-900" /></div>
+    <div v-if="isLoading && !dashboardData" class="flex justify-center py-20"><Spinner class="w-10 h-10 text-slate-900" /></div>
 
     <div v-else>
       <Tabs v-model="activeTab" class="w-full">
@@ -112,7 +153,6 @@ const formatCurrency = (value: number) => {
         </TabsList>
 
         <TabsContent value="overview" class="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-          <!-- Summary Cards (Bento Style) -->
           <div v-if="dashboardData" class="grid grid-cols-1 md:grid-cols-2 gap-6 animate-fade-in-up delay-75">
             <Card class="rounded-[2.5rem] border-none shadow-sm glass bg-emerald-50/40 overflow-hidden hover:shadow-2xl transition-all duration-700">
               <CardHeader class="pb-2">
@@ -165,8 +205,8 @@ const formatCurrency = (value: number) => {
             </Card>
           </div>
 
-          <!-- Trend Chart (Simple CSS implementation) -->
-          <Card v-if="dashboardData && dashboardData.trend" class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden animate-fade-in-up delay-100">
+          <!-- Trend Chart -->
+          <Card v-if="dashboardData && dashboardData.trend" class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden animate-fade-in-up delay-100 mt-8">
             <CardHeader class="pb-2">
               <CardTitle class="text-xl font-bold text-slate-800">Tendência Financeira</CardTitle>
               <CardDescription class="text-slate-500">Histórico de receita e despesa nos últimos 6 meses.</CardDescription>
@@ -175,7 +215,6 @@ const formatCurrency = (value: number) => {
               <div class="flex items-end justify-between h-48 gap-4 px-4 overflow-x-auto custom-scrollbar">
                 <div v-for="item in dashboardData.trend" :key="item.month" class="flex-1 flex flex-col items-center gap-3 h-full justify-end min-w-[60px]">
                   <div class="flex gap-1 items-end h-full w-full justify-center">
-                    <!-- Revenue Bar -->
                     <div 
                       class="w-3 bg-emerald-400 rounded-t-lg transition-all duration-1000 hover:bg-emerald-500 relative group cursor-pointer"
                       :style="{ height: `${Math.min((item.revenue / (Math.max(...dashboardData.trend.map((t:any) => t.revenue + t.expense)) || 1)) * 100, 100)}%` }"
@@ -184,7 +223,6 @@ const formatCurrency = (value: number) => {
                         Rec: {{ formatCurrency(item.revenue) }}
                       </div>
                     </div>
-                    <!-- Expense Bar -->
                     <div 
                       class="w-3 bg-red-400 rounded-t-lg transition-all duration-1000 hover:bg-red-500 relative group cursor-pointer"
                       :style="{ height: `${Math.min((item.expense / (Math.max(...dashboardData.trend.map((t:any) => t.revenue + t.expense)) || 1)) * 100, 100)}%` }"
@@ -210,8 +248,11 @@ const formatCurrency = (value: number) => {
               <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end mb-10">
                 <div class="space-y-2"><Label class="ml-1 text-slate-500">Descrição</Label><Input v-model="newExpense.description" placeholder="Ex: Aluguel da Sala" /></div>
                 <div class="space-y-2"><Label class="ml-1 text-slate-500">Tipo</Label><Select v-model="newExpense.type"><SelectTrigger class="bg-white/40 border-none"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="fixo">Valor Fixo</SelectItem><SelectItem value="percentual">Percentual (%)</SelectItem></SelectContent></Select></div>
-                <div class="space-y-2"><Label class="ml-1 text-slate-500">{{ newExpense.type === 'fixo' ? 'Valor (R$)' : 'Porcentagem (%)' }}</Label><Input v-if="newExpense.type === 'fixo'" type="number" v-model="newExpense.amount" /><Input v-else type="number" v-model="newExpense.percentage" /></div>
-                <Button @click="addExpense" variant="neu" class="rounded-full bg-slate-900 text-white h-12 hover:scale-105 active:scale-95 transition-all duration-300 shadow-md">Adicionar</Button>
+                <div class="space-y-2"><Label class="ml-1 text-slate-500">{{ newExpense.type === 'fixo' ? 'Valor (R$)' : 'Porcentagem (%)' }}</Label><Input v-if="newExpense.type === 'fixo'" type="number" v-model.number="newExpense.amount" /><Input v-else type="number" v-model.number="newExpense.percentage" /></div>
+                <Button @click="addExpense" :disabled="isSubmittingExpense" variant="neu" class="rounded-full bg-slate-900 text-white h-12 hover:scale-105 active:scale-95 transition-all duration-300 shadow-md">
+                   <Spinner v-if="isSubmittingExpense" class="w-4 h-4 mr-2" />
+                   Adicionar
+                </Button>
               </div>
 
               <Separator class="opacity-20 my-8" />
@@ -231,7 +272,8 @@ const formatCurrency = (value: number) => {
                     <p class="font-black text-slate-900 text-lg">
                       {{ expense.type === 'fixo' ? formatCurrency(expense.amount) : `${expense.percentage}%` }}
                     </p>
-                    <Button variant="ghost" size="icon" @click="deleteExpense(expense.id)" class="text-slate-300 hover:text-red-500 rounded-full opacity-0 group-hover:opacity-100 transition-all">
+                    <div v-if="deletingId === expense.id" class="p-2"><Spinner class="w-4 h-4 text-slate-400" /></div>
+                    <Button v-else variant="ghost" size="icon" @click="deleteExpense(expense.id)" class="text-slate-300 hover:text-red-500 rounded-full opacity-0 group-hover:opacity-100 transition-all">
                       <Trash2 class="w-4 h-4" />
                     </Button>
                   </div>
@@ -241,9 +283,49 @@ const formatCurrency = (value: number) => {
             </CardContent>
           </Card>
 
-          <!-- History List -->
+          <!-- Manual Record Form -->
+          <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden animate-fade-in-up delay-175 mb-8">
+            <CardHeader class="pb-4">
+              <CardTitle class="text-xl font-bold text-slate-800">Novo Lançamento Manual</CardTitle>
+              <CardDescription class="text-slate-500">Adicione receitas ou despesas pontuais.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+                <div class="space-y-2">
+                  <Label class="ml-1 text-slate-500">Descrição</Label>
+                  <Input v-model="newRecord.description" placeholder="Ex: Venda de Livro" />
+                </div>
+                <div class="space-y-2">
+                  <Label class="ml-1 text-slate-500">Tipo</Label>
+                  <Select v-model="newRecord.type">
+                    <SelectTrigger class="bg-white/40 border-none">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="receita">Receita (+)</SelectItem>
+                      <SelectItem value="despesa">Despesa (-)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div class="space-y-2">
+                  <Label class="ml-1 text-slate-500">Valor (R$)</Label>
+                  <Input type="number" v-model.number="newRecord.amount" />
+                </div>
+                <Button @click="addRecord" :disabled="isSubmittingRecord" variant="neu" class="rounded-full bg-slate-900 text-white h-12 hover:scale-105 active:scale-95 transition-all duration-300 shadow-md">
+                   <Spinner v-if="isSubmittingRecord" class="w-4 h-4 mr-2" />
+                   Lançar
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          <!-- History -->
           <Card v-if="dashboardData" class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden animate-fade-in-up delay-200">
-            <CardHeader class="border-b border-slate-200/20 pb-6"><CardTitle class="text-xl font-bold text-slate-800">Últimos Lançamentos</CardTitle></CardHeader>
+            <CardHeader class="border-b border-slate-200/20 pb-6">
+              <div class="flex justify-between items-center">
+                <CardTitle class="text-xl font-bold text-slate-800">Últimos Lançamentos</CardTitle>
+              </div>
+            </CardHeader>
             <CardContent class="pt-6">
               <div class="flex flex-col gap-2">
                 <div v-for="record in dashboardData.records" :key="record.id" class="flex justify-between items-center p-4 rounded-2xl hover:bg-white/40 transition-all group">
@@ -260,7 +342,8 @@ const formatCurrency = (value: number) => {
                     <p :class="['text-lg font-black', record.type === 'receita' ? 'text-emerald-600' : 'text-red-600']">
                       {{ formatCurrency(record.amount) }}
                     </p>
-                    <Button variant="ghost" size="icon" @click="deleteRecord(record.id)" class="text-slate-300 hover:text-red-500 rounded-full opacity-0 group-hover:opacity-100 transition-all">
+                    <div v-if="deletingId === record.id" class="p-2"><Spinner class="w-4 h-4 text-slate-400" /></div>
+                    <Button v-else variant="ghost" size="icon" @click="deleteRecord(record.id)" class="text-slate-300 hover:text-red-500 rounded-full opacity-0 group-hover:opacity-100 transition-all">
                       <Trash2 class="w-4 h-4" />
                     </Button>
                   </div>
@@ -291,7 +374,8 @@ const formatCurrency = (value: number) => {
                    </div>
                    <div class="flex items-center gap-4">
                       <p class="font-black text-slate-900 text-xl">{{ formatCurrency(app.amount || 0) }}</p>
-                      <Button variant="neu" class="rounded-full bg-slate-900 text-white hover:scale-105 transition-all text-xs h-9 px-4" @click="markAsPaid(app.id)">
+                      <Button :disabled="markingPaidId === app.id" variant="neu" class="rounded-full bg-slate-900 text-white hover:scale-105 transition-all text-xs h-9 px-4 min-w-[120px]" @click="markAsPaid(app.id)">
+                        <Spinner v-if="markingPaidId === app.id" class="w-3 h-3 mr-2" />
                         Receber Agora
                       </Button>
                    </div>

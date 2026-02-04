@@ -26,7 +26,7 @@ export const api = {
             url += (url.includes('?') ? '&' : '?') + searchParams.toString();
         }
         const response = await fetch(url, { headers });
-        if (!response.ok) throw new Error(`API Error: ${response.statusText}`);
+        if (!response.ok) throw new Error(`API Error: ${response.status} ${response.statusText}`);
         return response.json();
     },
 
@@ -37,7 +37,7 @@ export const api = {
             headers,
             body: JSON.stringify(data),
         });
-        if (!response.ok) throw new Error(`API Error: ${response.statusText}`);
+        if (!response.ok) throw new Error(`API Error: ${response.status} ${response.statusText}`);
         return response.json();
     },
 
@@ -48,7 +48,7 @@ export const api = {
             headers,
             body: JSON.stringify(data),
         });
-        if (!response.ok) throw new Error(`API Error: ${response.statusText}`);
+        if (!response.ok) throw new Error(`API Error: ${response.status} ${response.statusText}`);
         return response.json();
     },
 
@@ -58,7 +58,7 @@ export const api = {
             method: "DELETE",
             headers,
         });
-        if (!response.ok) throw new Error(`API Error: ${response.statusText}`);
+        if (!response.ok) throw new Error(`API Error: ${response.status} ${response.statusText}`);
         return response.json();
     },
     async patch(endpoint: string, data: any, config?: { params?: Record<string, any> }) {
@@ -73,7 +73,7 @@ export const api = {
             headers,
             body: data ? JSON.stringify(data) : undefined,
         });
-        if (!response.ok) throw new Error(`API Error: ${response.statusText}`);
+        if (!response.ok) throw new Error(`API Error: ${response.status} ${response.statusText}`);
         return response.json();
     },
 };

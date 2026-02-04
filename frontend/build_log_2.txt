@@ -1,0 +1,13 @@
+
+> frontend@0.0.0 build /Users/juliocezar/Dev/personal/PsicoSecretary$/frontend
+> vue-tsc -b && vite build
+
+src/components/ChatWidget.vue(2,25): error TS6133: 'watch' is declared but its value is never read.
+src/components/Navbar.vue(2,15): error TS6133: 'computed' is declared but its value is never read.
+src/router/index.ts(48,24): error TS6133: 'from' is declared but its value is never read.
+src/views/Dashboard.vue(153,22): error TS2322: Type '{ readonly calendar: { identifier: CalendarIdentifier; fromJulianDay: (jd: number) => CalendarDate; toJulianDay: (date: AnyCalendarDate) => number; ... 11 more ...; isInverseEra?: ((date: AnyCalendarDate) => boolean) | undefined; }; ... 11 more ...; compare: (b: AnyCalendarDate) => number; } | { ...; } | { ...; }' is not assignable to type 'DateValue | DateValue[] | undefined'.
+  Type '{ readonly calendar: { identifier: CalendarIdentifier; fromJulianDay: (jd: number) => CalendarDate; toJulianDay: (date: AnyCalendarDate) => number; ... 11 more ...; isInverseEra?: ((date: AnyCalendarDate) => boolean) | undefined; }; ... 11 more ...; compare: (b: AnyCalendarDate) => number; }' is not assignable to type 'DateValue | DateValue[] | undefined'.
+    Type '{ readonly calendar: { identifier: CalendarIdentifier; fromJulianDay: (jd: number) => CalendarDate; toJulianDay: (date: AnyCalendarDate) => number; ... 11 more ...; isInverseEra?: ((date: AnyCalendarDate) => boolean) | undefined; }; ... 11 more ...; compare: (b: AnyCalendarDate) => number; }' is missing the following properties from type 'ZonedDateTime': #private, hour, minute, second, and 4 more.
+src/views/Dashboard.vue(153,70): error TS2322: Type 'DateValue | undefined' is not assignable to type '{ readonly calendar: { identifier: CalendarIdentifier; fromJulianDay: (jd: number) => CalendarDate; toJulianDay: (date: AnyCalendarDate) => number; ... 11 more ...; isInverseEra?: ((date: AnyCalendarDate) => boolean) | undefined; }; ... 11 more ...; compare: (b: AnyCalendarDate) => number; } | { ...; } | { ...; }'.
+  Type 'undefined' is not assignable to type '{ readonly calendar: { identifier: CalendarIdentifier; fromJulianDay: (jd: number) => CalendarDate; toJulianDay: (date: AnyCalendarDate) => number; ... 11 more ...; isInverseEra?: ((date: AnyCalendarDate) => boolean) | undefined; }; ... 11 more ...; compare: (b: AnyCalendarDate) => number; } | { ...; } | { ...; }'.
+ ELIFECYCLE  Command failed with exit code 2.

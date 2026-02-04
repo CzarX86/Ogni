@@ -1,0 +1,64 @@
+openapi: 3.0.3
+info:
+  title: PsicoSecretary API
+  description: API for the PsicoSecretary SaaS platform.
+  version: 1.0.0
+servers:
+  - url: https://api.psicosecretary.com/v1
+tags:
+  - name: Agenda
+  - name: Financeiro
+  - name: Clínica
+  - name: Contratos
+  - name: Fiscal
+
+paths:
+  /agenda/slots:
+    get:
+      tags: [Agenda]
+      summary: List available slots for a therapist.
+      responses:
+        "200":
+          description: List of slots.
+  /agenda/appointments:
+    post:
+      tags: [Agenda]
+      summary: Create a new appointment.
+      responses:
+        "201":
+          description: Appointment created.
+  /finance/patient/{patientId}/plan:
+    get:
+      tags: [Financeiro]
+      summary: Get financial plan for a patient.
+      responses:
+        "200":
+          description: Financial plan details.
+  /contracts/invite:
+    post:
+      tags: [Contratos]
+      summary: Invite a patient and send a contract for initial signing.
+      responses:
+        "202":
+          description: Invite sent.
+  /clinic/ai/pre-report/{appointmentId}:
+    get:
+      tags: [Clínica]
+      summary: Generate pre-consultation report using IA.
+      responses:
+        "200":
+          description: Report generated.
+  /fiscal/upload-nf:
+    post:
+      tags: [Fiscal]
+      summary: Upload a fiscal note (Accountant role).
+      responses:
+        "201":
+          description: NF uploaded.
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

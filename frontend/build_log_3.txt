@@ -1,0 +1,8 @@
+
+> frontend@0.0.0 build /Users/juliocezar/Dev/personal/PsicoSecretary$/frontend
+> vue-tsc -b && vite build
+
+src/components/ChatWidget.vue(2,25): error TS6133: 'watch' is declared but its value is never read.
+src/components/Navbar.vue(2,15): error TS6133: 'computed' is declared but its value is never read.
+src/router/index.ts(48,24): error TS6133: 'from' is declared but its value is never read.
+ ELIFECYCLE  Command failed with exit code 2.
