@@ -91,7 +91,8 @@ export function useAudioReactive(): UseAudioReactiveReturn {
     if (count <= 0) return 0
 
     for (let i = startBin; i <= endBin; i++) {
-        sum += dataArray[i]
+        const val = dataArray[i]
+        if (typeof val === 'number') sum += val
     }
     
     // Normalize to 0..1 (255 is max byte value)
@@ -102,16 +103,19 @@ export function useAudioReactive(): UseAudioReactiveReturn {
     if (!analyser || !dataArray) return
 
     // Get time domain data for RMS/Level
-    analyser.getByteTimeDomainData(dataArray)
+    analyser.getByteTimeDomainData(dataArray as any)
     let sum = 0
     for(let i = 0; i < dataArray.length; i++) {
-        const v = (dataArray[i] - 128) / 128
-        sum += v * v
+        const byteValue = dataArray[i]
+        if (typeof byteValue === 'number') {
+            const v = (byteValue - 128) / 128
+            sum += v * v
+        }
     }
     const rms = Math.sqrt(sum / dataArray.length)
     
     // Get frequency data for bands
-    analyser.getByteFrequencyData(dataArray)
+    analyser.getByteFrequencyData(dataArray as any)
     
     // Calculate raw energies
     const currentBass = calculateEnergy(60, 200)

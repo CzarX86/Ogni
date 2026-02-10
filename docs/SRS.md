@@ -2,109 +2,56 @@
 
 ## 1. Requisitos Funcionais (RF)
 
-### 1.1 Agenda, Confirmação e Reagendamento
+### 1.1 Agenda, Confirmação e Políticas (Motor de Regras)
 
-**RF-AG-01 — Estados de disponibilidade**
+**RF-AG-04 — Motor de Políticas baseada em Templates**
 
-- Manter estados: Livre, Ocupado, Bloqueado (não-trabalho), Flexibilização (exceções).
-- “Flexibilização” deve permitir desbloqueio manual para encaixes.
+- Todas as lógicas de negócio (cancelamento, reposição, cobrança) devem ser configuradas como templates.
+- **Customização**: Permitir ativação/desativação, edição e criação de novas políticas por psicólogo (modelo Multi-tenant/SaaS).
+- **IA-Assisted Rules**: Integrar IA para brainstorming, validação e transformação de ideias de regras em objetos/classes consistentes no banco de dados.
 
-**RF-AG-02 — Visual do paciente (lista, não calendário)**
+**RF-AG-03 — Confirmação Automática e Imprevistos**
 
-- PWA do paciente mostra compromissos em lista com status (ex.: pendente/confirmado/reagendamento).
+- Enviar pedido de confirmação 24h antes da consulta via Bot.
+- **Política de Imprevistos**: Permitir desmarcação até X horas antes (ex: 5h para avulso, 3h para pacote) via app, com lógica de cobrança automática se o prazo for perdido.
 
-**RF-AG-03 — Confirmação automática (D-1)**
+### 1.5 Clínica + IA (Especialização e Ciclo)
 
-- Enviar pedido de confirmação um dia antes da consulta, sem horário fixo.
-- Registrar status (confirmou / pediu ajuste / não respondeu).
+**RF-IA-01 — Relatório Pré-Consulta (PDF)**
 
-**RF-AG-04 — Política de imprevistos/cancelamento parametrizável**
+- Geração automática de relatório com histórico, contratos ativos, evolução e **Sugestão de Abordagem** baseada na técnica do terapeuta.
+- Opção de exportação para PDF para impressão.
 
-- Permitir configurar: janela de cancelamento sem penalidade (ex.: X horas antes), consequências por modalidade, regras de reposição.
+**RF-IA-02 — Agentes Especializados (Robôs)**
 
-**RF-AG-05 — Reagendamento/reposição guiada por disponibilidade**
+- Criação de agentes especializados em diferentes técnicas (TCC, Junguiana, etc.).
+- **Material de Guideline**: Alimentar robôs com arquivos Markdown contendo livros, orientações e técnicas acessórias (ex: Terapia do Esquema).
 
-- Oferecer slots válidos para escolha. Bloquear: horários bloqueados; conflito com consulta fixa; duas consultas no mesmo dia.
+**RF-IA-03 — Pós-Consulta e Brainstorming**
 
-**RF-AG-06 — Janela de reposição**
+- Registro rápido de áudios ou notas escritas logo após a consulta (Draft).
+- **IA-Brainstorming**: IA auxilia o terapeuta a expandir notas, mantendo contexto da teoria, histórico e última sessão.
+- **Digestão de Dados**: Após conclusão, a IA preenche automaticamente históricos de evolução e contratos terapêuticos.
 
-- Intervalo conforme regra do terapeuta (padrão: mesma semana, avançando ~2–3 dias úteis na seguinte).
+### 1.6 App do Paciente (PWA)
 
-**RF-AG-07 — Registro de férias pelo paciente**
+**RF-PA-01 — Financeiro e Pagamentos**
 
-- PWA permite cadastrar período de férias. Notifica terapeuta e aplica regras.
+- Disponibilizar link/boleto para Pix e integração com Cartão de Crédito.
+- Extrato financeiro (faturas pagas, atrasadas, a vencer - estimadas).
+- **IR**: Download de notas fiscais individuais ou relatório consolidado para Imposto de Renda.
 
-**RF-AG-08 — Cancelamento automático por férias**
+**RF-PA-02 — Diário e Tracking Dinâmico**
 
-- Cancelar consultas no período com status “cancelada por férias”.
+- Registro de hábitos, notas de diário e eventos (ex: brigas, sentimentos).
+- **Tracker Integration**: Contratos feitos em consulta (ex: "beber água", "acordar cedo") transformam-se em trackers dinâmicos no app do paciente.
+- Compartilhamento seletivo de notas com o terapeuta.
 
-**RF-AG-09 — Liberação de agenda**
+**RF-PA-03 — Chat e Triagem de Crise**
 
-- Slots cancelados voltam a ficar disponíveis, respeitando bloqueios.
-
-### 1.2 Financeiro
-
-**RF-FI-01 — Modalidade avulso**: Cobrança apenas quando realizada.
-
-**RF-FI-02 — Modalidade pacote**: Valor fixo mensal. Sessão perdida gera reposição.
-
-**RF-FI-03 — Preço base + exceções**: Configurar preço base e permitir ajuste manual por paciente.
-
-**RF-FI-04 — Desconto temporal**: Desconto com data início/fim e reversão automática.
-
-**RF-FI-05 — Alerta de fim de desconto**: Notificar 1 mês antes do fim.
-
-**RF-FI-06 — Ajuste por ausência do terapeuta**: Ajuste de cobrança ou reposição se terapeuta faltar.
-
-**RF-FI-07 — Suspensão por férias do paciente**: Permitir suspensão temporária.
-
-**RF-FI-08 — Portal financeiro do paciente**: Pagamentos (Pix/cartão), extrato e download de NFs.
-
-**RF-FI-09 — Política de cobrança em férias**: Aplica regra financeira (suspensão ou crédito).
-
-### 1.3 Contratos e Onboarding
-
-**RF-CT-01 — Convite e onboarding**: Link via e-mail para criação de acesso e assinatura de contrato.
-
-**RF-CT-02 — Aceite interativo**: Aceite por cláusula com evidência (check).
-
-**RF-CT-03 — Assinatura eletrônica**: Click-to-sign, hash do PDF, timestamps e IP.
-
-**RF-CT-04 — Bloqueio sem contrato**: Impede agendamento/uso até assinatura.
-
-**RF-CT-05 — Versionamento**: Um contrato vigente por vez, histórico mantido.
-
-**RF-CT-06 — Aditivos**: Disparo de novo contrato em caso de mudança de preço/modalidade.
-
-**RF-CT-07 — Data de efetivação**: Regra de transição para novos contratos.
-
-**RF-CT-08 — Integração Financeira**: Reflete mudanças de contrato na cobrança e extrato.
-
-### 1.4 Fiscal
-
-**RF-NF-01 — Relatório para contabilidade**: Substitui o Excel anual.
-
-**RF-NF-02 — Portal do contador**: Acesso para upload de NFs e visualização de relatórios.
-
-**RF-NF-03 — Disponibilização ao paciente**: Download direto no PWA.
-
-### 1.5 Clínica + IA
-
-**RF-IA-01 — Relatório pré-consulta**: Compila histórico, evolução, trackers e diário.
-
-**RF-IA-02 — Pós-consulta (draft)**: Terapeuta grava áudio ou nota curta.
-
-**RF-IA-03 — Processar draft**: IA expande para prontuário formal.
-
-**RF-IA-04 — Trackers automáticos**: Contratos terapêuticos viram trackers no PWA do paciente.
-
-**RF-IA-05 — Agentes especializados**: Customização por abordagem técnica.
-
-### 1.6 Comunicação
-
-**RF-CH-01 — Chat em dois níveis**: Suporte bot + escalonamento humano.
-
-**RF-CH-02 — Detecção de risco**: Interrompe bot e prioriza escalonamento/ajuda em caso de crise.
+- Chat direto com terapeuta + Bot de suporte emocional.
+- **Triagem de Emergência**: Bot deve seguir orientações de abordagem em crises.
+- **Protocolo de Risco**: Identificação de ideação suicida e recomendação imediata/obrigatória de serviços de emergência (ex: CVV).
 
 ---
 

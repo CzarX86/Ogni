@@ -8,6 +8,11 @@ from app.agents.tools.scheduler import SchedulerTools
 from app.agents.tools.patients import PatientTools
 from app.agents.tools.financial import FinancialTools
 from app.agents.tools.bridge import BridgeTools
+from app.agents.tools.whatsapp import WhatsAppTools
+from app.agents.tools.invitations import InvitationTools
+from app.agents.prompts import get_secretary_system_prompt, SECRETARY_DESCRIPTION, SECRETARY_ADDITIONAL_INSTRUCTIONS
+from app.agents.tools.memory import MemoryTools
+from app.agents.tools.knowledge import ClinicalKnowledgeTools
 from app.services.firebase import firebase_service
 from agno.db.firestore import FirestoreDb
 from datetime import datetime
@@ -24,8 +29,12 @@ class RorschSecretary:
         self.patient_tools = PatientTools(tenant_id)
         self.financial_tools = FinancialTools(tenant_id)
         self.bridge_tools = BridgeTools(self.actions)
+        self.whatsapp_tools = WhatsAppTools(tenant_id)
+        self.invitation_tools = InvitationTools(tenant_id)
+        self.memory_tools = MemoryTools(tenant_id)
+        self.knowledge_tools = ClinicalKnowledgeTools(tenant_id)
 
-        # Configuration
+        # Configuration and Model Setup
         if model_id:
             # Simple heuristic for provider
             self.provider = "deepseek" if "deepseek" in model_id.lower() else "openai"
@@ -40,28 +49,28 @@ class RorschSecretary:
             model_id = model_id or os.getenv("AI_MODEL_ID", "gpt-4o-mini")
             api_key = os.getenv("OPENAI_API_KEY")
             model = OpenAIChat(id=model_id, api_key=api_key)
-            
+
         # Dynamic instructions
         current_time = datetime.now()
         day_of_week = current_time.strftime("%A")
         formatted_date = current_time.strftime("%Y-%m-%d")
         formatted_time = current_time.strftime("%H:%M")
         
-        instructions = [
-            f"Today is {day_of_week}, {formatted_date}. Current time is {formatted_time}.",
-            "Help patients schedule, reschedule, or cancel appointments.",
-            "Be empathetic, professional, and clear.",
-            "Always refer to the psychologist's availability rules.",
-            "You have access to the psychologist's agenda, patient records, and financial summaries.",
-            "If asked about availability, use the `check_availability` or `list_appointments` tools.",
-            "If asked about patients, use `search_patients` or `get_patient_details` to provide accurate info.",
-            "If asked about financial status, use `get_financial_summary`.",
-            "You can help add session notes using `add_evolution_note`. If the user provides a summary of a session, offer to save it.",
-            "UI AUTOMATION: If the user wants to register a patient, start a new evaluation, or perform a specific task, use `suggest_ui_action` to help them fill fields automatically. Pass a clean JSON object with the data.",
-            "CRITICAL: Do not show your internal reasoning, chain of thought, or <thought> blocks in the final response.",
-            "Respond directly and naturally to the user.",
-            "If using DeepSeek, be concise as you are a chat assistant."
-        ]
+        # Fetch Tenant Configurations
+        tenant_config = {}
+        try:
+            config_doc = firebase_service.db.collection("tenant_configs").document(tenant_id).get()
+            if config_doc.exists:
+                tenant_config = config_doc.to_dict()
+        except Exception as e:
+            print(f"Error fetching tenant config: {e}")
+
+        custom_instructions = tenant_config.get("custom_instructions", "")
+        enabled_tool_keys = tenant_config.get("enabled_tools", None) # If None, all are enabled
+
+        system_prompt = get_secretary_system_prompt(day_of_week, formatted_date, formatted_time)
+        if custom_instructions:
+            system_prompt += f"\n\n<instrucoes_personalizadas_do_psicologo>\n{custom_instructions}\n</instrucoes_personalizadas_do_psicologo>"
 
         # Storage and Memory
         storage = FirestoreDb(
@@ -69,31 +78,79 @@ class RorschSecretary:
             session_collection="ai_sessions"
         )
 
+        # Build Tool List with Feature Flags
+        all_tools = {
+            "scheduler": [
+                self.scheduler_tools.list_appointments, 
+                self.scheduler_tools.check_availability,
+                self.scheduler_tools.cancel_mass_appointments,
+                self.scheduler_tools.update_slot_status,
+                self.scheduler_tools.scan_agenda_for_nudges
+            ],
+            "patients": [
+                self.patient_tools.search_patients,
+                self.patient_tools.get_patient_details,
+                self.patient_tools.add_evolution_note,
+                self.patient_tools.analyze_patient_trends,
+                self.patient_tools.create_patient
+            ],
+            "financial": [
+                self.financial_tools.get_financial_summary,
+                self.financial_tools.create_financial_record
+            ],
+            "ui": [
+                self.bridge_tools.suggest_ui_action,
+                self.bridge_tools.suggest_quick_replies
+            ],
+            "whatsapp": [
+                self.whatsapp_tools.send_whatsapp_message,
+                self.whatsapp_tools.check_whatsapp_connection
+            ],
+            "invitations": [
+                self.invitation_tools.send_registration_invitation
+            ],
+            "memory": [
+                self.memory_tools.store_preference,
+                self.memory_tools.get_preferences,
+                self.memory_tools.forget_preference,
+                self.memory_tools.update_preference
+            ],
+            "knowledge": [
+                self.knowledge_tools.search_clinical_knowledge
+            ]
+        }
+
+        selected_tools = []
+        if enabled_tool_keys is None:
+            # All enabled
+            for tool_list in all_tools.values():
+                selected_tools.extend(tool_list)
+        else:
+            for key in enabled_tool_keys:
+                if key in all_tools:
+                    selected_tools.extend(all_tools[key])
+            # UI and Memory tools are usually essential for the system to work well, 
+            # but we follow the user's list if provided strictly. 
+            # Let's ensure 'ui' and 'memory' are included if not specified? 
+            # For now, we trust the tenant_config.
+
         self.agent = Agent(
             model=model,
             db=storage,
             session_id=self.tenant_id,
             add_history_to_context=True,
             num_history_messages=20,
-            description="You are a helpful virtual secretary for a psychologist named RorschApp Secretary.",
-            instructions=instructions,
-            tools=[
-                self.scheduler_tools.list_appointments, 
-                self.scheduler_tools.check_availability,
-                self.patient_tools.search_patients,
-                self.patient_tools.get_patient_details,
-                self.patient_tools.add_evolution_note,
-                self.financial_tools.get_financial_summary,
-                self.bridge_tools.suggest_ui_action
-            ],
+            description=SECRETARY_DESCRIPTION,
+            instructions=[system_prompt] + SECRETARY_ADDITIONAL_INSTRUCTIONS,
+            tools=selected_tools,
             markdown=True
         )
 
-    async def get_response(self, user_message: str):
+    async def get_response(self, user_message: str, images: Optional[List[str]] = None):
         # Tracking AI activity
         with self.agent_manager.track("VirtualSecretary"):
             # Run the agent
-            response = self.agent.run(user_message)
+            response = self.agent.run(user_message, images=images)
         
         # Logging usage
         usage = getattr(response, 'usage', None)

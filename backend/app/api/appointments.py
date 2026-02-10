@@ -10,28 +10,73 @@ router = APIRouter(prefix="/appointments", tags=["appointments"])
 from app.models.schemas import Appointment, AppointmentCreate, Patient
 from datetime import timedelta
 
-@router.post("/", response_model=str)
+@router.post("", response_model=str)
 async def create_appointment(appointment_in: AppointmentCreate, psychologist_id: str = Depends(get_psychologist_id)):
     """
-    Creates a new appointment.
+    Creates a new appointment with strict BRD rules:
+    1. No conflicts allowed.
+    2. Slot must be marked as 'FREE' in therapist availability.
     """
-    # Create the internal Appointment object
+    # 1. Check for conflicts
+    # We define a session as 50 minutes (standard in BRD/App)
+    start_time = appointment_in.start_time
+    end_time = start_time + timedelta(minutes=50)
+    
+    existing_filters = [
+        ("psychologist_id", "==", psychologist_id),
+        ("status", "not-in", ["canceled", "noshow"])
+    ]
+    existing_appointments = firebase_service.list("appointments", Appointment, filters=existing_filters)
+    
+    for existing in existing_appointments:
+        # Overlap check: (StartA < EndB) and (EndA > StartB)
+        if start_time < existing.end_time and end_time > existing.start_time:
+            raise HTTPException(status_code=400, detail="Conflito de agenda: Já existe uma consulta confirmada neste horário.")
+
+    # 2. Check Therapist Availability (Slot Status)
+    psychologist = firebase_service.get("psychologists", psychologist_id, Psychologist)
+    if not psychologist:
+         raise HTTPException(status_code=404, detail="Perfil do psicólogo não encontrado.")
+    
+    # Extract day and hour (0=Monday, 6=Sunday for frontend/ISO)
+    # Python weekday() returns 0=Mon, 6=Sun
+    day_idx = start_time.weekday()
+    hour = start_time.hour
+    
+    availability = psychologist.settings.availability or {}
+    day_avail = availability.get(str(day_idx), {})
+    slot_status = day_avail.get(str(hour), "inactive") # Default to inactive if not defined
+    
+    if slot_status != "free":
+        status_labels = {"blocked": "Bloqueado", "flexible": "Flexível", "inactive": "Inativo"}
+        msg = status_labels.get(slot_status, "Indisponível")
+        raise HTTPException(status_code=400, detail=f"Horário indisponível para agendamento. Status atual: {msg}")
+
+    # 3. Create the appointment
     appointment = Appointment(
         **appointment_in.dict(),
         psychologist_id=psychologist_id,
-        end_time=appointment_in.start_time + timedelta(minutes=50), # Default 50min session
-        status="Confirmado" # Default for frontend
+        end_time=end_time,
+        status="Confirmado"
     )
     
-    # Fetch patient name to denormalize
+    # Fetch patient name to denormalize and check payment settings
     patient = firebase_service.get("patients", appointment.patient_id, Patient)
     if patient:
         appointment.patient_name = patient.name
+        # Set payment requirement based on patient settings
+        from app.models.schemas import PaymentTiming
+        if patient.payment_timing == PaymentTiming.BEFORE_CONSULTATION:
+            appointment.payment_required = True
+        
+        # Determine amount: use patient value if not specified
+        if appointment.amount <= 0:
+            appointment.amount = patient.value_per_session
     
-    appointment_id = firebase_service.create("appointments", appointment)
+    appointment_id = firebase_service.create("appointments", appointment, user_id=psychologist_id)
     return appointment_id
 
-@router.get("/", response_model=List[Appointment])
+@router.get("", response_model=List[Appointment])
 async def list_appointments(
     date: Optional[str] = None, 
     start_date: Optional[str] = None,
@@ -98,10 +143,10 @@ async def delete_appointment(appointment_id: str, psychologist_id: str = Depends
     if not appointment or appointment.psychologist_id != psychologist_id:
         raise HTTPException(status_code=404, detail="Appointment not found")
     
-    firebase_service.delete("appointments", appointment_id)
+    firebase_service.delete("appointments", appointment_id, user_id=psychologist_id)
     return {"status": "deleted"}
 
-from app.models.schemas import FinancialRecord, FinancialRecordType
+from app.models.schemas import FinancialRecord, FinancialRecordType, AppointmentStatus
 
 @router.patch("/{appointment_id}", response_model=Appointment)
 async def update_appointment_status(
@@ -123,12 +168,12 @@ async def update_appointment_status(
     appointment.status = status
     appointment.updated_at = datetime.utcnow()
     
-    firebase_service.update("appointments", appointment_id, appointment)
-    
     # Automation: Handle payment when status is "Pago"
     if status.lower() == "pago" and old_status.lower() != "pago":
         from app.models.schemas import PaymentModality, FinancialRecord, FinancialRecordType
         patient = firebase_service.get("patients", appointment.patient_id, Patient)
+        
+        appointment.payment_confirmed = True
         
         if patient:
             # Check payment modality
@@ -148,11 +193,13 @@ async def update_appointment_status(
                 financial_record = FinancialRecord(
                     psychologist_id=psychologist_id,
                     patient_id=appointment.patient_id,
+                    appointment_id=appointment_id, # Hard link
                     amount=amount,
                     description=record_desc,
                     date=datetime.utcnow(),
                     type=FinancialRecordType.REVENUE
                 )
-                firebase_service.create("financial_records", financial_record)
-        
+                firebase_service.create("financial_records", financial_record, user_id=psychologist_id)
+    
+    firebase_service.update("appointments", appointment_id, appointment, user_id=psychologist_id)
     return appointment

@@ -1,5 +1,5 @@
 import { onMounted, onUnmounted } from 'vue'
-import { InkblotRenderer, type InkblotParams } from '@/utils/inkblotRenderer'
+import { InkblotRenderer, type InkblotParams } from '@/components/assistant/orb/inkblotRenderer'
 
 export function useFavicon() {
   let canvas: HTMLCanvasElement | null = null

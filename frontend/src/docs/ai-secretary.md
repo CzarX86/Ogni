@@ -41,3 +41,41 @@ Ela possui "mãos" para agir dentro do sistema:
 
 > [!TIP]
 > **Dica de Especialista**: Trate a Secretária como uma estagiária altamente eficiente. Dê instruções claras e contextuais para obter os melhores resultados em automação de prontuários e agendamento.
+
+---
+
+## A Orbe Rorschach: Identidade e Reações
+
+A interface da Secretária IA é representada por uma **Orbe Rorschach**. Ela não é apenas um ícone estático, mas um "organismo visual" que reage à sua presença e ao contexto da conversa.
+
+### Estados Visuais e Significados
+
+| Estado          | Significado Visual   | Comportamento Dinâmico                                                                     |
+| :-------------- | :------------------- | :----------------------------------------------------------------------------------------- |
+| **`idle`**      | Inativa / Respirando | Apresenta o **Vital Pulse** (pulsação lenta senoidal), indicando que está "viva" e pronta. |
+| **`listening`** | Captando Voz         | Manchas pretas intensas com alta reatividade ao áudio (microfone).                         |
+| **`thinking`**  | Processando          | Movimento fluido e constante, indicando processamento de dados simples.                    |
+| **`analyzing`** | Análise Profunda     | Tons roxos densos e movimentos lentos, usado durante RAG ou análises clínicas complexas.   |
+| **`speaking`**  | Respondendo          | Agitação rítmica sincronizada com a geração de texto ou síntese de voz.                    |
+| **`alert`**     | Proatividade         | Pulsação em tons de esmeralda/ciano, indicando que a IA notou algo importante na agenda.   |
+| **`success`**   | Sucesso              | Breve pulsação verde clara após concluir uma tarefa (ex: agendar).                         |
+| **`error`**     | Alerta/Erro          | Expansão instável em tons avermelhados.                                                    |
+
+### Comparativo de Evolução: Personalidade e Tom
+
+Para alinhar a inteligência ao visual enigmático, a personalidade da RorschApp foi elevada:
+
+| Atributo       | Versão Legada (Secretária)       | Versão Rorschach (Analista de Fluxo)               |
+| :------------- | :------------------------------- | :------------------------------------------------- |
+| **Tom de Voz** | Cordial e utilitário.            | Profissional, calmo, preciso e de poucas palavras. |
+| **Postura**    | Reativa aos comandos do usuário. | Estável, observadora e focada em padrões.          |
+| **Objetivo**   | "O que você quer que eu faça?"   | "Como garanto seu espaço mental para a clínica?"   |
+| **Interação**  | Respostas genéricas de chatbot.  | Referências sutis à observação de fluxo e dados.   |
+
+#### Exemplo de Resposta (Analista de Fluxo):
+
+> _"Observei uma oscilação na sua agenda de quarta-feira devido a um cancelamento recorrente do Paciente X. Já preparei a navegação para a agenda. Deseja que eu reorganize o fluxo dos próximos horários para otimizar seu descanso?"_
+
+### Reatividade Física
+
+A Orbe possui uma física "magnética". Ao mover o mouse sobre ou perto dela, as manchas internas se deslocam na direção do cursor, criando uma sensação de profundidade e conexão direta com o usuário.

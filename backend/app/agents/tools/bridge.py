@@ -5,15 +5,32 @@ class BridgeTools:
     def __init__(self, action_collector: List[dict]):
         self.action_collector = action_collector
 
+    def suggest_quick_replies(self, replies: List[str]) -> str:
+        """
+        Suggests quick reply buttons for the user to click.
+        
+        Args:
+            replies (List[str]): A list of strings to be shown as buttons.
+                Example: ["Sim, por favor", "Não no momento", "Agendar para amanhã"]
+        """
+        action = {
+            "type": "quick_replies",
+            "data": {"options": replies}
+        }
+        self.action_collector.append(action)
+        return f"Quick replies suggested: {', '.join(replies)}"
+
     def suggest_ui_action(self, action_type: str, data: str) -> str:
         """
         Suggests an action for the UI to perform. 
         Use this to help the user fill forms, navigate, or show specific information.
         
         Args:
-            action_type (str): The type of action (e.g., 'fill_patient_form', 'navigate_to_finance', 'show_toast').
+            action_type (str): The type of action (e.g., 'navigate', 'click', 'fill_form', 'show_toast').
             data (str): JSON string containing the data for the action. 
-                Example for 'fill_patient_form': '{"name": "Julio", "phone": "..."}'
+                - Example for 'navigate': '{"path": "/patients"}'
+                - Example for 'click': '{"text": "Novo Paciente"}'
+                - Example for 'fill_form': '{"fields": {"nome": "Julio", "telefone": "..."}}'
         """
         try:
             parsed_data = json.loads(data)

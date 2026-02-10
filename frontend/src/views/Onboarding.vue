@@ -1,0 +1,357 @@
+<script setup lang="ts">
+import { ref, computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { api } from '../services/api'
+
+import { Card } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { 
+  Check, 
+  ChevronRight, 
+  Sparkles, 
+  Calendar, 
+  Bot, 
+  User, 
+  Zap,
+  MessageSquare,
+  ShieldCheck,
+  Smartphone
+} from 'lucide-vue-next'
+import AvailabilityManager from '@/components/agenda/AvailabilityManager.vue'
+import WhatsappSettings from '@/components/integrations/WhatsappSettings.vue'
+import { toast } from '@/components/ui/sonner'
+
+const router = useRouter()
+
+const currentStep = ref(1)
+const steps = [
+  { id: 1, title: 'Bem-vindo', icon: Sparkles },
+  { id: 2, title: 'Perfil', icon: User },
+  { id: 3, title: 'Agenda', icon: Calendar },
+  { id: 4, title: 'Inteligência', icon: Bot },
+  { id: 5, title: 'WhatsApp', icon: MessageSquare }
+]
+
+const profile = ref({
+  name: '',
+  crp: '',
+  bio: '',
+  setup_completed: false,
+  settings: {
+    ai_model: 'gpt-4o-mini',
+    working_hours: {
+      start: '08:00',
+      end: '18:00'
+    },
+    availability: {}
+  }
+})
+
+const isLoading = ref(true)
+const isSaving = ref(false)
+
+const startHour = computed(() => {
+  const start = profile.value.settings?.working_hours?.start
+  if (!start) return 8
+  const parts = start.split(':')
+  return parseInt(parts[0] || '8')
+})
+const endHour = computed(() => {
+  const end = profile.value.settings?.working_hours?.end
+  if (!end) return 18
+  const parts = end.split(':')
+  return parseInt(parts[0] || '18')
+})
+
+const fetchProfile = async () => {
+  try {
+    isLoading.value = true
+    const data = await api.get('/psychologists/me')
+    if (data) {
+      // Deep merge settings to avoid losing default sub-properties
+      const existingSettings = profile.value.settings
+      profile.value = { ...profile.value, ...data }
+      
+      // Ensure settings structure exists
+      if (!profile.value.settings) {
+        profile.value.settings = existingSettings
+      } else {
+        profile.value.settings = {
+          ...existingSettings,
+          ...profile.value.settings,
+          working_hours: {
+            ...existingSettings.working_hours,
+            ...(profile.value.settings.working_hours || {})
+          }
+        }
+      }
+    }
+  } catch (error) {
+    console.error('Failed to fetch profile:', error)
+  } finally {
+    isLoading.value = false
+  }
+}
+
+const nextStep = () => {
+  if (currentStep.value < steps.length) {
+    currentStep.value++
+  } else {
+    completeOnboarding()
+  }
+}
+
+const prevStep = () => {
+  if (currentStep.value > 1) {
+    currentStep.value--
+  }
+}
+
+const completeOnboarding = async () => {
+  try {
+    isSaving.value = true
+    profile.value.setup_completed = true
+    await api.post('/psychologists/profile', profile.value)
+    toast.success('Configuração inicial concluída!')
+    router.push('/')
+  } catch (error) {
+    console.error('Failed to complete onboarding:', error)
+    toast.error('Erro ao salvar configurações.')
+  } finally {
+    isSaving.value = false
+  }
+}
+
+onMounted(fetchProfile)
+</script>
+
+<template>
+  <div class="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4 md:p-8">
+    <!-- Progress Indicator -->
+    <div class="w-full max-w-4xl mb-8 flex justify-between items-center px-4">
+      <div v-for="step in steps" :key="step.id" class="flex flex-col items-center gap-2 relative z-10">
+        <div :class="[
+          'w-10 h-10 rounded-full flex items-center justify-center transition-all duration-500 border-2',
+          currentStep >= step.id ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-200 text-slate-300'
+        ]">
+          <Check v-if="currentStep > step.id" class="w-5 h-5" />
+          <component :is="step.icon" v-else class="w-5 h-5" />
+        </div>
+        <span :class="['text-[10px] font-bold uppercase tracking-widest hidden md:block', currentStep >= step.id ? 'text-slate-900' : 'text-slate-300']">
+          {{ step.title }}
+        </span>
+      </div>
+      <!-- Progress Bar Background -->
+      <div class="absolute w-full max-w-2xl h-0.5 bg-slate-200 top-[calc(2rem + 1rem)] left-1/2 -translate-x-1/2 hidden md:block"></div>
+    </div>
+
+    <div class="w-full max-w-4xl relative min-h-[600px]">
+      <transition 
+        name="fade-slide" 
+        mode="out-in"
+      >
+        <!-- STEP 1: WELCOME -->
+        <Card v-if="currentStep === 1" :key="1" class="rounded-[3rem] border-none shadow-2xl glass overflow-hidden flex flex-col md:flex-row min-h-[500px]">
+          <div class="md:w-1/2 bg-slate-900 p-12 flex flex-col justify-between text-white relative">
+            <div class="relative z-10">
+              <div class="w-16 h-16 rounded-2xl bg-white/10 backdrop-blur-xl flex items-center justify-center text-4xl font-bold mb-8">R</div>
+              <h1 class="text-4xl font-bold leading-tight mb-4">Bem-vindo ao RorschApp.</h1>
+              <p class="text-slate-400 leading-relaxed">Sua jornada para uma gestão clínica integrada e inteligente começa aqui.</p>
+            </div>
+            <div class="relative z-10 p-6 rounded-3xl bg-white/5 border border-white/10 backdrop-blur-md">
+              <p class="text-xs italic text-slate-300">"Nossa missão é automatizar a burocracia para que você possa focar no que realmente importa: o cuidado humano."</p>
+            </div>
+            <!-- Abstract shapes -->
+            <div class="absolute top-0 right-0 w-64 h-64 bg-indigo-500/20 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2"></div>
+            <div class="absolute bottom-0 left-0 w-48 h-48 bg-emerald-500/10 rounded-full blur-3xl translate-y-1/2 -translate-x-1/2"></div>
+          </div>
+          <div class="md:w-1/2 p-12 flex flex-col justify-center gap-8">
+            <div class="space-y-4">
+              <h2 class="text-2xl font-bold text-slate-800">Vamos configurar seu consultório?</h2>
+              <p class="text-slate-500 text-sm">Levaremos apenas alguns minutos para deixar tudo pronto para seus primeiros atendimentos.</p>
+            </div>
+            <div class="space-y-4">
+              <div v-for="info in [
+                { icon: ShieldCheck, text: 'Segurança absoluta para dados sensíveis', color: 'text-emerald-500' },
+                { icon: Zap, text: 'Agendamentos inteligentes via chat', color: 'text-amber-500' },
+                { icon: Smartphone, text: 'Integração nativa com WhatsApp', color: 'text-blue-500' }
+              ]" :key="info.text" class="flex items-center gap-4">
+                <div :class="['w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center', info.color]">
+                  <component :is="info.icon" class="w-5 h-5" />
+                </div>
+                <span class="text-sm font-medium text-slate-600">{{ info.text }}</span>
+              </div>
+            </div>
+            <Button @click="nextStep" class="w-full rounded-full bg-slate-900 h-14 text-lg font-bold shadow-xl hover:scale-105 active:scale-95 transition-all">
+              Começar Configuração
+              <ChevronRight class="w-5 h-5 ml-2" />
+            </Button>
+          </div>
+        </Card>
+
+        <!-- STEP 2: PROFILE -->
+        <Card v-else-if="currentStep === 2" :key="2" class="rounded-[3rem] border-none shadow-2xl glass p-12 flex flex-col gap-8 min-h-[500px]">
+          <div class="space-y-2">
+            <h2 class="text-3xl font-bold text-slate-800">Seu Perfil Profissional</h2>
+            <p class="text-slate-500">Como você gostaria de ser identificado pelos seus pacientes?</p>
+          </div>
+          <div class="grid gap-6">
+            <div class="grid gap-2">
+              <Label class="ml-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">Nome Completo</Label>
+              <Input v-model="profile.name" placeholder="Dr(a). Nome Sobrenome" class="h-14 rounded-2xl border-slate-100 bg-white shadow-sm focus:ring-slate-400" />
+            </div>
+            <div class="grid gap-2">
+              <Label class="ml-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">CRP (Conselho Regional)</Label>
+              <Input v-model="profile.crp" placeholder="00/00000" class="h-14 rounded-2xl border-slate-100 bg-white shadow-sm focus:ring-slate-400" />
+            </div>
+            <div class="grid gap-2">
+              <Label class="ml-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">Bio / Especialidades (Breve)</Label>
+              <Textarea v-model="profile.bio" placeholder="Ex: Psicólogo Clínico com foco em TCC..." class="min-h-[120px] rounded-2xl border-slate-100 bg-white shadow-sm focus:ring-slate-400" />
+            </div>
+          </div>
+          <div class="flex justify-between items-center mt-auto">
+            <Button variant="ghost" @click="prevStep" class="rounded-full text-slate-400 font-bold">Voltar</Button>
+            <Button @click="nextStep" :disabled="!profile.name" class="rounded-full bg-slate-900 px-12 h-14 text-lg font-bold shadow-xl hover:scale-105 transition-all">
+              Próximo
+              <ChevronRight class="w-5 h-5 ml-2" />
+            </Button>
+          </div>
+        </Card>
+
+        <!-- STEP 3: AGENDA -->
+        <Card v-else-if="currentStep === 3" :key="3" class="rounded-[3rem] border-none shadow-2xl glass p-10 flex flex-col gap-6 min-h-[600px]">
+          <div class="space-y-2">
+             <h2 class="text-3xl font-bold text-slate-800">Sua Disponibilidade</h2>
+             <p class="text-slate-500">Defina os horários em que você atende. A IA usará essa grade para sugerir agendamentos.</p>
+          </div>
+          <div class="grid grid-cols-2 gap-4 max-w-sm mb-4">
+            <div class="grid gap-2">
+              <Label class="text-[10px] font-bold uppercase tracking-widest text-slate-400">De</Label>
+              <Input type="time" v-model="profile.settings.working_hours.start" class="h-12 rounded-2xl border-slate-100 bg-white text-center font-bold" />
+            </div>
+            <div class="grid gap-2">
+              <Label class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Até</Label>
+              <Input type="time" v-model="profile.settings.working_hours.end" class="h-12 rounded-2xl border-slate-100 bg-white text-center font-bold" />
+            </div>
+          </div>
+          <div class="flex-1 min-h-[300px] bg-slate-50/50 rounded-[2rem] border border-slate-100 overflow-hidden">
+            <div class="p-4 overflow-y-auto max-h-[400px]">
+              <AvailabilityManager 
+                v-model="profile.settings.availability" 
+                :start-hour="startHour" 
+                :end-hour="endHour" 
+              />
+            </div>
+          </div>
+          <div class="flex justify-between items-center">
+            <Button variant="ghost" @click="prevStep" class="rounded-full text-slate-400 font-bold">Voltar</Button>
+            <Button @click="nextStep" class="rounded-full bg-slate-900 px-12 h-14 text-lg font-bold shadow-xl hover:scale-105 transition-all">
+              Tudo Certo
+              <ChevronRight class="w-5 h-5 ml-2" />
+            </Button>
+          </div>
+        </Card>
+
+        <!-- STEP 4: INTELLIGENCE -->
+        <Card v-else-if="currentStep === 4" :key="4" class="rounded-[3rem] border-none shadow-2xl glass p-12 flex flex-col gap-8 min-h-[500px]">
+          <div class="space-y-2 text-center">
+            <h2 class="text-3xl font-bold text-slate-800">O Cérebro da sua Secretaria</h2>
+            <p class="text-slate-500">Escolha o modelo de IA que processará seus atendimentos e documentos.</p>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <button 
+              v-for="model in [
+                { id: 'gpt-4o-mini', name: 'Rápido (GPT-4o Mini)', desc: 'Ideal para o dia a dia, agendamentos e chat veloz.', icon: Zap, label: 'Standard' },
+                { id: 'gpt-4o', name: 'Premium (GPT-4o Full)', desc: 'Máximo raciocínio clínico e análise de textos complexos.', icon: Sparkles, label: 'Superior' },
+                { id: 'deepseek-chat', name: 'Eficiente (DeepSeek V3)', desc: 'Excelente custo-benefício com alto desempenho.', icon: Bot, label: 'Alternativo' }
+              ]"
+              :key="model.id"
+              @click="profile.settings.ai_model = model.id"
+              :class="[
+                'flex flex-col items-start gap-4 p-6 rounded-[2.5rem] border text-left transition-all duration-300 relative',
+                profile.settings.ai_model === model.id 
+                  ? 'bg-slate-900 border-slate-900 shadow-2xl scale-[1.02] -translate-y-1' 
+                  : 'bg-white/60 border-slate-100 hover:border-slate-300 hover:bg-white'
+              ]"
+            >
+              <div :class="['w-12 h-12 rounded-2xl flex items-center justify-center', profile.settings.ai_model === model.id ? 'bg-white/10 text-white' : 'bg-slate-50 text-slate-400']">
+                 <component :is="model.icon" class="w-6 h-6" />
+              </div>
+              <div>
+                <span :class="['text-[8px] font-black uppercase tracking-widest mb-1 block opacity-50', profile.settings.ai_model === model.id ? 'text-white' : 'text-slate-500']">{{ model.label }}</span>
+                <p :class="['font-bold text-lg leading-tight', profile.settings.ai_model === model.id ? 'text-white' : 'text-slate-800']">{{ model.name }}</p>
+                <p :class="['text-xs mt-2 leading-relaxed', profile.settings.ai_model === model.id ? 'text-slate-400' : 'text-slate-500']">{{ model.desc }}</p>
+              </div>
+              <div v-if="profile.settings.ai_model === model.id" class="absolute top-6 right-6">
+                <div class="w-6 h-6 rounded-full bg-emerald-500 flex items-center justify-center">
+                  <Check class="w-3.5 h-3.5 text-white" />
+                </div>
+              </div>
+            </button>
+          </div>
+          <div class="flex justify-between items-center mt-auto">
+            <Button variant="ghost" @click="prevStep" class="rounded-full text-slate-400 font-bold">Voltar</Button>
+            <Button @click="nextStep" class="rounded-full bg-slate-900 px-12 h-14 text-lg font-bold shadow-xl hover:scale-105 transition-all">
+              Escolher Este
+              <ChevronRight class="w-5 h-5 ml-2" />
+            </Button>
+          </div>
+        </Card>
+
+        <!-- STEP 5: WHATSAPP -->
+        <Card v-else-if="currentStep === 5" :key="5" class="rounded-[3rem] border-none shadow-2xl glass p-12 flex flex-col gap-8 min-h-[500px]">
+          <div class="space-y-2">
+            <h2 class="text-3xl font-bold text-slate-800">Conexão WhatsApp</h2>
+            <p class="text-slate-500">Deseja conectar seu WhatsApp agora? Isso permitirá que a IA envie lembretes automáticos.</p>
+          </div>
+          
+          <div class="flex-1 flex flex-col justify-center">
+            <WhatsappSettings />
+          </div>
+
+          <div class="bg-indigo-50/50 border border-indigo-100 rounded-3xl p-6 flex items-start gap-4">
+            <Sparkles class="w-6 h-6 text-indigo-500 mt-1" />
+            <div>
+              <h4 class="font-bold text-indigo-900 text-sm">Pule esta etapa se preferir</h4>
+              <p class="text-xs text-indigo-700/80 leading-relaxed">Você pode conectar o WhatsApp a qualquer momento nas Configurações do painel.</p>
+            </div>
+          </div>
+
+          <div class="flex justify-between items-center">
+            <Button variant="ghost" @click="prevStep" class="rounded-full text-slate-400 font-bold">Voltar</Button>
+            <Button @click="completeOnboarding" :disabled="isSaving" class="rounded-full bg-slate-900 px-12 h-14 text-lg font-bold shadow-xl hover:scale-105 transition-all">
+              {{ isSaving ? 'Finalizando...' : 'Concluir e Abrir Painel' }}
+              <ChevronRight v-if="!isSaving" class="w-5 h-5 ml-2" />
+            </Button>
+          </div>
+        </Card>
+      </transition>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.glass {
+  background: rgba(255, 255, 255, 0.7);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+}
+
+.fade-slide-enter-active,
+.fade-slide-leave-active {
+  transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.fade-slide-enter-from {
+  opacity: 0;
+  transform: translateX(30px);
+}
+
+.fade-slide-leave-to {
+  opacity: 0;
+  transform: translateX(-30px);
+}
+</style>

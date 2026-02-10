@@ -141,12 +141,16 @@ const toggleAcceptance = async (index: number) => {
   }
 }
 
+const lastDraft = ref('')
+
 const saveNote = async () => {
   if (!newNote.value.trim()) return
+  if (!confirm('Confirmar o registro desta evolução?')) return
   try {
     isSavingNote.value = true
     await api.post(`/patients/${patientId}/evolution-notes`, { content: newNote.value.trim() })
     newNote.value = ''
+    lastDraft.value = ''
     await fetchEvolutionNotes()
   } catch (error) {
     console.error('Failed to save note:', error)
@@ -159,15 +163,26 @@ const processWithAI = async () => {
   if (!newNote.value.trim()) return
   try {
     isProcessingAI.value = true
-    const response = await api.post(`/patients/${patientId}/ai/process-evolution`, { draft: newNote.value.trim() })
+    const originalDraft = newNote.value.trim()
+    const response = await api.post(`/patients/${patientId}/ai/process-evolution`, { draft: originalDraft })
     if (response.processed_content) {
+      lastDraft.value = originalDraft
       newNote.value = response.processed_content
+      toast.info('Texto expandido pela IA. Use "Desfazer" se preferir o original.')
     }
   } catch (error) {
     console.error('Failed to process with AI:', error)
     toast.error('Erro ao processar com IA. Tente novamente.')
   } finally {
     isProcessingAI.value = false
+  }
+}
+
+const revertAI = () => {
+  if (lastDraft.value) {
+    newNote.value = lastDraft.value
+    lastDraft.value = ''
+    toast.info('Texto original restaurado.')
   }
 }
 
@@ -234,51 +249,72 @@ onMounted(fetchPatientData)
             <div class="space-y-2"><Label class="ml-1 text-slate-500">Modalidade</Label><Select v-model="patient.modality"><SelectTrigger class="bg-white/40 border-none"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Particular">Particular</SelectItem><SelectItem value="Convênio">Convênio</SelectItem><SelectItem value="Social">Social</SelectItem></SelectContent></Select></div>
             <div class="space-y-2"><Label class="ml-1 text-slate-500">Recorrência</Label><Select v-model="patient.recurrence"><SelectTrigger class="bg-white/40 border-none"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Semanal">Semanal</SelectItem><SelectItem value="Quinzenal">Quinzenal</SelectItem><SelectItem value="Mensal">Mensal</SelectItem></SelectContent></Select></div>
           </div>
-          <div class="p-6 rounded-[2rem] bg-slate-50/50 border border-slate-200/20 space-y-6">
-            <div class="space-y-2">
-              <Label class="text-sm font-bold text-slate-700">Tipo de Cobrança</Label>
-              <Select v-model="patient.payment_modality">
-                <SelectTrigger class="bg-white border-none shadow-sm h-11">
-                  <SelectValue placeholder="Selecione a modalidade" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="por_sessao">Por Sessão</SelectItem>
-                  <SelectItem value="pacote_mensal">Pacote Mensal</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <!-- Fields for Per Session -->
-            <div v-if="patient.payment_modality === 'por_sessao'" class="grid md:grid-cols-2 gap-6 animate-in fade-in slide-in-from-top-2">
-              <div class="space-y-2">
-                <Label class="text-xs text-slate-500">Valor Unitário por Sessão (R$)</Label>
-                <Input type="number" v-model.number="patient.value_per_session" placeholder="150.00" />
+            <div class="space-y-4">
+              <Label class="text-sm font-bold text-slate-700">Configurações de Faturamento</Label>
+              <div class="grid md:grid-cols-2 gap-6">
+                <div class="space-y-2">
+                  <Label class="text-xs text-slate-500">Modalidade de Pagamento</Label>
+                  <Select v-model="patient.payment_modality">
+                    <SelectTrigger class="bg-white border-none shadow-sm h-11">
+                      <SelectValue placeholder="Selecione a modalidade" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="por_sessao">Por Sessão</SelectItem>
+                      <SelectItem value="pacote_mensal">Pacote Mensal</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div class="space-y-2">
+                  <Label class="text-xs text-slate-500">Momento do Pagamento</Label>
+                  <Select v-model="patient.payment_timing">
+                    <SelectTrigger class="bg-white border-none shadow-sm h-11">
+                      <SelectValue placeholder="Selecione o momento" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="apos_consulta">Pagar após a sessão</SelectItem>
+                      <SelectItem value="antes_consulta">Pagar antes da sessão (Pré-pago)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
             </div>
 
-            <!-- Fields for Monthly Package -->
-            <div v-if="patient.payment_modality === 'pacote_mensal'" class="grid md:grid-cols-2 gap-6 animate-in fade-in slide-in-from-top-2">
-              <div class="space-y-2">
-                <Label class="text-xs text-slate-500">Valor Mensal Fixo (R$)</Label>
-                <Input type="number" v-model.number="patient.value_per_month" placeholder="870.00" />
+            <!-- Specific fields based on modality -->
+            <div class="p-6 rounded-[2rem] bg-slate-50/50 border border-slate-200/20 space-y-6">
+              <!-- Fields for Per Session -->
+              <div v-if="patient.payment_modality === 'por_sessao'" class="grid md:grid-cols-2 gap-6 animate-in fade-in slide-in-from-top-2">
+                <div class="space-y-2">
+                  <Label class="text-xs text-slate-500">Valor Unitário por Sessão (R$)</Label>
+                  <Input type="number" v-model.number="patient.value_per_session" placeholder="150.00" />
+                </div>
               </div>
-              <div class="space-y-2">
-                <Label class="text-xs text-slate-500">Desconto por Falta do Terapeuta (R$)</Label>
-                <Input type="number" v-model.number="patient.session_discount_value" placeholder="150.00" />
+
+              <!-- Fields for Monthly Package -->
+              <div v-if="patient.payment_modality === 'pacote_mensal'" class="grid md:grid-cols-2 gap-6 animate-in fade-in slide-in-from-top-2">
+                <div class="space-y-2">
+                  <Label class="text-xs text-slate-500">Valor Mensal Fixo (R$)</Label>
+                  <Input type="number" v-model.number="patient.value_per_month" placeholder="870.00" />
+                </div>
+                <div class="space-y-2">
+                  <Label class="text-xs text-slate-500">Desconto por Falta do Terapeuta (R$)</Label>
+                  <Input type="number" v-model.number="patient.session_discount_value" placeholder="150.00" />
+                </div>
               </div>
-              <div class="col-span-2 p-3 rounded-2xl bg-blue-50 border border-blue-100/50">
-                <p class="text-[10px] text-blue-700 font-medium">
-                  ℹ️ No modo Pacote Mensal, o faturamento é considerado fixo para fins de previsão financeira, independentemente do número de sessões realizadas no mês.
-                </p>
+              
+              <div v-if="patient.payment_timing === 'antes_consulta'" class="p-3 rounded-2xl bg-amber-50 border border-amber-100/50 flex gap-3 items-start">
+                  <span class="text-lg">🛡️</span>
+                  <p class="text-[10px] text-amber-700 font-medium">
+                    Monitoramento Ativo: O sistema solicitará o comprovante de pagamento antes de liberar o link da sessão ou confirmar o agendamento no portal do paciente.
+                  </p>
               </div>
             </div>
-          </div>
-          <div class="flex justify-end border-t border-slate-200/20 pt-8">
-            <Button @click="updatePatient" :disabled="isUpdating" variant="neu" class="rounded-full bg-slate-900 text-white px-10 h-12 shadow-xl hover:scale-105 active:scale-95 transition-all duration-300">
-              <Spinner v-if="isUpdating" class="w-4 h-4 mr-2" />
-              {{ isUpdating ? 'Rodando...' : 'Salvar Alterações' }}
-            </Button>
-          </div>
+
+            <div class="flex justify-end border-t border-slate-200/20 pt-8">
+              <Button @click="updatePatient" :disabled="isUpdating" variant="neu" class="rounded-full bg-slate-900 text-white px-10 h-12 shadow-xl hover:scale-105 active:scale-95 transition-all duration-300">
+                <Spinner v-if="isUpdating" class="w-4 h-4 mr-2" />
+                {{ isUpdating ? 'Rodando...' : 'Salvar Alterações' }}
+              </Button>
+            </div>
         </CardContent>
       </Card>
 
@@ -293,10 +329,15 @@ onMounted(fetchPatientData)
                 <Sparkles v-else class="w-4 h-4 mr-2 text-amber-500 group-hover:scale-110 transition-transform" />
                 {{ isProcessingAI ? 'Processando...' : 'Melhorar com IA' }}
               </Button>
-              <Button @click="saveNote" :disabled="isSavingNote || !newNote.trim()" variant="neu" class="rounded-full bg-slate-900 text-white px-8 h-12 hover:scale-105 active:scale-95 transition-all duration-300 shadow-md">
-                <Spinner v-if="isSavingNote" class="w-4 h-4 mr-2" />
-                {{ isSavingNote ? 'Salvando...' : 'Registrar Evolução' }}
-              </Button>
+              <div class="flex gap-3">
+                <Button v-if="lastDraft" @click="revertAI" variant="outline" class="rounded-full border-slate-200 text-slate-500 px-6 h-12 hover:bg-slate-50 transition-all">
+                  Desfazer
+                </Button>
+                <Button @click="saveNote" :disabled="isSavingNote || !newNote.trim()" variant="neu" class="rounded-full bg-slate-900 text-white px-8 h-12 hover:scale-105 active:scale-95 transition-all duration-300 shadow-md">
+                  <Spinner v-if="isSavingNote" class="w-4 h-4 mr-2" />
+                  {{ isSavingNote ? 'Salvando...' : 'Registrar Evolução' }}
+                </Button>
+              </div>
             </div>
           </div>
           <Separator class="opacity-30" />

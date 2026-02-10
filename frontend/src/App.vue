@@ -1,55 +1,70 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, provide } from 'vue'
 import { useRoute } from 'vue-router'
-import Navbar from './components/Navbar.vue'
-import ChatWidget from './components/ChatWidget.vue'
-import AICounter from './components/AICounter.vue'
-import MagneticParticles from '@/components/ui/MagneticParticles.vue'
-import { useAuth } from './composables/useAuth'
-import { useUIPreferences } from './composables/useUIPreferences'
-import { useInactivity } from './composables/useInactivity'
-import { useFavicon } from './composables/useFavicon'
-import AssistantScreenSaver from '@/components/ui/AssistantScreenSaver.vue'
 import { Toaster } from '@/components/ui/sonner'
+import Navbar from '@/components/layout/Navbar.vue'
+import ChatWidget from '@/components/assistant/ChatWidget.vue'
+import MagneticParticles from '@/components/assistant/visuals/MagneticParticles.vue'
+import AssistantScreenSaver from '@/components/assistant/visuals/AssistantScreenSaver.vue'
+import LogoutOverlay from '@/components/auth/LogoutOverlay.vue'
+import MagneticTooltip from '@/components/ui/MagneticTooltip.vue'
+import PerspectiveSwitcher from '@/components/layout/PerspectiveSwitcher.vue'
+import { useAuth } from '@/composables/useAuth'
+import { useUIPreferences } from '@/composables/useUIPreferences'
+import { useInactivity } from '@/composables/useInactivity'
 
-const { preferences } = useUIPreferences()
-useFavicon() // Activate animated favicon
-
-const route = useRoute()
 const { user } = useAuth()
-const isLoginPage = computed(() => route.path === '/login')
-const tenantId = computed(() => user.value?.uid || "default-psy-1")
+const { preferences, fetchPreferences } = useUIPreferences()
+// const router = useRouter() // Removed as unused
+const route = useRoute()
 
-// Inactivity Tracker based on preferences
+// Fetch preferences when user is authenticated
+watch(user, async (newUser) => {
+  if (newUser) {
+    await fetchPreferences()
+  }
+}, { immediate: true })
+
+const isPublicPage = computed(() => ['/login', '/', '/orb-test', '/design-test'].includes(route.path))
+const isLoggingOut = ref(false)
+const logoutUserName = computed(() => user.value?.displayName || user.value?.email || '')
+// const tenantId = computed(() => user.value?.uid || "default-psy-1")
+
+// AI Assistant & Screensaver State
+const screensaverActive = ref(false)
 const inactivityTimeout = computed(() => (preferences.value.screensaverTimeout || 60) * 1000)
 const { isInactive, resetInactivity } = useInactivity(inactivityTimeout.value)
 
-const screensaverActive = ref(false)
+const showParticles = computed(() => preferences.value.enableParticles)
 
-// Trigger screensaver when inactive AND enabled
+// Global Logout logic
+const handleGlobalLogout = async (logoutFn: () => Promise<void>) => {
+  isLoggingOut.value = true
+  await new Promise(resolve => setTimeout(resolve, 2000))
+  await logoutFn()
+  isLoggingOut.value = false
+}
+
+provide('globalLogout', handleGlobalLogout)
+
+// Watchers
 watch([isInactive, () => preferences.value.enableScreensaver], ([inactive, enabled]) => {
-  if (inactive && enabled) {
+  if (inactive && enabled && !isPublicPage.value) {
     screensaverActive.value = true
-  } else if (!enabled) {
-    screensaverActive.value = false
   }
 })
 
-function dismissScreensaver() {
+const dismissScreensaver = () => {
   screensaverActive.value = false
   resetInactivity()
 }
-
-// Computed properties for cleaner template bindings
-const showParticles = computed(() => preferences.value.enableParticles)
-
-watch(preferences, (val) => {
-  console.log('[App.vue] Preferences changed:', val)
-}, { deep: true })
 </script>
 
 <template>
-  <div v-if="isLoginPage">
+  <LogoutOverlay :active="isLoggingOut" :userName="logoutUserName" />
+  <MagneticTooltip />
+
+  <div v-if="isPublicPage">
     <RouterView />
   </div>
 
@@ -71,7 +86,7 @@ watch(preferences, (val) => {
     </div>
 
     <ChatWidget :screensaver-active="screensaverActive" />
-    <AICounter :tenantId="tenantId" />
+    <PerspectiveSwitcher />
   </div>
 </template>
 

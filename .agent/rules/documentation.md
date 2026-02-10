@@ -1,3 +1,7 @@
+---
+trigger: always_on
+---
+
 # Documentation Standard (Antigravity Role)
 
 This rule ensures that the system documentation is a living, high-quality asset, synchronized with every feature deployment.

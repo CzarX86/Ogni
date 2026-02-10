@@ -18,7 +18,7 @@ async def create_patient(patient_in: PatientCreate, psychologist_id: str = Depen
         **patient_in.model_dump(),
         psychologist_id=psychologist_id
     )
-    patient_id = firebase_service.create("patients", patient)
+    patient_id = firebase_service.create("patients", patient, user_id=psychologist_id)
     return patient_id
 
 @router.get("/", response_model=List[Patient])
@@ -41,19 +41,28 @@ async def get_patient(patient_id: str):
     return patient
 
 @router.put("/{patient_id}")
-async def update_patient(patient_id: str, updates: dict):
+async def update_patient(patient_id: str, updates: dict, psychologist_id: str = Depends(get_psychologist_id)):
     """
     Updates patient details.
     """
-    firebase_service.update("patients", patient_id, updates)
+    # Verify ownership
+    existing = firebase_service.get("patients", patient_id, Patient)
+    if not existing or existing.psychologist_id != psychologist_id:
+        raise HTTPException(status_code=404, detail="Patient not found or access denied")
+        
+    firebase_service.update("patients", patient_id, updates, user_id=psychologist_id)
     return {"message": "Patient updated successfully"}
 
 @router.delete("/{patient_id}")
-async def delete_patient(patient_id: str):
+async def delete_patient(patient_id: str, psychologist_id: str = Depends(get_psychologist_id)):
     """
     Deletes a patient.
     """
-    firebase_service.delete("patients", patient_id)
+    existing = firebase_service.get("patients", patient_id, Patient)
+    if not existing or existing.psychologist_id != psychologist_id:
+        raise HTTPException(status_code=404, detail="Patient not found or access denied")
+        
+    firebase_service.delete("patients", patient_id, user_id=psychologist_id)
     return {"message": "Patient deleted successfully"}
 
 from app.models.schemas import EvolutionNote, EvolutionNoteCreate
@@ -82,7 +91,7 @@ async def create_evolution_note(patient_id: str, note_in: EvolutionNoteCreate, p
         patient_id=patient_id,
         psychologist_id=psychologist_id
     )
-    note_id = firebase_service.create("evolution_notes", note)
+    note_id = firebase_service.create("evolution_notes", note, user_id=psychologist_id)
     return note_id
 
 @router.post("/{patient_id}/ai/process-evolution")
@@ -97,3 +106,14 @@ async def process_evolution_note(patient_id: str, payload: Dict[str, str], psych
     ai_service = get_evolution_ai_service(psychologist_id)
     processed_content = await ai_service.process_draft(draft)
     return {"processed_content": processed_content}
+
+@router.get("/evolution-notes/all", response_model=List[EvolutionNote])
+async def list_all_evolution_notes(psychologist_id: str = Depends(get_psychologist_id)):
+    """
+    Lists all evolution notes for all patients of the authenticated psychologist.
+    """
+    filters = [("psychologist_id", "==", psychologist_id)]
+    notes = firebase_service.list("evolution_notes", EvolutionNote, filters=filters)
+    # Sort by date descending
+    notes.sort(key=lambda x: x.date, reverse=True)
+    return notes

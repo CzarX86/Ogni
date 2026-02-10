@@ -25,8 +25,15 @@ A plataforma RorschApp é um ecossistema SaaS multi-tenant focado na gestão ter
 5.  **Motor de Políticas (v1)**:
     - Componente central que processa as regras de negócio parametrizáveis (confirmação, cancelamento, reposição, férias).
 
-6.  **Módulo de Inteligência Artificial**:
-    - Integração com LLMs para processamento de áudios (pós-consulta), geração de relatórios (pré-consulta) e triagem de chat.
+6.  **Módulo de Inteligência Artificial (RorschAI)**:
+    - **Orquestrador de Agentes**: Gerencia a ativação de robôs especializados por abordagem técnica (TCC, Junguiana, etc.).
+    - **Base de Conhecimento (RAG/Markdown)**: Intake de arquivos Markdown (lvros, guidelines técnicos) para orientar o comportamento dos robôs.
+    - **Humanization Engine**: Garante que o Bot do paciente tenha uma personalidade fluida e empática, seguindo protocolos de segurança (crise).
+    - **Workflow de Insights**: Processamento em rascunhos (Drafts) permitindo a interação humana (brainstorming) antes da persistência no prontuário.
+
+7.  **Motor de Políticas (Template Engine)**:
+    - Transforma regras de negócio abstratas em objetos de classe persistidos no DB.
+    - Interface para criação de regras assistida por IA.
 
 ### 1.2 Diagrama de Fluxo (Simplificado)
 

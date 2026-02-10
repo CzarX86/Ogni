@@ -1,0 +1,179 @@
+import { ref } from 'vue';
+import { useRouter } from 'vue-router';
+import { toast } from '@/components/ui/sonner';
+import { api } from '../services/api';
+
+export type AIPermissions = {
+  navigate: boolean;
+  click: boolean;
+  fill_form: boolean;
+};
+
+const permissions = ref<AIPermissions>({
+  navigate: false,
+  click: false,
+  fill_form: false,
+});
+
+const showAuthModal = ref(false);
+const pendingAction = ref<{ type: string; data: any } | null>(null);
+
+/**
+ * useAIDispatcher - Executes UI actions suggested by the AI with LGPD authorization.
+ */
+export function useAIDispatcher() {
+  const router = useRouter();
+
+  // Load initial permissions from settings if available (cached for the session)
+  const initializePermissions = (initial?: Partial<AIPermissions>) => {
+    if (initial) {
+      permissions.value = { ...permissions.value, ...initial };
+    }
+  };
+
+  const setPermission = async (type: keyof AIPermissions, enabled: boolean, persist = true) => {
+    permissions.value[type] = enabled;
+    if (persist) {
+      try {
+        await api.post('/psychologists/settings', { ai_ui_permissions: permissions.value });
+      } catch (e) {
+        console.error('Failed to persist AI permissions:', e);
+      }
+    }
+  };
+
+  const dispatchAction = async (action: { type: string; data: any }) => {
+    const type = action.type as keyof AIPermissions | 'show_toast';
+    
+    if (type === 'show_toast') {
+        toast(action.data.message || action.data);
+        return;
+    }
+
+    // Check LGPD Authorization
+    if (permissions.value[type as keyof AIPermissions] !== true) {
+      console.log(`[AIDispatcher] Action ${type} blocked. Requesting authorization.`);
+      pendingAction.value = action;
+      showAuthModal.value = true;
+      return;
+    }
+
+    console.log(`[AIDispatcher] Executing authorized action: ${action.type}`, action.data);
+
+    // Helper to wait for an element to appear (for chained actions after navigation)
+    const waitForElement = async (selector: string, findFn: (els: HTMLElement[]) => HTMLElement | null, timeout = 2000): Promise<HTMLElement | null> => {
+      const start = Date.now();
+      while (Date.now() - start < timeout) {
+        const els = Array.from(document.querySelectorAll(selector)) as HTMLElement[];
+        const found = findFn(els);
+        if (found) return found;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      return null;
+    };
+
+    switch (action.type) {
+      case 'navigate':
+        if (action.data.path) {
+          router.push(action.data.path);
+          // Small delay to allow route change to start
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        break;
+
+      case 'click':
+        const targetId = action.data.id;
+        const targetText = action.data.text;
+        
+        const clickEl = await waitForElement(
+          'button, a, [role="button"]',
+          (els) => {
+            if (targetId) {
+              const el = document.getElementById(targetId);
+              if (el) return el;
+            }
+            if (targetText) {
+              return els.find(b => 
+                b.textContent?.toLowerCase().includes(targetText.toLowerCase()) || 
+                b.getAttribute('aria-label')?.toLowerCase().includes(targetText.toLowerCase())
+              ) || null;
+            }
+            return null;
+          }
+        );
+
+        if (clickEl) {
+          clickEl.click();
+          toast.success(`Assistente clicou em: ${targetText || targetId}`);
+        } else {
+          console.warn(`[AIDispatcher] Element not found for click (timed out):`, action.data);
+        }
+        break;
+
+      case 'fill_form':
+        const fields = action.data.fields || action.data;
+        for (const [key, value] of Object.entries(fields)) {
+          const targetInput = await waitForElement(
+            'input, textarea, select',
+            (els) => {
+              return (els as (HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement)[]).find(input => {
+                const id = input.id;
+                const label = document.querySelector(`label[for="${id}"]`)?.textContent?.toLowerCase() || '';
+                const placeholder = (input as any).placeholder?.toLowerCase() || '';
+                const name = input.name?.toLowerCase() || '';
+                
+                return label.includes(key.toLowerCase()) || 
+                       placeholder.includes(key.toLowerCase()) || 
+                       name.includes(key.toLowerCase()) ||
+                       id.includes(key.toLowerCase());
+              }) || null;
+            }
+          ) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+
+          if (targetInput) {
+            targetInput.value = String(value);
+            targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+            targetInput.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        }
+        toast.info('Dados preenchidos pela Assistente');
+        break;
+
+      default:
+        console.warn(`[AIDispatcher] Unknown action type: ${action.type}`);
+    }
+  };
+
+  const resolvePendingAction = async (authorizeFuture: boolean) => {
+    if (!pendingAction.value) return;
+    
+    const type = pendingAction.value.type as keyof AIPermissions;
+    if (authorizeFuture) {
+      await setPermission(type, true);
+    }
+    
+    // Execute the action onceauthorized (or just run it for this time)
+    const actionToRun = pendingAction.value;
+    pendingAction.value = null;
+    showAuthModal.value = false;
+    
+    // Temporarily bypass permission check for this specific execution if not persistent
+    if (!authorizeFuture) {
+        const originalPermission = permissions.value[type];
+        permissions.value[type] = true;
+        await dispatchAction(actionToRun);
+        permissions.value[type] = originalPermission;
+    } else {
+        await dispatchAction(actionToRun);
+    }
+  };
+
+  return { 
+    dispatchAction, 
+    showAuthModal, 
+    pendingAction, 
+    resolvePendingAction,
+    initializePermissions,
+    permissions
+  };
+}

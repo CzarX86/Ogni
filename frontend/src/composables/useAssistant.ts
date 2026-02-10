@@ -1,6 +1,6 @@
 import { ref, readonly } from 'vue'
 
-export type AssistantState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'success' | 'error' | 'disabled'
+export type AssistantState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'success' | 'error' | 'disabled' | 'analyzing' | 'alert'
 
 const currentState = ref<AssistantState>('idle')
 const lastMessage = ref<string | null>(null)
@@ -28,12 +28,17 @@ export function useAssistant() {
     setTimeout(() => setIdle(), 3000)
   }
 
+  const setAnalyzing = () => setState('analyzing')
+  const setAlert = () => setState('alert')
+
   return {
     state: readonly(currentState),
     lastMessage: readonly(lastMessage),
     setState,
     setSpeaking,
     setThinking,
+    setAnalyzing,
+    setAlert,
     setIdle,
     setListening,
     setSuccess,

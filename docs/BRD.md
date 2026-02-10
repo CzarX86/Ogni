@@ -8,10 +8,27 @@ Plataforma SaaS para psicólogos/terapeutas cobrindo Antes, Durante (futuro), De
 - **App do paciente (PWA/atalho)**: agenda em lista, confirmação, tracking/diário, “meu tratamento”, financeiro, chat.
 - **Portal do contador**: relatórios e upload de NFs.
 
-**Cliente principal**: terapeuta.
-**Atores secundários**: paciente e contador.
+## 2. Personagens (Atores)
 
-## 2. Objetivos de Negócio
+- **Terapeuta**: Cliente principal. Foco em gestão clínica, financeira e suporte de IA.
+- **Paciente**: Usuário do App. Foco em engajamento, acompanhamento (tracking) e facilidades financeiras/agenda.
+- **Contador**: Usuário auxiliar. Foco em rotinas contábeis, relatórios e obrigações fiscais.
+
+## 3. Ciclo de Vida da Consulta
+
+A plataforma organiza as operações em três momentos críticos:
+
+1. **Antes da Consulta**: Foco em preparação. Relatório pré-consulta, histórico, contratos (exercícios/combinados) e confirmação automática (24h).
+2. **Durante a Consulta**: Foco em execução. Geração de insights em tempo real (fila de ideias para o futuro).
+3. **Depois da Consulta**: Foco em digestão. Notas rápidas (áudio/texto), expansão via IA para rascunhos (drafts), atualização de trackers e evolução do paciente.
+
+## 4. Ambientes do Sistema
+
+- **Ambiente de Consultas**: Envolve todas as rotinas da terapia, relatórios e gestão de agenda.
+- **Ambiente Financeiro**: Gestão de contas a pagar/receber, pacotes, avulsos e contabilidade.
+- **Ambiente Legal**: Gestão de contratos ativos com pacientes e terceiros (advogados, contadores), armazenamento seguro de cláusulas e documentos.
+
+## 5. Objetivos de Negócio
 
 - Reduzir esforço operacional do terapeuta (confirmação, reposição, cobrança, notas e relatórios).
 - Aumentar previsibilidade (políticas parametrizáveis; alertas de desconto; regras claras de reposição).

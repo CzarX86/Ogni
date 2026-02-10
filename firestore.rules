@@ -2,11 +2,57 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Allow authenticated users to read/write their own data
-    // (Assuming documents are tagged with a chemist_id or similar, 
-    // but for now let's allow general authenticated access to unblock)
-    match /{document=**} {
-      allow read, write: if request.auth != null;
+    // Helper function to check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Helper function to check if user is the owner of the psychologist record
+    function isOwner(psychologistId) {
+      return isAuthenticated() && request.auth.uid == psychologistId;
+    }
+
+    // Helper function to check if a document belongs to the authenticated psychologist
+    function belongsToUser() {
+      return isAuthenticated() && request.resource.data.psychologist_id == request.auth.uid;
+    }
+
+    // Psychologists can only read/write their own profiles
+    match /psychologists/{psychologistId} {
+      allow read, write: if isOwner(psychologistId);
+    }
+
+    // Isolated collections based on psychologist_id
+    match /patients/{document} {
+      allow read, write: if isAuthenticated() && (resource == null || resource.data.psychologist_id == request.auth.uid) && (request.method == 'DELETE' || request.resource.data.psychologist_id == request.auth.uid);
+    }
+
+    match /appointments/{document} {
+      allow read, write: if isAuthenticated() && (resource == null || resource.data.psychologist_id == request.auth.uid) && (request.method == 'DELETE' || request.resource.data.psychologist_id == request.auth.uid);
+    }
+
+    match /invitations/{document} {
+      // Patients need to read invitation by ID/Token without auth (initial check)
+      // but let's restrict write to psychologists
+      allow read: if true; 
+      allow write: if isAuthenticated() && (resource == null || resource.data.psychologist_id == request.auth.uid) && (request.method == 'DELETE' || request.resource.data.psychologist_id == request.auth.uid);
+    }
+
+    match /evolution_notes/{document} {
+      allow read, write: if isAuthenticated() && (resource == null || resource.data.psychologist_id == request.auth.uid) && (request.method == 'DELETE' || request.resource.data.psychologist_id == request.auth.uid);
+    }
+
+    match /financial_records/{document} {
+      allow read, write: if isAuthenticated() && (resource == null || resource.data.psychologist_id == request.auth.uid) && (request.method == 'DELETE' || request.resource.data.psychologist_id == request.auth.uid);
+    }
+
+    match /recurring_expenses/{document} {
+      allow read, write: if isAuthenticated() && (resource == null || resource.data.psychologist_id == request.auth.uid) && (request.method == 'DELETE' || request.resource.data.psychologist_id == request.auth.uid);
+    }
+
+    match /ai_usage_logs/{document} {
+      allow read: if isAuthenticated() && resource.data.tenant_id == request.auth.uid;
+      allow write: if false; // Only backend should write logs
     }
   }
 }

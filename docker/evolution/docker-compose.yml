@@ -1,0 +1,43 @@
+services:
+  evolution_db:
+    image: postgres:15-alpine
+    container_name: evolution_db
+    restart: always
+    environment:
+      POSTGRES_DB: evolution_db
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: evolution_pass
+    ports:
+      - "5442:5432"
+    volumes:
+      - evolution_db_data:/var/lib/postgresql/data
+    networks:
+      - evolution_net
+
+  evolution_redis:
+    image: redis:alpine
+    container_name: evolution_redis
+    restart: always
+    networks:
+      - evolution_net
+
+  evolution_api:
+    image: atendai/evolution-api:latest
+    container_name: evolution_api
+    restart: always
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env.evolution
+    depends_on:
+      - evolution_db
+      - evolution_redis
+    networks:
+      - evolution_net
+
+networks:
+  evolution_net:
+    driver: bridge
+
+volumes:
+  evolution_db_data:

@@ -46,19 +46,51 @@ class PatientContractAcceptance(BaseModel):
     accepted: bool
     timestamp: datetime = Field(default_factory=datetime.utcnow)
 
+class UIPreferences(BaseModel):
+    enableParticles: bool = True
+    enableDepthEffect: bool = True
+    themeMode: str = "soft-modern"
+    orbStyle: str = "liquid" # liquid, rorschach, ferrofluid
+    orbPosition: str = "navbar" # navbar, bottom-right
+    sidebarCollapsed: bool = False
+    enableScreensaver: bool = True
+    screensaverTimeout: int = 60
+    preferredPerspective: str = "psychologist" # owner, psychologist, patient
+
+class PsychologistSettings(BaseModel):
+    ai_model: str = "gpt-4o-mini"
+    working_hours: Dict = {"start": "08:00", "end": "18:00"}
+    cancellation_policy: str = "Padrão: 24h de antecedência para cancelamento gratuito."
+    reminder_rules: List[Dict] = [
+        {"type": "whatsapp", "timing": 24, "unit": "hours"},
+        {"type": "whatsapp", "timing": 1, "unit": "hours"}
+    ]
+    availability: Dict = {}
+    ui: UIPreferences = Field(default_factory=UIPreferences)
+
 class Psychologist(BaseIDModel):
     name: Optional[str] = None
     email: Optional[EmailStr] = None
     crp: Optional[str] = None
     specialties: List[str] = []
     bio: Optional[str] = None
-    settings: Dict = {}
+    setup_completed: bool = False
+    settings: PsychologistSettings = Field(default_factory=PsychologistSettings)
 
 from enum import Enum
 
 class PaymentModality(str, Enum):
     PER_SESSION = "por_sessao"
     MONTHLY_PACKAGE = "pacote_mensal"
+
+class PaymentTiming(str, Enum):
+    BEFORE_CONSULTATION = "antes_da_consulta"
+    AFTER_CONSULTATION = "apos_da_consulta"
+
+class InvitationStatus(str, Enum):
+    PENDING = "pendente"
+    ACCEPTED = "aceito"
+    EXPIRED = "expirado"
 
 class Patient(BaseIDModel):
     psychologist_id: str  # Foreign Key to Psychologist.id
@@ -82,6 +114,7 @@ class Patient(BaseIDModel):
     contract_acceptance: List[PatientContractAcceptance] = []
     # Payment modality fields
     payment_modality: Optional[PaymentModality] = PaymentModality.PER_SESSION
+    payment_timing: Optional[PaymentTiming] = PaymentTiming.AFTER_CONSULTATION
     # Discount value used when therapist misses a session in a monthly package
     session_discount_value: Optional[float] = None 
 
@@ -109,6 +142,7 @@ class PatientCreate(BaseModel):
     discharge_date: Optional[str] = None
     # Payment modality fields
     payment_modality: Optional[PaymentModality] = PaymentModality.PER_SESSION
+    payment_timing: Optional[PaymentTiming] = PaymentTiming.AFTER_CONSULTATION
     session_discount_value: Optional[float] = None
     contract_acceptance: List[PatientContractAcceptance] = []
 
@@ -148,6 +182,7 @@ class FinancialRecordType(str):
 class FinancialRecord(BaseIDModel):
     psychologist_id: Optional[str] = None
     patient_id: Optional[str] = None # Optional for general expenses
+    appointment_id: Optional[str] = None # Link record to specific appointment
     amount: float
     description: str
     date: datetime = Field(default_factory=datetime.utcnow)
@@ -178,6 +213,7 @@ class FinancialRecordCreate(BaseModel):
     type: str = FinancialRecordType.REVENUE
     date: Optional[datetime] = None
     patient_id: Optional[str] = None
+    appointment_id: Optional[str] = None
 
 class AppointmentStatus(str):
     DRAFT = "draft"
@@ -186,6 +222,7 @@ class AppointmentStatus(str):
     CANCELED = "canceled"
     COMPLETED = "completed"
     NOSHOW = "noshow"
+    PAID = "pago" # Added explicit PAID status for tracking
 
 class Appointment(BaseIDModel):
     psychologist_id: str
@@ -197,6 +234,8 @@ class Appointment(BaseIDModel):
     type: str = "Presencial" # Replaced is_online with type
     meeting_link: Optional[str] = None
     payment_required: bool = False
+    payment_confirmed: bool = False
+    payment_proof_url: Optional[str] = None
     amount: float = 0.0
     clinical_note_id: Optional[str] = None
 
@@ -205,6 +244,14 @@ class AppointmentCreate(BaseModel):
     start_time: datetime
     type: str = "Presencial"
     notes: Optional[str] = None
+
+class PatientBalance(BaseIDModel):
+    patient_id: str
+    psychologist_id: str
+    sessions_allowed: int = 0
+    sessions_used: int = 0
+    balance_amount: float = 0.0 # For accounts with prepaid credit
+    last_updated: datetime = Field(default_factory=datetime.utcnow)
 
 class AIUsageLog(BaseIDModel):
     tenant_id: str # Psychologist.id
@@ -217,4 +264,26 @@ class AIUsageLog(BaseIDModel):
     estimated_cost_usd: float
     estimated_cost_brl: float
     timestamp: datetime = Field(default_factory=datetime.utcnow)
+
+class AuditLog(BaseIDModel):
+    tenant_id: str
+    user_id: str # The psychologist or IA
+    action: str # CREATE, UPDATE, DELETE
+    collection: str
+    doc_id: str
+    previous_state: Optional[Dict] = None
+    new_state: Optional[Dict] = None
+    timestamp: datetime = Field(default_factory=datetime.utcnow)
+
+class Invitation(BaseIDModel):
+    psychologist_id: str
+    patient_id: Optional[str] = None
+    token: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    patient_name: Optional[str] = None
+    expires_at: datetime
+    status: InvitationStatus = InvitationStatus.PENDING
+
+    model_config = {
+        "use_enum_values": True
+    }
 

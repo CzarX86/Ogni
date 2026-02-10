@@ -39,3 +39,9 @@ Dado que o sistema lida com dados de saúde (prontuários), a RorschApp adota um
 - **Logs de Acesso**: Registro de quem acessou cada prontuário e quando.
 - **Trilha de Auditoria**: Mudanças de contrato, registros de férias e assinaturas eletrônicas são persistidos com evidências técnicas (IP, Timestamp, Hash).
 - **Notificação**: Plano de resposta a incidentes para notificar a ANPD e os titulares em caso de vazamento.
+
+## 4. Camadas Adicionais de Segurança
+
+- **Anonimização Contábil**: Exportações para o Portal do Contador devem obrigatoriamente anonimizar nomes de pacientes e detalhes clínicos, preservando apenas IDs internos, valores transacionais e datas fiscais.
+- **Segurança da IA (Crisis Protocol)**: O Bot do Paciente possui "Guardrails" de segurança para detectar ideação suicida ou crises agudas. Nestes casos, o bot é programado para interromper o diálogo automático e direcionar obrigatoriamente para serviços de emergência e contato direto com o terapeuta.
+- **Isolamento de Tenant**: Implementação de Row-Level Security (RLS) no banco de dados para garantir que dados de uma clínica nunca "vazem" para outra, mesmo em erros de aplicação.

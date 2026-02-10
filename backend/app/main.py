@@ -3,34 +3,41 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.usage import router as usage_router
 from app.api.patients import router as patient_router
 from app.api.appointments import router as appointment_router
+from app.api.psychologists import router as psychologist_router
+from app.api.finance import router as finance_router
 from app.api.chat import router as chat_router
+from app.api.whatsapp import router as whatsapp_router
+from app.api.invitations import router as invitations_router
+from app.api.feedback import router as feedback_router
 
-app = FastAPI(title="RorschApp API", version="0.1.0")
+app = FastAPI(title="RorschApp API", version="0.1.0", redirect_slashes=False)
 
 # CORS Configuration
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:8000",
+        "http://localhost:4173",
         "https://gestio-digital.web.app",
         "https://gestio-digital.firebaseapp.com",
-        "http://localhost:5173",
-        "http://localhost:8000",
-        "http://localhost:4173"
     ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-from app.api.psychologists import router as psychologist_router
-from app.api.finance import router as finance_router
+
 
 app.include_router(usage_router)
 app.include_router(patient_router)
 app.include_router(appointment_router)
 app.include_router(chat_router)
+app.include_router(whatsapp_router)
 app.include_router(psychologist_router)
 app.include_router(finance_router)
+app.include_router(invitations_router)
 
 
 @app.get("/")

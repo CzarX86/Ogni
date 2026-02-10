@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { ref, onMounted, watch } from 'vue'
+import { ref, onMounted, onUnmounted, watch } from 'vue'
 import { getLocalTimeZone, today } from "@internationalized/date"
 import { useRoute } from 'vue-router'
-import { api } from '../services/api'
-import { useAuth } from '../composables/useAuth'
+import { api } from '@/services/api'
+import { useAuth } from '@/composables/useAuth'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Calendar } from '@/components/ui/calendar'
@@ -13,7 +13,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { LayoutDashboard, Sparkles, CheckCircle, XCircle, UserX } from 'lucide-vue-next'
-import TimelineWidget from '@/components/TimelineWidget.vue'
+import TimelineWidget from '@/components/agenda/TimelineWidget.vue'
 
 const route = useRoute()
 useAuth()
@@ -35,7 +35,7 @@ const fetchAppointments = async () => {
   try {
     isLoading.value = true
     const dateStr = selectedDate.value.toString()
-    appointments.value = await api.get(`/appointments/?date=${dateStr}`)
+    appointments.value = await api.get(`/appointments?date=${dateStr}`)
   } catch (error) {
     console.error('Failed to fetch appointments:', error)
   } finally {
@@ -66,7 +66,7 @@ const fetchMonthAppointments = async () => {
         const lastDay = new Date(year, month, 0).getDate() 
         const end_date = `${year}-${String(month).padStart(2, '0')}-${lastDay}`
 
-        const data = await api.get('/appointments/', { params: { start_date, end_date } })
+        const data = await api.get('/appointments', { params: { start_date, end_date } })
         
         const map: Record<string, Array<{status: string}>> = {}
         data.forEach((app: any) => {
@@ -92,7 +92,7 @@ const getAppointmentsForDate = (date: any) => {
 
 const fetchPatients = async () => {
   try {
-    patients.value = await api.get('/patients/')
+    patients.value = await api.get('/patients')
   } catch (error) {
     console.error('Failed to fetch patients:', error)
   }
@@ -107,7 +107,7 @@ const handleCreateAppointment = async () => {
     
     localStorage.setItem('last_appointment_type', scheduleForm.value.type)
     
-    await api.post('/appointments/', {
+    await api.post('/appointments', {
       patient_id: scheduleForm.value.patient_id,
       start_time: startTime,
       type: scheduleForm.value.type,
@@ -163,6 +163,51 @@ onMounted(() => {
   }
 })
 
+// --- Magnetic Tooltip Logic ---
+const tooltipX = ref(0)
+const tooltipY = ref(0)
+const tooltipVisible = ref(false)
+const tooltipText = ref('')
+
+const updateMousePos = (e: MouseEvent) => {
+  let x = e.clientX + 12
+  let y = e.clientY + 12
+  
+  // Bounds checking to keep it on screen
+  const pad = 10
+  const estimatedWidth = 140
+  if (x + estimatedWidth > window.innerWidth - pad) {
+    x = e.clientX - estimatedWidth - 12
+  }
+  
+  tooltipX.value = x
+  tooltipY.value = y
+}
+
+onMounted(() => {
+  window.addEventListener('mousemove', updateMousePos)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('mousemove', updateMousePos)
+})
+
+watch(tooltipVisible, (visible) => {
+  if (!visible) {
+    // Optional: reset pos or handle hide logic
+  }
+})
+
+const showTooltip = (text: string) => {
+  tooltipText.value = text
+  tooltipVisible.value = true
+}
+
+const hideTooltip = () => {
+  tooltipVisible.value = false
+}
+// -----------------------------
+
 watch(selectedDate, (newDate, oldDate) => {
     fetchAppointments()
     if (!oldDate || newDate.month !== oldDate.month || newDate.year !== oldDate.year) {
@@ -183,7 +228,7 @@ watch(selectedDate, (newDate, oldDate) => {
         <DialogTrigger asChild>
           <Button variant="neu" class="rounded-full px-6 bg-slate-900 text-white hover:bg-slate-800 hover:scale-105 active:scale-95 transition-all duration-300 shadow-lg" @click="isScheduleDialogOpen = true">Novo Agendamento</Button>
         </DialogTrigger>
-        <DialogContent class="sm:max-w-[425px] rounded-3xl neu-flat border-none">
+        <DialogContent class="sm:max-w-[425px] rounded-[2rem] neu-card border-none bg-paper">
           <DialogHeader>
             <DialogTitle>Novo Agendamento</DialogTitle>
             <DialogDescription>Selecione o paciente e o horário para a sessão.</DialogDescription>
@@ -192,7 +237,7 @@ watch(selectedDate, (newDate, oldDate) => {
             <div class="grid gap-2">
               <Label>Paciente</Label>
               <Select v-model="scheduleForm.patient_id">
-                <SelectTrigger class="rounded-xl border-none bg-slate-100/50"><SelectValue placeholder="Escolha um paciente" /></SelectTrigger>
+                <SelectTrigger class="rounded-xl border-none neu-input"><SelectValue placeholder="Escolha um paciente" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem v-for="p in patients" :key="p.id" :value="p.id">{{ p.name }}</SelectItem>
                 </SelectContent>
@@ -201,12 +246,12 @@ watch(selectedDate, (newDate, oldDate) => {
             <div class="grid grid-cols-2 gap-4">
               <div class="grid gap-2">
                 <Label for="time">Horário</Label>
-                <Input id="time" v-model="scheduleForm.start_time" type="time" class="rounded-xl border-none bg-slate-100/50" />
+                <Input id="time" v-model="scheduleForm.start_time" type="time" class="rounded-xl border-none neu-input" />
               </div>
               <div class="grid gap-2">
                 <Label>Tipo</Label>
                 <Select v-model="scheduleForm.type">
-                  <SelectTrigger class="rounded-xl border-none bg-slate-100/50"><SelectValue /></SelectTrigger>
+                  <SelectTrigger class="rounded-xl border-none neu-input"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="Presencial">Presencial</SelectItem>
                     <SelectItem value="Online">Online</SelectItem>
@@ -225,9 +270,9 @@ watch(selectedDate, (newDate, oldDate) => {
       </Dialog>
     </header>
 
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 px-4 md:px-0">
       <!-- Calendar Section (Bento Block) -->
-      <Card class="lg:col-span-1 rounded-[2.5rem] border-none shadow-sm glass overflow-hidden flex flex-col items-center pt-8 hover:shadow-xl transition-all duration-700">
+      <Card class="lg:col-span-1 rounded-[2.5rem] border-none shadow-none neu-card bg-paper overflow-hidden flex flex-col items-center pt-8 hover:scale-[1.02] transition-all duration-700 animate-fade-in-up">
         <CardContent class="p-0 w-full max-w-[340px]">
           <Calendar v-model="selectedDate" class="rounded-3xl border-none p-0 mx-auto bg-transparent">
              <template #day-content="{ date }">
@@ -250,9 +295,9 @@ watch(selectedDate, (newDate, oldDate) => {
            <div class="flex items-center justify-between">
              <div>
                <p class="text-[10px] uppercase font-black tracking-widest text-slate-400">Selecionado</p>
-               <p class="text-xl font-bold text-slate-800">{{ (selectedDate as any).day }} de {{ ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'][(selectedDate as any).month - 1] }}</p>
+               <p class="text-xl font-bold text-slate-900 tracking-tight">{{ (selectedDate as any).day }} de {{ ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'][(selectedDate as any).month - 1] }}</p>
              </div>
-             <Button variant="neu" size="icon" class="rounded-full w-12 h-12 bg-slate-900 text-white shadow-lg" @click="selectedDate = today(getLocalTimeZone())">
+             <Button variant="neu" size="icon" class="rounded-full w-12 h-12 bg-slate-900 text-white shadow-lg hover:rotate-12 transition-transform" @click="selectedDate = today(getLocalTimeZone())">
                 <span class="text-xs font-bold">Hoje</span>
              </Button>
            </div>
@@ -260,10 +305,10 @@ watch(selectedDate, (newDate, oldDate) => {
       </Card>
 
       <!-- Sessions Section (Bento Block) -->
-      <Card class="lg:col-span-2 rounded-[2.5rem] border-none shadow-sm glass hover:shadow-xl transition-all duration-700 delay-75 overflow-hidden flex flex-col min-h-[500px]">
+      <Card class="lg:col-span-2 rounded-[2.5rem] border-none shadow-none neu-card bg-paper hover:scale-[1.01] transition-all duration-700 delay-75 animate-fade-in-up overflow-hidden flex flex-col min-h-[500px]">
         <CardHeader class="flex flex-row items-center justify-between border-b border-slate-200/20 px-8 py-6">
           <div>
-            <CardTitle class="text-2xl font-bold tracking-tight text-slate-800">Sessões</CardTitle>
+            <CardTitle class="text-2xl font-black tracking-tight text-slate-900">Sessões</CardTitle>
             <CardDescription class="text-slate-500 mt-1 font-medium">{{ appointments.length }} agendamentos para hoje</CardDescription>
           </div>
           <div class="h-12 w-12 rounded-[1.2rem] bg-slate-900 flex items-center justify-center text-white shadow-xl hover:scale-110 transition-transform duration-300">
@@ -281,23 +326,23 @@ watch(selectedDate, (newDate, oldDate) => {
           </div>
           <div v-else class="flex flex-col relative px-8 py-8">
             <div v-for="(app, index) in appointments" :key="app.id" class="relative pl-12 pb-10 last:pb-0 group">
-               <div v-if="index !== appointments.length - 1" class="timeline-line group-hover:bg-slate-200 transition-colors"></div>
-               <div class="timeline-dot bg-slate-900 group-hover:scale-125 transition-transform duration-300 shadow-sm"></div>
-               <div class="absolute left-0 top-1.5 w-12 text-sm font-bold text-slate-900">{{ formatTime(app.start_time) }}</div>
-               <div class="bg-white/40 border border-white/40 p-5 rounded-[1.5rem] shadow-sm hover:shadow-md hover:bg-white/60 transition-all cursor-pointer group-hover:translate-x-1 duration-300 relative overflow-hidden">
-                 <div class="absolute top-0 right-0 w-16 h-16 bg-gradient-to-br from-slate-100/20 to-transparent rounded-bl-[2rem] pointer-events-none"></div>
+               <div v-if="index !== appointments.length - 1" class="timeline-line group-hover:bg-slate-300 transition-colors"></div>
+               <div class="timeline-dot bg-slate-900 group-hover:scale-150 transition-all duration-500 shadow-md"></div>
+               <div class="absolute left-0 top-1.5 w-12 text-sm font-black text-slate-900 tracking-tighter">{{ formatTime(app.start_time) }}</div>
+               <div class="bg-white/40 border border-white/20 p-6 rounded-[2rem] shadow-sm hover:shadow-2xl hover:bg-white/60 transition-all cursor-pointer group-hover:translate-x-2 duration-500 relative overflow-hidden group/card">
+                 <div class="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-slate-100/30 to-transparent rounded-bl-[3rem] pointer-events-none group-hover/card:scale-150 transition-transform duration-700"></div>
                  <div class="flex justify-between items-start">
                    <div class="flex items-center gap-4">
-                     <div class="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center font-bold text-lg shadow-md group-hover:rotate-3 transition-transform duration-500">
+                     <div class="w-14 h-14 rounded-2xl bg-slate-900 text-white flex items-center justify-center font-bold text-xl shadow-xl group-hover:rotate-6 transition-transform duration-500">
                         {{ app.patient_name ? app.patient_name[0] : '?' }}
                      </div>
                      <div>
-                       <h4 class="text-lg font-bold text-slate-900 tracking-tight">{{ app.patient_name || 'Paciente' }}</h4>
+                       <h4 class="text-xl font-black text-slate-900 tracking-tight">{{ app.patient_name || 'Paciente' }}</h4>
                        <div class="flex items-center gap-2 mt-1">
-                        <span :class="['px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest', getStatusBadgeClass(app.status)]">
+                        <span :class="['px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest shadow-sm', getStatusBadgeClass(app.status)]">
                           {{ app.status }}
                         </span>
-                        <span class="px-2 py-0.5 rounded-full bg-slate-100 text-[10px] font-black uppercase tracking-widest text-slate-600">{{ app.type }}</span>
+                        <span class="px-3 py-1 rounded-full bg-slate-100/80 text-[10px] font-black uppercase tracking-widest text-slate-600 shadow-sm border border-slate-200/20">{{ app.type }}</span>
                        </div>
                      </div>
                    </div>
@@ -310,39 +355,60 @@ watch(selectedDate, (newDate, oldDate) => {
                           v-if="app.status.toLowerCase() !== 'pago'"
                           variant="ghost" 
                           size="icon" 
-                          class="rounded-full text-emerald-500 hover:bg-emerald-50"
-                          title="Marcar como Pago"
+                          class="rounded-full text-emerald-500 hover:bg-emerald-50 hover:scale-110 active:scale-90 transition-all"
+                          @mouseenter="showTooltip('Confirmar Pagamento')"
+                          @mouseleave="hideTooltip"
                           @click.stop="handleUpdateStatus(app.id, 'Pago')"
                         >
-                          <CheckCircle class="w-4 h-4" />
+                          <CheckCircle class="w-5 h-5" />
                         </Button>
                         <Button 
                           v-if="app.status.toLowerCase() !== 'faltou' && app.status.toLowerCase() !== 'pago'"
                           variant="ghost" 
                           size="icon" 
-                          class="rounded-full text-amber-500 hover:bg-amber-50"
-                          title="Paciente Faltou"
+                          class="rounded-full text-amber-500 hover:bg-amber-50 hover:scale-110 active:scale-90 transition-all"
+                          @mouseenter="showTooltip('Registrar Falta')"
+                          @mouseleave="hideTooltip"
                           @click.stop="handleUpdateStatus(app.id, 'Faltou')"
                         >
-                          <UserX class="w-4 h-4" />
+                          <UserX class="w-5 h-5" />
                         </Button>
                         <Button 
                           v-if="app.status.toLowerCase() !== 'cancelado' && app.status.toLowerCase() !== 'pago'"
                           variant="ghost" 
                           size="icon" 
-                          class="rounded-full text-red-400 hover:bg-red-50"
-                          title="Cancelar"
+                          class="rounded-full text-red-400 hover:bg-red-50 hover:scale-110 active:scale-90 transition-all"
+                          @mouseenter="showTooltip('Cancelar Sessão')"
+                          @mouseleave="hideTooltip"
                           @click.stop="handleUpdateStatus(app.id, 'Cancelado')"
                         >
-                          <XCircle class="w-4 h-4" />
+                          <XCircle class="w-5 h-5" />
                         </Button>
                       </template>
                    </div>
                  </div>
-                 <p v-if="app.notes" class="mt-4 text-sm text-slate-500 pl-16">{{ app.notes }}</p>
+                 <p v-if="app.notes" class="mt-4 text-sm text-slate-500 pl-16 font-medium italic border-l-2 border-slate-100 ml-7">{{ app.notes }}</p>
                </div>
             </div>
           </div>
+
+    <!-- Magnetic Tooltip Portal -->
+    <Teleport to="body">
+      <Transition name="tooltip">
+        <div 
+          v-if="tooltipVisible"
+          class="fixed z-[9999] pointer-events-none bg-slate-900 text-white px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-widest shadow-2xl transition-transform duration-150 ease-out will-change-transform"
+          :style="{ 
+            left: '0px', 
+            top: '0px', 
+            transform: `translate3d(${tooltipX}px, ${tooltipY}px, 0)` 
+          }"
+        >
+          {{ tooltipText }}
+          <div class="absolute -top-1 left-4 w-2 h-2 bg-slate-900 rotate-45"></div>
+        </div>
+      </Transition>
+    </Teleport>
         </CardContent>
       </Card>
 
@@ -371,4 +437,15 @@ watch(selectedDate, (newDate, oldDate) => {
 }
 
 .pb-safe { padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); }
+
+.tooltip-enter-active,
+.tooltip-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.tooltip-enter-from,
+.tooltip-leave-to {
+  opacity: 0;
+  transform: translate3d(var(--tw-translate-x), calc(var(--tw-translate-y) - 4px), 0) !important;
+}
 </style>

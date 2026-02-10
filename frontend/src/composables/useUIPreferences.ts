@@ -1,4 +1,6 @@
 import { ref, watch } from 'vue'
+import { api } from '../services/api'
+import { useDebounceFn } from '@vueuse/core'
 
 interface UIPreferences {
   enableParticles: boolean
@@ -9,6 +11,7 @@ interface UIPreferences {
   sidebarCollapsed: boolean
   enableScreensaver: boolean
   screensaverTimeout: number
+  preferredPerspective?: string
 }
 
 const STORAGE_KEY = 'psicosecretary-settings-v5'
@@ -21,7 +24,8 @@ const getDefaults = (): UIPreferences => ({
   orbPosition: 'navbar',
   sidebarCollapsed: false,
   enableScreensaver: true,
-  screensaverTimeout: 60 // seconds
+  screensaverTimeout: 60, // seconds
+  preferredPerspective: 'psychologist'
 })
 
 const loadFromStorage = (): UIPreferences => {
@@ -39,7 +43,6 @@ const loadFromStorage = (): UIPreferences => {
 const saveToStorage = (prefs: UIPreferences) => {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs))
-    console.log('[useUIPreferences] Saved to storage:', prefs)
   } catch (e) {
     console.error('Failed to save preferences:', e)
   }
@@ -47,10 +50,45 @@ const saveToStorage = (prefs: UIPreferences) => {
 
 // Singleton reactive state - initialized once
 const state = ref<UIPreferences>(loadFromStorage())
+// Flag to prevent looping
+const isFetching = ref(false)
+
+// Fetch from backend
+const fetchPreferences = async () => {
+  try {
+    isFetching.value = true
+    const response: any = await api.get('/psychologists/settings')
+    if (response?.ui) {
+      // Merge with defaults to ensure all fields exist
+      const merged = { ...getDefaults(), ...response.ui }
+      state.value = merged 
+      saveToStorage(merged)
+      console.log('[useUIPreferences] Loaded from backend:', merged)
+    }
+  } catch (error) {
+    console.warn('[useUIPreferences] Failed to fetch settings from backend:', error)
+  } finally {
+    // Small delay to let watchers fire and be ignored
+    setTimeout(() => { isFetching.value = false }, 100)
+  }
+}
+
+// Save to backend (Debounced)
+const saveToBackend = useDebounceFn(async (prefs: UIPreferences) => {
+  try {
+    await api.post('/psychologists/settings', { ui: prefs })
+    console.log('[useUIPreferences] Synced to backend')
+  } catch (error) {
+    console.error('[useUIPreferences] Failed to sync to backend:', error)
+  }
+}, 2000)
 
 // Auto-save on any change
 watch(state, (newVal) => {
   saveToStorage(newVal)
+  if (!isFetching.value) {
+    saveToBackend(newVal)
+  }
 }, { deep: true })
 
 export const useUIPreferences = () => {
@@ -104,6 +142,7 @@ export const useUIPreferences = () => {
     setOrbStyle,
     setOrbPosition,
     setScreensaverEnabled,
-    setScreensaverTimeout
+    setScreensaverTimeout,
+    fetchPreferences
   }
 }

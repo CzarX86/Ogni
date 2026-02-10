@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
-import { Settings, Trash2, AlertCircle, TrendingUp } from 'lucide-vue-next'
+import { Settings, Trash2, AlertCircle, TrendingUp, Download, Calculator, FileText, Briefcase, User } from 'lucide-vue-next'
 import { Spinner } from '@/components/ui/spinner'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -15,12 +15,19 @@ const dashboardData = ref<any>(null)
 const isLoading = ref(true)
 const recurringExpenses = ref<any[]>([])
 const pendingSessions = ref<any[]>([])
+const patientBalances = ref<any[]>([])
 const activeTab = ref('overview')
 
 const isSubmittingExpense = ref(false)
 const isSubmittingRecord = ref(false)
+const isExporting = ref(false)
 const deletingId = ref<string | null>(null)
 const markingPaidId = ref<string | null>(null)
+
+const exportDate = ref({
+  month: new Date().getMonth() + 1,
+  year: new Date().getFullYear()
+})
 
 const newExpense = ref({
   description: '',
@@ -50,6 +57,14 @@ const fetchDashboard = async () => {
       const isPast = new Date(a.start_time) < now
       return isPast && a.status.toLowerCase() !== 'pago' && a.status.toLowerCase() !== 'cancelado'
     })
+
+    // Fetch patients to show balances
+    const patients = await api.get('/patients/')
+    patientBalances.value = await Promise.all(patients.map(async (p: any) => {
+        const balance = await api.get(`/finance/patient-balance/${p.id}`)
+        return { ...p, balance: balance || { sessions_allowed: 0, sessions_used: 0, balance_amount: 0 } }
+    }))
+
   } catch (error: any) {
     console.error('Failed to fetch finance data:', error)
     if (error.message?.includes('401')) {
@@ -58,6 +73,30 @@ const fetchDashboard = async () => {
   } finally {
     isLoading.value = false
   }
+}
+
+const exportToAccountant = async () => {
+    try {
+        isExporting.value = true
+        const data = await api.get('/finance/export-accountant', { 
+            params: { month: exportDate.value.month, year: exportDate.value.year }
+        })
+        
+        // Create a blob and download as JSON (could be CSV in the future)
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `financeiro_contador_${exportDate.value.month}_${exportDate.value.year}.json`
+        document.body.appendChild(a)
+        a.click()
+        document.body.removeChild(a)
+        URL.revokeObjectURL(url)
+    } catch (error) {
+        console.error('Export failed:', error)
+    } finally {
+        isExporting.value = false
+    }
 }
 
 const addExpense = async () => {
@@ -115,6 +154,7 @@ const deleteRecord = async (id: string) => {
 }
 
 const markAsPaid = async (appointmentId: string) => {
+  if (!confirm('Deseja marcar esta sessão como paga?')) return
   try {
     markingPaidId.value = appointmentId
     await api.patch(`/appointments/${appointmentId}`, null, { params: { status: 'Pago' } })
@@ -144,17 +184,19 @@ const formatCurrency = (value: number) => {
 
     <div v-else>
       <Tabs v-model="activeTab" class="w-full">
-        <TabsList class="bg-slate-100/50 p-1 rounded-2xl mb-8">
-          <TabsTrigger value="overview" class="rounded-xl px-8 transition-all duration-300 data-[state=active]:bg-white data-[state=active]:shadow-sm">Visão Geral</TabsTrigger>
-          <TabsTrigger value="pending" class="rounded-xl px-8 transition-all duration-300 data-[state=active]:bg-white data-[state=active]:shadow-sm flex gap-2">
+        <TabsList class="bg-paper neu-input p-1 rounded-2xl mb-8 flex flex-wrap gap-1 border-none shadow-none">
+          <TabsTrigger value="overview" class="rounded-xl px-4 md:px-8 transition-all duration-300 data-[state=active]:bg-paper data-[state=active]:neu-card-sm data-[state=active]:shadow-none border-none">Visão Geral</TabsTrigger>
+          <TabsTrigger value="pending" class="rounded-xl px-4 md:px-8 transition-all duration-300 data-[state=active]:bg-paper data-[state=active]:neu-card-sm data-[state=active]:shadow-none border-none flex gap-2">
               Pendente 
               <span v-if="pendingSessions.length" class="bg-red-500 text-white text-[10px] px-1.5 py-0.5 rounded-full font-black animate-pulse">{{ pendingSessions.length }}</span>
           </TabsTrigger>
+          <TabsTrigger value="packages" class="rounded-xl px-4 md:px-8 transition-all duration-300 data-[state=active]:bg-paper data-[state=active]:neu-card-sm data-[state=active]:shadow-none border-none">Pacotes</TabsTrigger>
+          <TabsTrigger value="accountant" class="rounded-xl px-4 md:px-8 transition-all duration-300 data-[state=active]:bg-paper data-[state=active]:neu-card-sm data-[state=active]:shadow-none border-none">Contador</TabsTrigger>
         </TabsList>
 
         <TabsContent value="overview" class="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
           <div v-if="dashboardData" class="grid grid-cols-1 md:grid-cols-2 gap-6 animate-fade-in-up delay-75">
-            <Card class="rounded-[2.5rem] border-none shadow-sm glass bg-emerald-50/40 overflow-hidden hover:shadow-2xl transition-all duration-700">
+            <Card class="rounded-[2.5rem] border-none shadow-none neu-card bg-emerald-50/40 overflow-hidden hover:shadow-2xl transition-all duration-700">
               <CardHeader class="pb-2">
                 <CardTitle class="text-emerald-900 text-xl font-bold">Realizado</CardTitle>
                 <CardDescription class="text-emerald-700/60 font-medium">Faturamento já liquidado</CardDescription>
@@ -179,7 +221,7 @@ const formatCurrency = (value: number) => {
               </CardContent>
             </Card>
 
-            <Card class="rounded-[2.5rem] border-none shadow-sm glass bg-indigo-50/40 overflow-hidden hover:shadow-2xl transition-all duration-700">
+            <Card class="rounded-[2.5rem] border-none shadow-none neu-card bg-indigo-50/40 overflow-hidden hover:shadow-2xl transition-all duration-700">
               <CardHeader class="pb-2">
                 <CardTitle class="text-indigo-900 text-xl font-bold">Previsto</CardTitle>
                 <CardDescription class="text-indigo-700/60 font-medium">Projeção baseada em recorrência</CardDescription>
@@ -206,7 +248,7 @@ const formatCurrency = (value: number) => {
           </div>
 
           <!-- Trend Chart -->
-          <Card v-if="dashboardData && dashboardData.trend" class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden animate-fade-in-up delay-100 mt-8">
+          <Card v-if="dashboardData && dashboardData.trend" class="rounded-[2.5rem] border-none shadow-none neu-card bg-paper overflow-hidden animate-fade-in-up delay-100 mt-8">
             <CardHeader class="pb-2">
               <CardTitle class="text-xl font-bold text-slate-800">Tendência Financeira</CardTitle>
               <CardDescription class="text-slate-500">Histórico de receita e despesa nos últimos 6 meses.</CardDescription>
@@ -239,16 +281,16 @@ const formatCurrency = (value: number) => {
           </Card>
 
           <!-- Recurring Expenses -->
-          <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden animate-fade-in-up delay-150">
+          <Card class="rounded-[2.5rem] border-none shadow-none neu-card bg-paper overflow-hidden animate-fade-in-up delay-150">
             <CardHeader class="border-b border-slate-200/20 pb-6">
               <CardTitle class="text-xl font-bold text-slate-800">Despesas Recorrentes</CardTitle>
               <CardDescription class="text-slate-500">Configure custos operacionais fixos ou variáveis.</CardDescription>
             </CardHeader>
             <CardContent class="pt-8">
               <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end mb-10">
-                <div class="space-y-2"><Label class="ml-1 text-slate-500">Descrição</Label><Input v-model="newExpense.description" placeholder="Ex: Aluguel da Sala" /></div>
-                <div class="space-y-2"><Label class="ml-1 text-slate-500">Tipo</Label><Select v-model="newExpense.type"><SelectTrigger class="bg-white/40 border-none"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="fixo">Valor Fixo</SelectItem><SelectItem value="percentual">Percentual (%)</SelectItem></SelectContent></Select></div>
-                <div class="space-y-2"><Label class="ml-1 text-slate-500">{{ newExpense.type === 'fixo' ? 'Valor (R$)' : 'Porcentagem (%)' }}</Label><Input v-if="newExpense.type === 'fixo'" type="number" v-model.number="newExpense.amount" /><Input v-else type="number" v-model.number="newExpense.percentage" /></div>
+              <div class="space-y-2"><Label class="ml-1 text-slate-500">Descrição</Label><Input v-model="newExpense.description" placeholder="Ex: Aluguel da Sala" class="neu-input border-none" /></div>
+              <div class="space-y-2"><Label class="ml-1 text-slate-500">Tipo</Label><Select v-model="newExpense.type"><SelectTrigger class="bg-paper neu-input border-none"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="fixo">Valor Fixo</SelectItem><SelectItem value="percentual">Percentual (%)</SelectItem></SelectContent></Select></div>
+              <div class="space-y-2"><Label class="ml-1 text-slate-500">{{ newExpense.type === 'fixo' ? 'Valor (R$)' : 'Porcentagem (%)' }}</Label><Input v-if="newExpense.type === 'fixo'" type="number" v-model.number="newExpense.amount" class="neu-input border-none" /><Input v-else type="number" v-model.number="newExpense.percentage" class="neu-input border-none" /></div>
                 <Button @click="addExpense" :disabled="isSubmittingExpense" variant="neu" class="rounded-full bg-slate-900 text-white h-12 hover:scale-105 active:scale-95 transition-all duration-300 shadow-md">
                    <Spinner v-if="isSubmittingExpense" class="w-4 h-4 mr-2" />
                    Adicionar
@@ -258,7 +300,7 @@ const formatCurrency = (value: number) => {
               <Separator class="opacity-20 my-8" />
 
               <div class="flex flex-col gap-3">
-                <div v-for="expense in recurringExpenses" :key="expense.id" class="flex justify-between items-center p-5 rounded-3xl bg-white/40 border border-white/20 hover:bg-white/80 transition-all group">
+                <div v-for="expense in recurringExpenses" :key="expense.id" class="flex justify-between items-center p-5 rounded-3xl bg-paper neu-card-sm border-none hover:bg-white/80 transition-all group">
                   <div class="flex items-center gap-4">
                     <div class="w-10 h-10 rounded-2xl bg-slate-100 flex items-center justify-center text-slate-400 group-hover:bg-slate-900 group-hover:text-white transition-all">
                       <Settings class="w-4 h-4" />
@@ -284,7 +326,7 @@ const formatCurrency = (value: number) => {
           </Card>
 
           <!-- Manual Record Form -->
-          <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden animate-fade-in-up delay-175 mb-8">
+          <Card class="rounded-[2.5rem] border-none shadow-none neu-card bg-paper overflow-hidden animate-fade-in-up delay-175 mb-8">
             <CardHeader class="pb-4">
               <CardTitle class="text-xl font-bold text-slate-800">Novo Lançamento Manual</CardTitle>
               <CardDescription class="text-slate-500">Adicione receitas ou despesas pontuais.</CardDescription>
@@ -293,12 +335,12 @@ const formatCurrency = (value: number) => {
               <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
                 <div class="space-y-2">
                   <Label class="ml-1 text-slate-500">Descrição</Label>
-                  <Input v-model="newRecord.description" placeholder="Ex: Venda de Livro" />
+                  <Input v-model="newRecord.description" placeholder="Ex: Venda de Livro" class="neu-input border-none" />
                 </div>
                 <div class="space-y-2">
                   <Label class="ml-1 text-slate-500">Tipo</Label>
                   <Select v-model="newRecord.type">
-                    <SelectTrigger class="bg-white/40 border-none">
+                    <SelectTrigger class="bg-paper neu-input border-none">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -309,7 +351,7 @@ const formatCurrency = (value: number) => {
                 </div>
                 <div class="space-y-2">
                   <Label class="ml-1 text-slate-500">Valor (R$)</Label>
-                  <Input type="number" v-model.number="newRecord.amount" />
+                  <Input type="number" v-model.number="newRecord.amount" class="neu-input border-none" />
                 </div>
                 <Button @click="addRecord" :disabled="isSubmittingRecord" variant="neu" class="rounded-full bg-slate-900 text-white h-12 hover:scale-105 active:scale-95 transition-all duration-300 shadow-md">
                    <Spinner v-if="isSubmittingRecord" class="w-4 h-4 mr-2" />
@@ -320,7 +362,7 @@ const formatCurrency = (value: number) => {
           </Card>
 
           <!-- History -->
-          <Card v-if="dashboardData" class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden animate-fade-in-up delay-200">
+          <Card v-if="dashboardData" class="rounded-[2.5rem] border-none shadow-none neu-card bg-paper overflow-hidden animate-fade-in-up delay-200">
             <CardHeader class="border-b border-slate-200/20 pb-6">
               <div class="flex justify-between items-center">
                 <CardTitle class="text-xl font-bold text-slate-800">Últimos Lançamentos</CardTitle>
@@ -328,7 +370,7 @@ const formatCurrency = (value: number) => {
             </CardHeader>
             <CardContent class="pt-6">
               <div class="flex flex-col gap-2">
-                <div v-for="record in dashboardData.records" :key="record.id" class="flex justify-between items-center p-4 rounded-2xl hover:bg-white/40 transition-all group">
+                <div v-for="record in dashboardData.records" :key="record.id" class="flex justify-between items-center p-4 rounded-2xl bg-paper neu-card-sm border-none hover:bg-white/40 transition-all group">
                   <div class="flex items-center gap-4">
                     <div :class="['w-10 h-10 rounded-2xl flex items-center justify-center font-bold text-lg shadow-sm', record.type === 'receita' ? 'bg-emerald-100 text-emerald-600' : 'bg-red-100 text-red-600']">
                       {{ record.type === 'receita' ? '+' : '-' }}
@@ -355,14 +397,14 @@ const formatCurrency = (value: number) => {
         </TabsContent>
 
         <TabsContent value="pending" class="animate-in fade-in slide-in-from-bottom-4 duration-500">
-          <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden">
+          <Card class="rounded-[2.5rem] border-none shadow-none neu-card bg-paper overflow-hidden">
             <CardHeader class="pb-8">
               <CardTitle class="text-2xl font-bold text-slate-800">Sessões Pendentes</CardTitle>
               <CardDescription class="text-slate-500">Sessões realizadas que ainda não constam como pagas.</CardDescription>
             </CardHeader>
             <CardContent>
               <div class="grid gap-3">
-                 <div v-for="app in pendingSessions" :key="app.id" class="flex justify-between items-center p-6 rounded-3xl bg-white/40 border border-white/20 hover:bg-white/80 transition-all group">
+                 <div v-for="app in pendingSessions" :key="app.id" class="flex justify-between items-center p-6 rounded-3xl bg-paper neu-card-sm border-none hover:bg-white/80 transition-all group">
                    <div class="flex items-center gap-4">
                      <div class="w-12 h-12 rounded-2xl bg-amber-100 flex items-center justify-center text-amber-600 shadow-sm">
                         <AlertCircle class="w-6 h-6" />
@@ -387,6 +429,101 @@ const formatCurrency = (value: number) => {
               </div>
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="packages" class="animate-in fade-in slide-in-from-bottom-4 duration-500">
+            <Card class="rounded-[2.5rem] border-none shadow-none neu-card bg-paper overflow-hidden">
+                <CardHeader class="pb-8">
+                    <CardTitle class="text-2xl font-bold text-slate-800">Controles de Pacotes & Saldos</CardTitle>
+                    <CardDescription class="text-slate-500">Gerencie sessões pré-pagas e créditos de pacientes.</CardDescription>
+                </CardHeader>
+                <CardContent>
+                    <div class="grid gap-4">
+                        <div v-for="pb in patientBalances" :key="pb.id" class="flex justify-between items-center p-6 rounded-3xl bg-paper neu-card-sm border-none hover:bg-white/80 transition-all group">
+                            <div class="flex items-center gap-4">
+                                <div class="w-12 h-12 rounded-2xl bg-blue-100 flex items-center justify-center text-blue-600 shadow-sm">
+                                    <User class="w-6 h-6" />
+                                </div>
+                                <div>
+                                    <p class="font-bold text-slate-800 text-lg">{{ pb.name }}</p>
+                                    <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">{{ pb.payment_modality === 'pacote_mensal' ? 'Pacote Mensal' : 'Por Sessão' }}</p>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-8">
+                                <div class="text-center">
+                                    <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">Sessões Usadas</p>
+                                    <p class="font-black text-slate-900 text-xl">{{ pb.balance?.sessions_used || 0 }} / {{ pb.balance?.sessions_allowed || 0 }}</p>
+                                </div>
+                                <div class="text-center">
+                                    <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">Saldo</p>
+                                    <p :class="['font-black text-xl', (pb.balance?.balance_amount || 0) < 0 ? 'text-red-500' : 'text-emerald-600']">
+                                        {{ formatCurrency(pb.balance?.balance_amount || 0) }}
+                                    </p>
+                                </div>
+                                <Button variant="ghost" size="icon" class="rounded-full text-slate-400 hover:text-slate-900" title="Ver Extrato" @click="$router.push(`/financeiro/extrato/${pb.id}`)">
+                                    <FileText class="w-5 h-5" />
+                                </Button>
+                            </div>
+                        </div>
+                    </div>
+                </CardContent>
+            </Card>
+        </TabsContent>
+
+        <TabsContent value="accountant" class="animate-in fade-in slide-in-from-bottom-4 duration-500">
+            <Card class="rounded-[2.5rem] border-none shadow-none neu-card bg-paper overflow-hidden">
+                <CardHeader class="pb-8">
+                    <CardTitle class="text-2xl font-bold text-slate-800">Portal do Contador</CardTitle>
+                    <CardDescription class="text-slate-500">Exporte dados consolidados para sua contabilidade.</CardDescription>
+                </CardHeader>
+                <CardContent class="flex flex-col gap-8">
+                    <div class="flex flex-col md:flex-row gap-6 items-end bg-paper neu-card-sm p-8 rounded-[2rem] border-none shadow-none">
+                        <div class="space-y-2 flex-1">
+                            <Label class="ml-1 text-slate-500">Mês de Referência</Label>
+                            <Select v-model="exportDate.month">
+                                <SelectTrigger class="bg-paper neu-input border-none shadow-none"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem v-for="m in 12" :key="m" :value="m">{{ new Date(2000, m - 1).toLocaleString('pt-BR', { month: 'long' }) }}</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div class="space-y-2 flex-1">
+                            <Label class="ml-1 text-slate-500">Ano</Label>
+                            <Select v-model="exportDate.year">
+                                <SelectTrigger class="bg-paper neu-input border-none shadow-none"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem :value="2024">2024</SelectItem>
+                                    <SelectItem :value="2025">2025</SelectItem>
+                                    <SelectItem :value="2026">2026</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <Button :disabled="isExporting" @click="exportToAccountant" class="rounded-full bg-slate-900 text-white h-12 px-10 hover:scale-105 active:scale-95 transition-all shadow-xl flex gap-2">
+                            <Spinner v-if="isExporting" class="w-4 h-4" />
+                            <Download v-else class="w-4 h-4" />
+                            Exportar Movimentação
+                        </Button>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        <div class="p-6 rounded-3xl bg-blue-50/50 neu-card-sm border-none shadow-none">
+                            <Briefcase class="w-8 h-8 text-blue-500 mb-4" />
+                            <h4 class="font-bold text-slate-800 mb-1">Upload de NFs</h4>
+                            <p class="text-xs text-slate-500">Em breve: Seu contador poderá subir as notas diretamente aqui.</p>
+                        </div>
+                        <div class="p-6 rounded-3xl bg-emerald-50/50 neu-card-sm border-none shadow-none">
+                            <Calculator class="w-8 h-8 text-emerald-500 mb-4" />
+                            <h4 class="font-bold text-slate-800 mb-1">Resumo de Impostos</h4>
+                            <p class="text-xs text-slate-500">Projeção automática de DARF e carnê-leão baseada no faturamento.</p>
+                        </div>
+                        <div class="p-6 rounded-3xl bg-amber-50/50 neu-card-sm border-none shadow-none">
+                            <FileText class="w-8 h-8 text-amber-500 mb-4" />
+                            <h4 class="font-bold text-slate-800 mb-1">Livro Caixa</h4>
+                            <p class="text-xs text-slate-500">Relatório formatado pronto para importação no sistema da Receita.</p>
+                        </div>
+                    </div>
+                </CardContent>
+            </Card>
         </TabsContent>
       </Tabs>
     </div>

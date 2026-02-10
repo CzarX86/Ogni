@@ -38,3 +38,7 @@ pnpm-debug.log*
 
 # Keep Firebase emulator data for persistence
 # .firebase-data/
+
+# Evolution API
+evolution/.env
+docker-compose.evolution.yml

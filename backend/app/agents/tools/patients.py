@@ -38,6 +38,32 @@ class PatientTools:
         except Exception as e:
             return f"Error searching patients: {str(e)}"
 
+    def create_patient(self, name: str, phone: Optional[str] = None, email: Optional[str] = None, cpf: Optional[str] = None) -> str:
+        """
+        Creates a new patient in the database.
+        
+        Args:
+            name (str): Full name of the patient.
+            phone (str, optional): Phone number.
+            email (str, optional): Email address.
+            cpf (str, optional): CPF document number.
+        """
+        try:
+             patient = Patient(
+                 psychologist_id=self.tenant_id,
+                 name=name,
+                 phone=phone,
+                 email=email,
+                 cpf=cpf,
+                 modality="Particular", 
+                 payment_modality="por_sessao",
+                 contract_status="Pendente"
+             )
+             doc_id = firebase_service.create("patients", patient)
+             return f"Patient created successfully with ID: {doc_id}. Name: {name}."
+        except Exception as e:
+            return f"Error creating patient: {str(e)}"
+
     def get_patient_details(self, patient_id: str) -> str:
         """
         Get full details of a specific patient, including the last 3 evolution notes.
@@ -92,3 +118,35 @@ class PatientTools:
             return f"Evolution note added successfully for patient {patient_id}."
         except Exception as e:
             return f"Error adding evolution note: {str(e)}"
+    def analyze_patient_trends(self, patient_id: str) -> str:
+        """
+        Analyzes the last 10 evolution notes of a patient to identify mood trends, recurring themes, or clinical progress.
+        Use this to provide insights to the therapist before a session or when asked about a patient's progress.
+        
+        Args:
+            patient_id (str): The unique ID of the patient.
+        """
+        try:
+            note_filters = [
+                ("psychologist_id", "==", self.tenant_id),
+                ("patient_id", "==", patient_id)
+            ]
+            notes = firebase_service.list("evolution_notes", EvolutionNote, filters=note_filters)
+            # Sort by date descending
+            notes.sort(key=lambda x: x.date, reverse=True)
+            recent_notes = notes[:10]
+            
+            if not recent_notes:
+                return "Sem notas suficientes para análise de tendências."
+            
+            # Formulating a summary for the LLM to process
+            content_concat = "\n---\n".join([f"Data: {n.date.strftime('%Y-%m-%d')}\nNota: {n.content}" for n in recent_notes])
+            
+            return (
+                f"DADOS PARA ANÁLISE DE TENDÊNCIAS (Paciente: {patient_id}):\n"
+                f"{content_concat}\n"
+                "\nINSTRUÇÃO PARA O ASSISTENTE: Analise os textos acima, identifique o humor predominante, "
+                "temas recorrentes e sinais de progresso ou regressão clínica. Resuma para o terapeuta."
+            )
+        except Exception as e:
+            return f"Erro ao analisar tendências: {str(e)}"

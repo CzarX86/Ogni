@@ -41,3 +41,28 @@ class FinancialTools:
             return json.dumps(summary, ensure_ascii=False)
         except Exception as e:
             return f"Error getting financial summary: {str(e)}"
+
+    def create_financial_record(self, amount: float, description: str, type: str = "receita", patient_id: Optional[str] = None) -> str:
+        """
+        Creates a new financial record (revenue or expense).
+        type: 'receita' (revenue) or 'despesa' (expense).
+        patient_id: optional ID of the patient associated with the record.
+        """
+        try:
+            # Validate type
+            if type not in [FinancialRecordType.REVENUE, FinancialRecordType.EXPENSE]:
+                return f"Error: Invalid type '{type}'. Use 'receita' or 'despesa'."
+
+            record = FinancialRecord(
+                psychologist_id=self.tenant_id,
+                patient_id=patient_id,
+                amount=amount,
+                description=description,
+                type=type,
+                date=datetime.utcnow()
+            )
+            
+            firebase_service.update("financial_records", record.id, record.dict())
+            return f"Financial record created successfully: {description} (R$ {amount:.2f})"
+        except Exception as e:
+            return f"Error creating financial record: {str(e)}"

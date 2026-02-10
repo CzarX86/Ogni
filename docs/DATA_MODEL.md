@@ -16,29 +16,21 @@
 - **ContractSignatureEvidence**: Id, ContractId, IP, UserAgent, Fingerprint, Timestamp.
 - **PatientVacation**: Id, PatientId, StartDate, EndDate, Status (Requested, Approved, Applied, Denied).
 
-### Agenda e Consultas
+### Agenda, Políticas e Regras
 
+- **PolicyTemplate**: Id, TenantId, Name, Type (Cancelamento, Reposição, Cobrança), Definition (Json/Serialized Class), IsActive.
 - **AgendaSlot**: Id, TherapistId, StartTime, EndTime, State (Livre, Ocupado, Bloqueado, Flexibilização).
-- **Appointment**: Id, SlotId, PatientId, Status (Agendada, Confirmada, Realizada, NoShow, Cancelada_Ferias, Cancelada_Paciente, Cancelada_Terapeuta), MotivoCancelamento.
-- **AppointmentHistory**: Id, AppointmentId, Action (Criada, Confirmada, Cancelada, etc.), Timestamp, ActorId.
+- **Appointment**: Id, SlotId, PatientId, Status (scheduled, confirmed, etc.), AppliedPolicyId.
 
-### Financeiro e Fiscal
+### Clínica e IA (RorschAI)
 
-- **FinancePlan**: Id, PatientId, Modality (Avulso, Pacote), ValorBase, DescontoTemporal (Valor, Validade).
-- **Invoice**: Id, PatientId, Amount, Status (Pendente, Pago, Atrasado, Cancelado), DuplicatedInvoiceId (se houver ajuste/suspensão).
-- **FiscalNote**: Id, InvoiceId, FileUrl, UploadedAt, UploadedBy (AccountantId).
-- **AccountingReport**: Id, TenantId, Period, JsonData, Status.
-
-### Clínica e IA
-
-- **DiaryEntry/Habit**: Id, PatientId, Content, Type, CreatedAt.
-- **Tracker**: Id, PatientId, Type (Checklist, Escala, Texto), Value, LastUpdated.
-- **AiPreReport**: Id, PatientId, AppointmentId, Content (Audit trail do prompt usado), Status.
-- **AiPostDraft**: Id, AppointmentId, Rawinput (Audio/Text), ExpandedDraft, TherapistApprovalStatus, FinalRecordId.
+- **AiSpecialization**: Id, Name (TCC, Jung, etc.), GuidelineUrl (Path para Markdown), Parameters (Json).
+- **DiaryEntry/Habit**: Id, PatientId, Content, Type (Note, Habit, Event), SharedWithTherapist (Bool).
+- **Tracker**: Id, PatientId, ContractId (opcional), Type (Checklist, Counter, Mood), Config (Json: "Beber X litros"), CurrentValue, History (Json).
+- **AiPostDraft**: Id, AppointmentId, RawInput, ExpandedDraft, HumanBrainstormingNotes, Status (Draft, Approved, Persisted).
 
 ## 2. Dicionário de Estados (Enums)
 
 - **AppointmentStatus**: `scheduled`, `pending_confirmation`, `confirmed`, `done`, `no_show`, `canceled_vacation`, `canceled_patient`, `canceled_therapist`.
-- **ContractStatus**: `draft`, `sent`, `pending`, `signed`, `expired`, `rejected`, `suspended`.
-- **VacationStatus**: `requested`, `applied`, `approved`, `denied`.
-- **SlotState**: `free`, `busy`, `blocked`, `flexible`.
+- **PolicyType**: `cancellation`, `rescheduling`, `billing`, `vacation`.
+- **TrackerType**: `habit_tracker`, `sentiment_tracker`, `event_tracker`.
