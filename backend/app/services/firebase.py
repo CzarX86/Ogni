@@ -3,7 +3,7 @@ from firebase_admin import credentials, firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 import os
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from dotenv import load_dotenv
 from typing import List, Optional, Type, TypeVar, Any
 from pydantic import BaseModel
@@ -140,9 +140,9 @@ class FirebaseService:
             "doc_id": doc_id,
             "previous_state": previous_state,
             "new_state": new_state,
-            "timestamp": datetime.utcnow(),
-            "created_at": datetime.utcnow(),
-            "updated_at": datetime.utcnow()
+            "timestamp": datetime.now(timezone.utc),
+            "created_at": datetime.now(timezone.utc),
+            "updated_at": datetime.now(timezone.utc)
         }
         self.db.collection("audit_logs").document(log_id).set(log_data)
 

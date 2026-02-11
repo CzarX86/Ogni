@@ -1,6 +1,25 @@
 import { getAuth, onAuthStateChanged } from "firebase/auth";
 
-const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const trimTrailingSlash = (value: string) => value.replace(/\/+$/, "");
+const rawConfiguredApiUrl = String(import.meta.env.VITE_API_URL || "").trim();
+const hasConfiguredApiUrl = rawConfiguredApiUrl.length > 0;
+const BASE_URL = hasConfiguredApiUrl
+    ? trimTrailingSlash(rawConfiguredApiUrl)
+    : (import.meta.env.DEV ? "http://localhost:8000" : "");
+
+const isSecurePage = typeof window !== "undefined" && window.location.protocol === "https:";
+const isInsecureApiOnSecurePage = isSecurePage && BASE_URL.startsWith("http://");
+if (import.meta.env.PROD && !hasConfiguredApiUrl) {
+    console.error("[API] VITE_API_URL is missing in production. Configure an HTTPS backend URL during build.");
+}
+if (isInsecureApiOnSecurePage) {
+    console.error("[API] Mixed-content blocked: frontend is HTTPS but VITE_API_URL is HTTP.");
+}
+
+const buildApiUrl = (endpoint: string) => {
+    const normalizedEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+    return BASE_URL ? `${BASE_URL}${normalizedEndpoint}` : normalizedEndpoint;
+};
 
 let authInitPromise: Promise<void> | null = null;
 
@@ -87,53 +106,72 @@ async function throwApiError(response: Response): Promise<never> {
     throw error;
 }
 
+async function parseApiResponse(response: Response) {
+    const rawBody = await response.text();
+    if (!rawBody || rawBody.trim().length === 0) {
+        return null;
+    }
+    try {
+        return JSON.parse(rawBody);
+    } catch {
+        const error: any = new Error("Invalid API response format. Check backend URL and Hosting routing.");
+        error.response = {
+            status: response.status,
+            data: {
+                detail: rawBody.slice(0, 220),
+            },
+        };
+        throw error;
+    }
+}
+
 export const api = {
     async get(endpoint: string, config?: { params?: Record<string, any> }) {
         const headers = await getHeaders();
-        let url = `${BASE_URL}${endpoint}`;
+        let url = buildApiUrl(endpoint);
         if (config?.params) {
             const searchParams = new URLSearchParams(config.params);
             url += (url.includes('?') ? '&' : '?') + searchParams.toString();
         }
         const response = await fetch(url, { headers });
         if (!response.ok) await throwApiError(response);
-        return response.json();
+        return parseApiResponse(response);
     },
 
     async post(endpoint: string, data: any) {
         const headers = await getHeaders();
-        const response = await fetch(`${BASE_URL}${endpoint}`, {
+        const response = await fetch(buildApiUrl(endpoint), {
             method: "POST",
             headers,
             body: JSON.stringify(data),
         });
         if (!response.ok) await throwApiError(response);
-        return response.json();
+        return parseApiResponse(response);
     },
 
     async put(endpoint: string, data: any) {
         const headers = await getHeaders();
-        const response = await fetch(`${BASE_URL}${endpoint}`, {
+        const response = await fetch(buildApiUrl(endpoint), {
             method: "PUT",
             headers,
             body: JSON.stringify(data),
         });
         if (!response.ok) await throwApiError(response);
-        return response.json();
+        return parseApiResponse(response);
     },
 
     async delete(endpoint: string) {
         const headers = await getHeaders();
-        const response = await fetch(`${BASE_URL}${endpoint}`, {
+        const response = await fetch(buildApiUrl(endpoint), {
             method: "DELETE",
             headers,
         });
         if (!response.ok) await throwApiError(response);
-        return response.json();
+        return parseApiResponse(response);
     },
     async patch(endpoint: string, data: any, config?: { params?: Record<string, any> }) {
         const headers = await getHeaders();
-        let url = `${BASE_URL}${endpoint}`;
+        let url = buildApiUrl(endpoint);
         if (config?.params) {
             const searchParams = new URLSearchParams(config.params);
             url += (url.includes('?') ? '&' : '?') + searchParams.toString();
@@ -144,6 +182,6 @@ export const api = {
             body: data ? JSON.stringify(data) : undefined,
         });
         if (!response.ok) await throwApiError(response);
-        return response.json();
+        return parseApiResponse(response);
     },
 };

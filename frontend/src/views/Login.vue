@@ -23,6 +23,7 @@ const router = useRouter()
 const route = useRoute()
 const { show: showTooltip, hide: hideTooltip } = useMagneticTooltip()
 const { devLogin } = useAuth()
+const WHATSAPP_PHONE_PREFILL_KEY = 'psico_whatsapp_phone_prefill'
 
 const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
 const allowDevLogin = import.meta.env.VITE_ALLOW_DEV_LOGIN !== 'false'
@@ -49,6 +50,12 @@ const verificationSentTo = ref('')
 
 const normalizedEmail = computed(() => email.value.trim().toLowerCase())
 const normalizedPhoneDigits = computed(() => phone.value.replace(/\D/g, ''))
+const normalizedPhoneE164 = computed(() => {
+  const digits = normalizedPhoneDigits.value
+  if (!digits) return ''
+  if (digits.length === 10 || digits.length === 11) return `+55${digits}`
+  return `+${digits}`
+})
 const isEmailFormatValid = computed(() => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail.value))
 const isWhatsappMode = computed(() => authMethod.value === 'whatsapp')
 const isPhoneFormatValid = computed(() => {
@@ -213,6 +220,9 @@ const requestWhatsappCode = async () => {
       purpose: isSignup.value ? 'signup' : 'login',
     })
     isWhatsappCodeSent.value = true
+    if (normalizedPhoneE164.value) {
+      localStorage.setItem(WHATSAPP_PHONE_PREFILL_KEY, normalizedPhoneE164.value)
+    }
     infoMessage.value = res?.message || 'Código enviado com sucesso no seu WhatsApp.'
   } catch (error: any) {
     errorMessage.value = apiErrorMessage(error, 'Não foi possível enviar o código no WhatsApp.')
@@ -241,6 +251,10 @@ const verifyWhatsappCode = async () => {
       code: numericCode,
       purpose: isSignup.value ? 'signup' : 'login',
     })
+    const verifiedPhone = typeof res?.phone_e164 === 'string' && res.phone_e164 ? res.phone_e164 : normalizedPhoneE164.value
+    if (verifiedPhone) {
+      localStorage.setItem(WHATSAPP_PHONE_PREFILL_KEY, verifiedPhone)
+    }
     await signInWithCustomToken(auth, res.custom_token)
     resetWhatsappFlow()
     router.push('/dashboard')

@@ -120,19 +120,24 @@ class WhatsAppService:
         # Ensure number is in international format without +
         clean_number = "".join(filter(str.isdigit, number))
 
+        # Modern Evolution v2 format (text field at root)
+        # We include both text and textMessage for maximum compatibility across v1/v2
+        payload = {
+            "number": clean_number,
+            "text": message,
+            "textMessage": {
+                "text": message
+            },
+            "options": {
+                "delay": 1200,
+                "presence": "composing"
+            }
+        }
+
         return await self._request(
             "POST",
             f"/message/sendText/{instance_name}",
-            json={
-                "number": clean_number,
-                "options": {
-                    "delay": 1200,
-                    "presence": "composing"
-                },
-                "textMessage": {
-                    "text": message
-                }
-            }
+            json=payload
         )
 
     @staticmethod

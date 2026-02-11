@@ -6,7 +6,7 @@ from app.services.evolution_ai import get_evolution_ai_service
 from app.services.model_router import resolve_model_for_task
 from app.services.avatar_resolver import build_patient_avatar_fields
 from typing import List, Dict
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 import difflib
 
@@ -172,7 +172,7 @@ async def create_evolution_note(patient_id: str, note_in: EvolutionNoteCreate, p
     Creates a new evolution note for a patient.
     """
     _get_owned_patient(patient_id, psychologist_id)
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     ai_draft = None
     therapist_edits_diff = None
 
@@ -262,8 +262,8 @@ async def process_evolution_note(patient_id: str, payload: Dict[str, str], psych
         "requires_human_approval": True,
         "approved_by_human": False,
         "therapist_edits_diff": None,
-        "created_at": datetime.utcnow(),
-        "updated_at": datetime.utcnow()
+        "created_at": datetime.now(timezone.utc),
+        "updated_at": datetime.now(timezone.utc)
     }
     draft_id = firebase_service.create("ai_drafts", draft_record, user_id=psychologist_id)
 
@@ -338,7 +338,7 @@ async def update_patient_tracker(
     if not updates:
         return existing
 
-    updates["updated_at"] = datetime.utcnow()
+    updates["updated_at"] = datetime.now(timezone.utc)
     firebase_service.update("patient_followups", tracker_id, updates, user_id=psychologist_id)
     refreshed = firebase_service.get("patient_followups", tracker_id, PatientFollowUp)
     if not refreshed:
@@ -418,8 +418,8 @@ async def generate_trackers_with_ai(
         "created_ids": created_ids,
         "created_count": len(created_ids),
         "suggestions": suggestions,
-        "created_at": datetime.utcnow(),
-        "updated_at": datetime.utcnow(),
+        "created_at": datetime.now(timezone.utc),
+        "updated_at": datetime.now(timezone.utc),
     }
     batch_id = firebase_service.create("ai_followup_batches", batch_ref, user_id=psychologist_id)
 

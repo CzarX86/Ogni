@@ -8,7 +8,6 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/co
 import { Spinner } from '@/components/ui/spinner'
 import VoiceDictationInput from '@/components/ui/VoiceDictationInput.vue'
 import {
-  MessageCircle,
   Send,
   MessageSquare,
   X,
@@ -23,6 +22,7 @@ import {
 } from 'lucide-vue-next'
 import { useAssistant } from '@/composables/useAssistant'
 import { useUIPreferences } from '@/composables/useUIPreferences'
+import { useAssistantSheet } from '@/composables/useAssistantSheet'
 import AssistantOrb from '@/components/assistant/orb/AssistantOrb.vue'
 import { toast } from '@/components/ui/sonner'
 import { useDOMScout } from '@/composables/useDOMScout'
@@ -38,15 +38,135 @@ const { getSemanticContext } = useDOMScout()
 const { dispatchAction, showAuthModal, pendingAction, resolvePendingAction, initializePermissions } = useAIDispatcher()
 
 const { preferences } = useUIPreferences()
+const { isOpen, activeChannel, focusedTaskId, open, clearFocusedTask } = useAssistantSheet()
 const { state: assistantState, setSpeaking, setSuccess, setError, setAnalyzing } = useAssistant()
 const route = useRoute()
-const isOpen = ref(false)
-const activeChannel = ref<'chat' | 'tasks'>('chat')
 
 const channelTabs = [
   { id: 'chat', icon: MessageSquare, label: 'Chat' },
   { id: 'tasks', icon: ListTodo, label: 'Tarefas' },
 ] as const
+
+type OnboardingHelpEntry = {
+  title: string
+  guidance: string
+  items: Array<{
+    id: string
+    question: string
+    answer: string
+    aliases?: string[]
+  }>
+}
+
+const onboardingHelpByStep: Record<number, OnboardingHelpEntry> = {
+  1: {
+    title: 'Boas-vindas',
+    guidance: 'Explique o objetivo do onboarding, duração e o que pode ser ajustado depois.',
+    items: [
+      {
+        id: 'fallback-1-1',
+        question: 'O que vou configurar neste onboarding?',
+        answer: 'Você vai configurar perfil profissional, agenda/disponibilidade, modelo de IA e integração com WhatsApp.'
+      },
+      {
+        id: 'fallback-1-2',
+        question: 'Posso pular etapas e ajustar depois?',
+        answer: 'Sim. Você pode concluir e ajustar tudo depois em Configurações, sem perder o que já foi preenchido.'
+      },
+      {
+        id: 'fallback-1-3',
+        question: 'Quanto tempo leva para concluir tudo?',
+        answer: 'Em geral, entre 3 e 8 minutos, dependendo do nível de detalhe que você quiser preencher agora.'
+      }
+    ]
+  },
+  2: {
+    title: 'Perfil Profissional',
+    guidance: 'Ajude a preencher nome, WhatsApp, CRP e bio com exemplos práticos e linguagem simples.',
+    items: [
+      {
+        id: 'fallback-2-1',
+        question: 'Qual formato correto do CRP?',
+        answer: 'Use apenas números. O sistema aplica máscara automaticamente no padrão 00/0000000.'
+      },
+      {
+        id: 'fallback-2-2',
+        question: 'Como melhorar minha bio para pacientes?',
+        answer: 'Foque em abordagem, público atendido, especialidades e linguagem acolhedora, com frases curtas e objetivas.'
+      },
+      {
+        id: 'fallback-2-3',
+        question: 'Meu WhatsApp deveria vir pré-preenchido?',
+        answer: 'Sim. Quando validado por código no login, o número deve aparecer pré-preenchido no onboarding.'
+      }
+    ]
+  },
+  3: {
+    title: 'Disponibilidade da Agenda',
+    guidance: 'Explique a diferença entre status dos slots e como usar cabeçalho de dia, linha de horário e célula individual.',
+    items: [
+      {
+        id: 'fallback-3-1',
+        question: 'Qual a diferença entre Livre, Bloqueado, Flexível e Inativo?',
+        answer: 'Livre: disponível para agendar. Bloqueado: indisponível. Flexível: não livre por padrão, mas negociável. Inativo: fora da rotina, usado quando não configurado.'
+      },
+      {
+        id: 'fallback-3-2',
+        question: 'Como bloquear um dia inteiro de uma vez?',
+        answer: 'Clique no cabeçalho do dia (Seg, Ter...) para selecionar a coluna inteira e depois aplique o status desejado.'
+      },
+      {
+        id: 'fallback-3-3',
+        question: 'O que acontece se eu deixar horários vazios?',
+        answer: 'Slots não configurados permanecem como Inativo e não serão sugeridos automaticamente pela IA para agendamento.'
+      }
+    ]
+  },
+  4: {
+    title: 'Modelo de IA',
+    guidance: 'Oriente como escolher o modelo inicial e quando trocar depois.',
+    items: [
+      {
+        id: 'fallback-4-1',
+        question: 'Qual modelo de IA devo escolher para começar?',
+        answer: 'Se busca equilíbrio entre qualidade e custo, comece com o modelo rápido padrão. Você pode trocar depois sem problemas.'
+      },
+      {
+        id: 'fallback-4-2',
+        question: 'Posso trocar de modelo depois sem perder dados?',
+        answer: 'Sim. A troca de modelo não apaga seus dados de perfil, agenda ou histórico.'
+      },
+      {
+        id: 'fallback-4-3',
+        question: 'Quando vale usar um modelo mais avançado?',
+        answer: 'Quando você precisa de respostas mais elaboradas, maior nuance de linguagem e cenários com maior complexidade.'
+      }
+    ]
+  },
+  5: {
+    title: 'Conexão com WhatsApp',
+    guidance: 'Esclareça o que muda ao conectar agora vs depois e os benefícios práticos.',
+    items: [
+      {
+        id: 'fallback-5-1',
+        question: 'Preciso conectar o WhatsApp agora?',
+        answer: 'Não é obrigatório. Você pode concluir o onboarding e conectar depois em Configurações.'
+      },
+      {
+        id: 'fallback-5-2',
+        question: 'Posso conectar depois sem perder nada?',
+        answer: 'Sim. Conectar depois não remove o que você já configurou.'
+      },
+      {
+        id: 'fallback-5-3',
+        question: 'Quais benefícios imediatos dessa conexão?',
+        answer: 'Permite mensagens operacionais mais rápidas e habilita fluxos automatizados de contato e lembretes.'
+      }
+    ]
+  }
+}
+const defaultOnboardingHelp = onboardingHelpByStep[1] as OnboardingHelpEntry
+const onboardingHelpCache = ref<Record<number, OnboardingHelpEntry>>({})
 
 // AI Chat State
 const message = ref('')
@@ -161,14 +281,110 @@ const toggleTaskCard = (taskId: string) => {
 }
 
 const openTaskDetailFromOrb = (taskId: string) => {
-  expandedTaskId.value = taskId
-  markTaskAsRead(taskId)
-  activeChannel.value = 'tasks'
-  isOpen.value = true
+  open({ channel: 'tasks', taskId })
 }
+
+const isOnboardingRoute = computed(() => route.path === '/onboarding')
+const onboardingStep = computed(() => {
+  if (!isOnboardingRoute.value) return 1
+  const raw = Array.isArray(route.query.step) ? route.query.step[0] : route.query.step
+  const parsed = Number.parseInt(String(raw ?? ''), 10)
+  if (!Number.isFinite(parsed)) return 1
+  if (parsed < 1) return 1
+  if (parsed > 5) return 5
+  return parsed
+})
+
+const normalizeFaqText = (value: string): string => {
+  return (value || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+const mapFaqPayload = (data: any): OnboardingHelpEntry | null => {
+  const title = String(data?.title || '').trim()
+  const guidance = String(data?.guidance || '').trim()
+  const rawItems = Array.isArray(data?.items) ? data.items : []
+  const items = rawItems
+    .map((item: any, index: number) => ({
+      id: String(item?.id || `faq-${index + 1}`),
+      question: String(item?.question || '').trim(),
+      answer: String(item?.answer || '').trim(),
+      aliases: Array.isArray(item?.aliases) ? item.aliases.map((alias: any) => String(alias || '').trim()).filter(Boolean) : [],
+    }))
+    .filter((item: any) => item.question && item.answer)
+
+  if (!title || !guidance || items.length === 0) return null
+  return { title, guidance, items }
+}
+
+const fetchOnboardingHelp = async (step: number) => {
+  if (onboardingHelpCache.value[step]) return
+  try {
+    const data: any = await api.get('/chat/onboarding-faq', { params: { step } })
+    const mapped = mapFaqPayload(data)
+    if (mapped) {
+      onboardingHelpCache.value = {
+        ...onboardingHelpCache.value,
+        [step]: mapped,
+      }
+    }
+  } catch (error) {
+    console.error('Failed to load onboarding FAQ:', error)
+  }
+}
+
+const matchLocalFaqAnswer = (question: string, help: OnboardingHelpEntry): string | null => {
+  const normalizedQuestion = normalizeFaqText(question)
+  if (!normalizedQuestion) return null
+
+  for (const item of help.items) {
+    const candidates = [item.question, ...(item.aliases || [])]
+    for (const candidate of candidates) {
+      const normalizedCandidate = normalizeFaqText(candidate)
+      if (!normalizedCandidate) continue
+      if (normalizedQuestion === normalizedCandidate) return item.answer
+      if (normalizedCandidate.length >= 6 && (
+        normalizedQuestion.includes(normalizedCandidate) ||
+        normalizedCandidate.includes(normalizedQuestion)
+      )) {
+        return item.answer
+      }
+    }
+  }
+  return null
+}
+
+const resolveOnboardingFaqAnswer = async (question: string): Promise<string | null> => {
+  if (!isOnboardingRoute.value) return null
+  const step = onboardingStep.value
+
+  try {
+    const resolved: any = await api.post('/chat/onboarding-faq/resolve', { question, step })
+    if (resolved?.matched && resolved?.answer) {
+      return String(resolved.answer)
+    }
+  } catch (error) {
+    console.error('Failed to resolve onboarding FAQ via backend:', error)
+  }
+
+  const help = onboardingHelpCache.value[step] || onboardingHelpByStep[step] || defaultOnboardingHelp
+  return matchLocalFaqAnswer(question, help)
+}
+
+const onboardingHelp = computed<OnboardingHelpEntry>(() => {
+  return onboardingHelpCache.value[onboardingStep.value] || onboardingHelpByStep[onboardingStep.value] || defaultOnboardingHelp
+})
+const onboardingQuickReplies = computed(() => {
+  if (!isOnboardingRoute.value) return []
+  return onboardingHelp.value.items.map((item) => item.question)
+})
 
 const pageContext = computed(() => {
   const path = route.path
+  if (path === '/onboarding') return `Onboarding - Etapa ${onboardingStep.value}: ${onboardingHelp.value.title}`
   if (path === '/') return 'Agenda/Calendário'
   if (path.startsWith('/patients/')) return 'Detalhes do Paciente'
   if (path === '/patients') return 'Lista de Pacientes'
@@ -176,6 +392,21 @@ const pageContext = computed(() => {
   if (path === '/accountant') return 'Portal do Contador'
   return 'Navegação Geral'
 })
+
+const buildDomContext = () => {
+  const semanticContext = getSemanticContext()
+  if (!isOnboardingRoute.value) return semanticContext
+
+  const faqBlock = onboardingHelp.value.items.map((item) => `- ${item.question}`).join('\n')
+  return `${semanticContext}
+
+Guia da etapa atual do onboarding:
+etapa=${onboardingStep.value}
+titulo=${onboardingHelp.value.title}
+orientacao=${onboardingHelp.value.guidance}
+faq:
+${faqBlock}`
+}
 
 const scrollToBottom = async () => {
   await nextTick()
@@ -202,12 +433,25 @@ const sendMessage = async () => {
   setAnalyzing()
   scrollToBottom()
   try {
+    const faqAnswer = await resolveOnboardingFaqAnswer(userMsg)
+    if (faqAnswer) {
+      messages.value.push({
+        id: `faq_${Date.now()}`,
+        role: 'assistant',
+        content: faqAnswer,
+      })
+      setSpeaking(faqAnswer)
+      setSuccess()
+      return
+    }
+
     const response: any = await api.post('/chat/', {
       message: userMsg,
       context: {
         page: pageContext.value,
         path: route.path,
-        dom_context: getSemanticContext(),
+        onboarding_step: isOnboardingRoute.value ? onboardingStep.value : undefined,
+        dom_context: buildDomContext(),
       },
     })
     messages.value.push({
@@ -269,7 +513,15 @@ const submitFeedback = async (msgIdx: number, rating: 'like' | 'dislike') => {
   }
 }
 
-const showOrbTrigger = computed(() => preferences.value.orbPosition === 'bottom-right')
+const showOrbTrigger = computed(() => {
+  if (isOnboardingRoute.value) return true
+  return preferences.value.orbPosition === 'bottom-right'
+})
+
+watch([isOnboardingRoute, onboardingStep], ([isOnboarding, step]) => {
+  if (!isOnboarding) return
+  fetchOnboardingHelp(step)
+}, { immediate: true })
 
 watch(isOpen, (newVal, oldVal) => {
   if (!newVal) {
@@ -295,6 +547,13 @@ watch(recentTasks, (tasks) => {
     hoveredOrbTaskId.value = null
   }
 }, { immediate: true })
+
+watch(focusedTaskId, (taskId) => {
+  if (!taskId) return
+  expandedTaskId.value = taskId
+  markTaskAsRead(taskId)
+  clearFocusedTask()
+})
 
 watch(isOpen, async (val) => {
   if (val) {
@@ -379,20 +638,6 @@ watch(isOpen, async (val) => {
       </div>
     </div>
 
-    <SheetTrigger asChild v-else-if="!isOpen">
-      <Button
-        variant="neu"
-        class="fixed right-4 bottom-[max(5rem,calc(4rem+env(safe-area-inset-bottom)))] h-16 w-16 rounded-full bg-slate-900 border-none flex items-center justify-center z-40 animate-subtle-float hover:scale-110 active:scale-95 shadow-[0_20px_50px_rgba(0,0,0,0.4)] transition-all duration-500 overflow-hidden group"
-      >
-        <div class="absolute inset-0 bg-gradient-to-tr from-emerald-500/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity"></div>
-        <MessageCircle class="w-8 h-8 text-white relative z-10" />
-        <span class="absolute -top-1 -right-1 flex h-5 w-5">
-          <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-          <span class="relative inline-flex rounded-full h-5 w-5 bg-emerald-500 border-2 border-slate-900 shadow-[0_0_10px_rgba(16,185,129,0.5)]"></span>
-        </span>
-      </Button>
-    </SheetTrigger>
-
     <SheetContent
       side="right"
       class="w-full sm:max-w-[480px] p-0 flex flex-col border-none glass-dark shadow-[-40px_0_80px_rgba(0,0,0,0.5)] [&>button]:hidden overflow-hidden"
@@ -456,6 +701,26 @@ watch(isOpen, async (val) => {
           </div>
 
           <div ref="chatContainer" class="flex-1 p-6 overflow-y-auto space-y-6 scrollbar-hide">
+            <div v-if="isOnboardingRoute" class="rounded-2xl border border-emerald-400/30 bg-emerald-500/10 p-4 space-y-3">
+              <div>
+                <p class="text-[10px] font-black uppercase tracking-[0.14em] text-emerald-300">Ajuda de Onboarding</p>
+                <p class="mt-1 text-sm font-semibold text-slate-100">Etapa {{ onboardingStep }}: {{ onboardingHelp.title }}</p>
+                <p class="mt-1 text-xs text-slate-200 leading-relaxed">{{ onboardingHelp.guidance }}</p>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <Button
+                  v-for="reply in onboardingQuickReplies"
+                  :key="`onboarding-${reply}`"
+                  type="button"
+                  variant="outline"
+                  class="h-8 rounded-full text-[10px] font-black uppercase tracking-wider border-emerald-400/40 bg-slate-900/60 text-emerald-100 hover:bg-slate-800"
+                  @click="sendQuickReply(reply)"
+                >
+                  {{ reply }}
+                </Button>
+              </div>
+            </div>
+
             <div v-if="messages.length === 0" class="text-center py-20 flex flex-col items-center gap-6">
               <div class="w-20 h-20 rounded-3xl bg-slate-900/70 border border-slate-700/80 flex items-center justify-center text-slate-400 relative group">
                 <div class="absolute inset-0 bg-emerald-500/5 blur-2xl opacity-0 group-hover:opacity-100 transition-opacity"></div>
@@ -464,7 +729,9 @@ watch(isOpen, async (val) => {
               <div class="space-y-2">
                 <p class="text-lg font-semibold text-slate-100">Olá! Como posso ser útil?</p>
                 <p class="text-xs text-slate-300 max-w-[240px] mt-1 mx-auto leading-relaxed">
-                  Consulte pacientes, verifique sua agenda ou preencha evoluções com linguagem natural.
+                  {{ isOnboardingRoute
+                    ? 'Estou em modo FAQ do onboarding. Posso explicar esta etapa e orientar o próximo passo.'
+                    : 'Consulte pacientes, verifique sua agenda ou preencha evoluções com linguagem natural.' }}
                 </p>
               </div>
             </div>

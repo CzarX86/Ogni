@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch, computed } from 'vue'
 import { getLocalTimeZone, parseDate, today } from "@internationalized/date"
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '@/services/api'
 import { useAuth } from '@/composables/useAuth'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,8 @@ import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
-import { LayoutDashboard, Sparkles, CheckCircle, XCircle, UserX, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Building2, Monitor } from 'lucide-vue-next'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { LayoutDashboard, Sparkles, XCircle, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Building2, Monitor } from 'lucide-vue-next'
 import TimelineWidget from '@/components/agenda/TimelineWidget.vue'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { toast } from '@/components/ui/sonner'
@@ -20,6 +21,7 @@ import { useAIAssistantTasks } from '@/composables/useAIAssistantTasks'
 import { resolveAvatarUrl, avatarInitials } from '@/lib/avatar'
 
 const route = useRoute()
+const router = useRouter()
 useAuth()
 const selectedDate = ref<any>(today(getLocalTimeZone()))
 const appointments = ref<any[]>([])
@@ -29,6 +31,7 @@ const isScheduling = ref(false)
 const isScheduleDialogOpen = ref(false)
 const appointmentMode = ref<'online' | 'presencial' | 'hybrid'>('hybrid')
 const weekOffset = ref(0)
+const isCalendarExpanded = ref(false)
 const { createTask, updateTask } = useAIAssistantTasks()
 
 const scheduleForm = ref({
@@ -56,17 +59,37 @@ const getTypeForCurrentMode = () => {
   return normalizeAppointmentType(scheduleForm.value.type)
 }
 
-const showTypeSelector = computed(() => appointmentMode.value === 'hybrid')
+	const showTypeSelector = computed(() => appointmentMode.value === 'hybrid')
 
-const fetchAppointments = async () => {
-  try {
-    isLoading.value = true
-    const dateStr = selectedDate.value.toString()
-    appointments.value = await api.get(`/appointments?date=${dateStr}`)
-  } catch (error) {
-    console.error('Failed to fetch appointments:', error)
-  } finally {
-    isLoading.value = false
+	const getSelectedDateParts = (value: any): { year: number; month: number; day: number } | null => {
+	  if (!value || typeof value !== 'object') return null
+	  const year = Number((value as any).year)
+	  const month = Number((value as any).month)
+	  const day = Number((value as any).day)
+	  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) return null
+	  return { year, month, day }
+	}
+
+	const toSafeJsDate = (value: any): Date | null => {
+	  const parts = getSelectedDateParts(value)
+	  if (!parts) return null
+	  const js = new Date(parts.year, parts.month - 1, parts.day)
+	  return Number.isFinite(js.getTime()) ? js : null
+	}
+
+	const fetchAppointments = async () => {
+	  const dateStr = selectedDate.value?.toString?.()
+	  if (!dateStr) {
+	    appointments.value = []
+	    return
+	  }
+	  try {
+	    isLoading.value = true
+	    appointments.value = await api.get(`/appointments?date=${dateStr}`)
+	  } catch (error) {
+	    console.error('Failed to fetch appointments:', error)
+	  } finally {
+	    isLoading.value = false
   }
 }
 
@@ -95,15 +118,16 @@ const getStatusColor = (status: string) => {
   }
 }
 
-const fetchMonthAppointments = async () => {
-    try {
-        const date = selectedDate.value
-        const year = date.year
-        const month = date.month
-        
-        const start_date = `${year}-${String(month).padStart(2, '0')}-01`
-        const lastDay = new Date(year, month, 0).getDate() 
-        const end_date = `${year}-${String(month).padStart(2, '0')}-${lastDay}`
+	const fetchMonthAppointments = async () => {
+	    try {
+	        const parts = getSelectedDateParts(selectedDate.value)
+	        if (!parts) return
+	        const year = parts.year
+	        const month = parts.month
+	        
+	        const start_date = `${year}-${String(month).padStart(2, '0')}-01`
+	        const lastDay = new Date(year, month, 0).getDate() 
+	        const end_date = `${year}-${String(month).padStart(2, '0')}-${lastDay}`
 
         const data = await api.get('/appointments', { params: { start_date, end_date } })
         
@@ -315,24 +339,24 @@ const openPreConsultation = (app: any) => {
 const monthYearFormatter = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' })
 const weekdayFormatter = new Intl.DateTimeFormat('pt-BR', { weekday: 'short' })
 
-const selectedDateDescription = computed(() => {
-  const d = selectedDate.value
-  if (!d) return 'sem data selecionada'
-  return new Date(d.year, d.month - 1, d.day).toLocaleDateString('pt-BR', { day: '2-digit', month: 'long' })
-})
+	const selectedDateDescription = computed(() => {
+	  const js = toSafeJsDate(selectedDate.value)
+	  if (!js) return 'sem data selecionada'
+	  return js.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long' })
+	})
+	
+	const selectedDateMonthYear = computed(() => {
+	  const js = toSafeJsDate(selectedDate.value)
+	  if (!js) return ''
 
-const selectedDateMonthYear = computed(() => {
-  const d = selectedDate.value
-  if (!d) return ''
-  
-  let dateToFormat = new Date(d.year, d.month - 1, d.day)
-  if (!isCalendarExpanded.value && weekOffset.value !== 0) {
-    dateToFormat.setDate(dateToFormat.getDate() + (weekOffset.value * 7))
-  }
-  
-  const label = monthYearFormatter.format(dateToFormat)
-  return label.charAt(0).toUpperCase() + label.slice(1)
-})
+	  const dateToFormat = new Date(js)
+	  if (!isCalendarExpanded.value && weekOffset.value !== 0) {
+	    dateToFormat.setDate(dateToFormat.getDate() + (weekOffset.value * 7))
+	  }
+	  
+	  const label = monthYearFormatter.format(dateToFormat)
+	  return label.charAt(0).toUpperCase() + label.slice(1)
+	})
 
 const isSelectedToday = computed(() => selectedDate.value?.toString?.() === today(getLocalTimeZone()).toString())
 const goToToday = () => {
@@ -344,12 +368,23 @@ const navigateWeek = (direction: number) => {
   weekOffset.value += direction
 }
 
+let wheelGestureReleaseTimer: ReturnType<typeof setTimeout> | null = null
+const wheelGestureLocked = ref(false)
+
 const handleWheel = (e: WheelEvent) => {
-  if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.deltaX !== 0) {
-    if (Math.abs(e.deltaX) > 10) {
-      navigateWeek(e.deltaX > 0 ? 1 : -1)
-    }
+  const isHorizontalGesture = Math.abs(e.deltaX) >= Math.abs(e.deltaY) && Math.abs(e.deltaX) > 4
+  if (!isHorizontalGesture) return
+
+  if (!wheelGestureLocked.value) {
+    navigateWeek(e.deltaX > 0 ? 1 : -1)
+    wheelGestureLocked.value = true
   }
+
+  if (wheelGestureReleaseTimer) clearTimeout(wheelGestureReleaseTimer)
+  wheelGestureReleaseTimer = setTimeout(() => {
+    wheelGestureLocked.value = false
+    wheelGestureReleaseTimer = null
+  }, 220)
 }
 
 const startOfWeekMonday = (date: Date) => {
@@ -388,9 +423,10 @@ const collapsedWeekDays = computed(() => {
   })
 })
 
-const selectCollapsedDay = (isoDate: string) => {
-  selectedDate.value = parseDate(isoDate)
-}
+	const selectCollapsedDay = (isoDate: string) => {
+	  selectedDate.value = parseDate(isoDate)
+	  weekOffset.value = 0
+	}
 
 onMounted(() => {
   fetchPsychologistSettings()
@@ -430,6 +466,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('mousemove', updateMousePos)
+  if (wheelGestureReleaseTimer) {
+    clearTimeout(wheelGestureReleaseTimer)
+    wheelGestureReleaseTimer = null
+  }
 })
 
 watch(tooltipVisible, (visible) => {
@@ -438,14 +478,6 @@ watch(tooltipVisible, (visible) => {
   }
 })
 
-const showTooltip = (text: string) => {
-  tooltipText.value = text
-  tooltipVisible.value = true
-}
-
-const hideTooltip = () => {
-  tooltipVisible.value = false
-}
 // -----------------------------
 
 const patientMap = computed(() => {
@@ -456,14 +488,16 @@ const patientMap = computed(() => {
   return map
 })
 
-watch(selectedDate, (newDate, oldDate) => {
-    fetchAppointments()
-    if (!oldDate || newDate.month !== oldDate.month || newDate.year !== oldDate.year) {
-        fetchMonthAppointments()
-    }
-    // Reset offset when a new date is selected via calendar or other means
-    // But keep it if we are just navigating weeks
-})
+	watch(selectedDate, (newDate, oldDate) => {
+	    fetchAppointments()
+	    const newParts = getSelectedDateParts(newDate)
+	    const oldParts = getSelectedDateParts(oldDate)
+	    if (!oldParts || !newParts || newParts.month !== oldParts.month || newParts.year !== oldParts.year) {
+	        fetchMonthAppointments()
+	    }
+	    // When a date changes, the compact week view should follow the selection.
+	    weekOffset.value = 0
+	})
 
 // Reset week offset when calendar expands/collapses to avoid confusion
 watch(isCalendarExpanded, () => {
@@ -550,11 +584,11 @@ watch(isCalendarExpanded, () => {
 
           <CardContent class="p-2 w-full max-w-none shrink-0">
             <div v-if="!isCalendarExpanded" class="space-y-1.5">
-              <div class="grid grid-cols-7 gap-0.5">
+              <div class="flex items-center gap-0.5 w-full">
                 <div
                   v-for="weekDay in collapsedWeekDays"
                   :key="`weekday-${weekDay.iso}`"
-                  class="text-center text-[9px] font-black uppercase tracking-widest text-slate-400"
+                  class="flex-1 text-center text-[9px] font-black uppercase tracking-widest text-slate-400"
                 >
                   {{ weekDay.weekDay }}
                 </div>
@@ -568,14 +602,14 @@ watch(isCalendarExpanded, () => {
                   </button>
                   
                   <div 
-                    class="grid grid-cols-7 gap-0.5 flex-1 overflow-hidden h-7 select-none"
+                    class="flex-1 overflow-hidden h-7 select-none"
                     @wheel.prevent="handleWheel"
                   >
-                    <div class="grid grid-cols-7 gap-0.5 w-full transition-transform duration-300">
+                    <div class="flex items-center gap-0.5 w-full h-full transition-transform duration-300">
                       <button
                         v-for="day in collapsedWeekDays"
                         :key="day.iso"
-                        class="relative h-7 rounded-full text-[13px] font-bold transition-colors"
+                        class="relative h-7 flex-1 min-w-0 rounded-full text-[13px] font-bold transition-colors"
                         :class="[
                           day.isSelected ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-slate-100',
                           day.isToday && !day.isSelected ? 'ring-1 ring-slate-900' : ''
@@ -656,8 +690,8 @@ watch(isCalendarExpanded, () => {
                                     {{ avatarInitials(app.patient_name || patientMap[app.patient_id]?.name) }}
                                   </AvatarFallback>
                                 </Avatar>
-                                <span class="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-white shadow-sm ring-1 ring-slate-100">
-                                    <component :is="getAppointmentTypeIcon(app.type)" class="w-2 h-2 text-slate-500" />
+                                <span v-if="appointmentMode === 'hybrid'" class="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-white shadow-sm ring-1 ring-slate-100" :title="app.type">
+                                  <component :is="getAppointmentTypeIcon(app.type)" class="w-2 h-2 text-slate-500" />
                                 </span>
                               </div>
                               <div class="min-w-0">
@@ -776,9 +810,6 @@ watch(isCalendarExpanded, () => {
 
 :deep([data-slot="calendar-cell"]) {
   padding: 1px !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
 }
 
 .pb-safe { padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); }

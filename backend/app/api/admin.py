@@ -1,6 +1,9 @@
-from datetime import datetime
+from datetime import datetime, timezone
 import asyncio
+import hashlib
+import json
 import os
+import re
 import time
 from typing import Any, Dict, List, Optional
 
@@ -46,6 +49,31 @@ ALLOWED_SUBSCRIPTION_STATUS = {"active", "trialing", "past_due", "canceled", "in
 ACCOUNTANT_PROFILE_COLLECTION = "accountant_profiles"
 ACCOUNTANT_LINK_COLLECTION = "psychologist_accountant_links"
 ACCOUNTANT_LEADS_COLLECTION = "accountant_leads"
+ONBOARDING_FAQ_COLLECTION = "onboarding_faq"
+ONBOARDING_FAQ_STATUS_VALUES = {"active", "draft", "suggestion", "archived"}
+
+ONBOARDING_STEP_META: Dict[int, Dict[str, str]] = {
+    1: {
+        "title": "Boas-vindas",
+        "guidance": "Objetivo do onboarding, tempo estimado e visão geral do fluxo.",
+    },
+    2: {
+        "title": "Perfil Profissional",
+        "guidance": "Dados de perfil, CRP, WhatsApp e apresentação (bio).",
+    },
+    3: {
+        "title": "Disponibilidade da Agenda",
+        "guidance": "Horários, duração padrão e status de disponibilidade na grade.",
+    },
+    4: {
+        "title": "Modelo de IA",
+        "guidance": "Escolha do modelo de IA e quando ajustar essa escolha.",
+    },
+    5: {
+        "title": "Conexão com WhatsApp",
+        "guidance": "Conexão opcional e benefícios operacionais da integração.",
+    },
+}
 
 
 class SubscriptionStatusUpdate(BaseModel):
@@ -117,6 +145,48 @@ class AIPromptDefinitionUpdatePayload(BaseModel):
     playground_default_input: Optional[str] = Field(default=None, max_length=4000)
     usage_map: Optional[List[AIPromptUsageEntryPayload]] = None
     auto_registered: Optional[bool] = None
+
+
+class AdminOnboardingFaqCreatePayload(BaseModel):
+    step: int = Field(..., ge=1, le=5)
+    question: str = Field(..., min_length=3, max_length=500)
+    answer: Optional[str] = Field(default="", max_length=4000)
+    aliases: List[str] = Field(default_factory=list)
+    status: str = Field(default="draft", min_length=3, max_length=20)
+    order: Optional[int] = Field(default=None, ge=0, le=999999)
+    title: Optional[str] = Field(default=None, max_length=160)
+    guidance: Optional[str] = Field(default=None, max_length=500)
+    source: Optional[str] = Field(default="manual", max_length=40)
+
+
+class AdminOnboardingFaqUpdatePayload(BaseModel):
+    step: Optional[int] = Field(default=None, ge=1, le=5)
+    question: Optional[str] = Field(default=None, min_length=3, max_length=500)
+    answer: Optional[str] = Field(default=None, max_length=4000)
+    aliases: Optional[List[str]] = None
+    status: Optional[str] = Field(default=None, min_length=3, max_length=20)
+    order: Optional[int] = Field(default=None, ge=0, le=999999)
+    title: Optional[str] = Field(default=None, max_length=160)
+    guidance: Optional[str] = Field(default=None, max_length=500)
+    source: Optional[str] = Field(default=None, max_length=40)
+
+
+class AdminOnboardingFaqReorderEntryPayload(BaseModel):
+    id: str = Field(..., min_length=3, max_length=120)
+    step: int = Field(..., ge=1, le=5)
+    order: int = Field(..., ge=0, le=999999)
+
+
+class AdminOnboardingFaqReorderPayload(BaseModel):
+    items: List[AdminOnboardingFaqReorderEntryPayload] = Field(default_factory=list)
+
+
+class AdminOnboardingFaqBrainstormPayload(BaseModel):
+    step: int = Field(..., ge=1, le=5)
+    count: int = Field(default=5, ge=1, le=20)
+    goal: Optional[str] = Field(default="", max_length=1000)
+    existing_questions: List[str] = Field(default_factory=list)
+    model_id: Optional[str] = Field(default=None, max_length=80)
 
 
 def _ensure_owner(owner: bool) -> None:
@@ -197,6 +267,171 @@ def _build_model(model_id: str):
     if not api_key:
         raise ValueError("OPENAI_API_KEY não configurada.")
     return "openai", OpenAIChat(id=model_id, api_key=api_key)
+
+
+def _safe_onboarding_step(value: int) -> int:
+    if value < 1:
+        return 1
+    if value > 5:
+        return 5
+    return value
+
+
+def _normalize_faq_status(value: Optional[str]) -> str:
+    normalized = (value or "draft").strip().lower()
+    if normalized not in ONBOARDING_FAQ_STATUS_VALUES:
+        raise ValueError("Status inválido. Use active, draft, suggestion ou archived.")
+    return normalized
+
+
+def _normalize_faq_text(value: str) -> str:
+    text = (value or "").strip().lower()
+    text = re.sub(r"[\s\W_]+", " ", text)
+    return text.strip()
+
+
+def _normalize_aliases(values: Optional[List[Any]]) -> List[str]:
+    if values is None:
+        return []
+    aliases = _normalize_string_list(values)
+    unique: List[str] = []
+    for alias in aliases:
+        if alias not in unique:
+            unique.append(alias)
+    return unique
+
+
+def _default_onboarding_meta(step: int) -> Dict[str, str]:
+    safe_step = _safe_onboarding_step(step)
+    return ONBOARDING_STEP_META.get(safe_step) or ONBOARDING_STEP_META[1]
+
+
+def _faq_order_for_new_item(step: int) -> int:
+    safe_step = _safe_onboarding_step(step)
+    docs = firebase_service.db.collection(ONBOARDING_FAQ_COLLECTION).where("step", "==", safe_step).stream()
+    max_order = 0
+    for doc in docs:
+        data = doc.to_dict() or {}
+        if str(data.get("status", "")).strip().lower() == "archived":
+            continue
+        try:
+            max_order = max(max_order, int(data.get("order", 0)))
+        except Exception:
+            continue
+    return max_order + 10
+
+
+def _faq_doc_to_payload(doc: Any) -> Dict[str, Any]:
+    data = doc.to_dict() or {}
+    step = _safe_onboarding_step(int(data.get("step") or 1))
+    status = str(data.get("status") or "draft").strip().lower()
+    if status not in ONBOARDING_FAQ_STATUS_VALUES:
+        status = "draft"
+
+    aliases = _normalize_aliases(data.get("aliases") if isinstance(data.get("aliases"), list) else [])
+    meta = _default_onboarding_meta(step)
+    title = str(data.get("title") or "").strip() or meta["title"]
+    guidance = str(data.get("guidance") or "").strip() or meta["guidance"]
+
+    return {
+        "id": data.get("id") or doc.id,
+        "step": step,
+        "order": int(data.get("order") or 0),
+        "status": status,
+        "question": str(data.get("question") or "").strip(),
+        "answer": str(data.get("answer") or "").strip(),
+        "aliases": aliases,
+        "title": title,
+        "guidance": guidance,
+        "source": str(data.get("source") or "manual").strip() or "manual",
+        "normalized_question": str(data.get("normalized_question") or "").strip(),
+        "hit_count": int(data.get("hit_count") or 0),
+        "created_by": data.get("created_by"),
+        "updated_by": data.get("updated_by"),
+        "first_seen_at": _to_iso(data.get("first_seen_at")),
+        "last_seen_at": _to_iso(data.get("last_seen_at")),
+        "created_at": _to_iso(data.get("created_at")),
+        "updated_at": _to_iso(data.get("updated_at")),
+    }
+
+
+def _list_onboarding_faq_items(include_archived: bool = True) -> List[Dict[str, Any]]:
+    docs = firebase_service.db.collection(ONBOARDING_FAQ_COLLECTION).stream()
+    items: List[Dict[str, Any]] = []
+    for doc in docs:
+        payload = _faq_doc_to_payload(doc)
+        if not include_archived and payload["status"] == "archived":
+            continue
+        if not payload["question"]:
+            continue
+        items.append(payload)
+
+    items.sort(key=lambda item: (item["step"], item["order"], item["question"].lower(), item["id"]))
+    return items
+
+
+def _group_onboarding_faq_items(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    grouped: List[Dict[str, Any]] = []
+    for step in range(1, 6):
+        step_items = [item for item in items if item["step"] == step]
+        meta = _default_onboarding_meta(step)
+        if step_items:
+            title = next((item["title"] for item in step_items if item.get("title")), meta["title"])
+            guidance = next((item["guidance"] for item in step_items if item.get("guidance")), meta["guidance"])
+        else:
+            title = meta["title"]
+            guidance = meta["guidance"]
+        grouped.append(
+            {
+                "step": step,
+                "title": title,
+                "guidance": guidance,
+                "items": step_items,
+                "counts": {
+                    "total": len(step_items),
+                    "active": len([item for item in step_items if item["status"] == "active"]),
+                    "draft": len([item for item in step_items if item["status"] == "draft"]),
+                    "suggestion": len([item for item in step_items if item["status"] == "suggestion"]),
+                    "archived": len([item for item in step_items if item["status"] == "archived"]),
+                },
+            }
+        )
+    return grouped
+
+
+def _extract_json_array(raw: str) -> List[Dict[str, Any]]:
+    text = str(raw or "").strip()
+    if not text:
+        return []
+
+    # Prefer fenced json block when present.
+    fenced_match = re.search(r"```json\s*(\[.*?\])\s*```", text, flags=re.DOTALL | re.IGNORECASE)
+    candidate = fenced_match.group(1).strip() if fenced_match else text
+
+    try:
+        parsed = json.loads(candidate)
+    except Exception:
+        array_match = re.search(r"(\[.*\])", text, flags=re.DOTALL)
+        if not array_match:
+            return []
+        try:
+            parsed = json.loads(array_match.group(1))
+        except Exception:
+            return []
+
+    if not isinstance(parsed, list):
+        return []
+
+    suggestions: List[Dict[str, Any]] = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        question = str(item.get("question") or "").strip()
+        answer = str(item.get("answer") or "").strip()
+        if not question:
+            continue
+        suggestions.append({"question": question, "answer": answer})
+    return suggestions
 
 
 async def _run_prompt_comparison_case(model_id: str, template: str, input_text: str) -> Dict[str, Any]:
@@ -1093,6 +1328,239 @@ async def reset_ai_prompt_override(
         "message": "Override removido. Prompt voltou para o padrão.",
         "removed_override": removed,
         "item": get_prompt_bundle(prompt_id),
+    }
+
+
+@router.get("/onboarding-faq")
+async def list_onboarding_faq_admin(
+    include_archived: bool = Query(default=False),
+    owner: bool = Depends(is_owner),
+):
+    _ensure_owner(owner)
+    items = _list_onboarding_faq_items(include_archived=include_archived)
+    return {
+        "steps": _group_onboarding_faq_items(items),
+        "total": len(items),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.post("/onboarding-faq")
+async def create_onboarding_faq_item(
+    payload: AdminOnboardingFaqCreatePayload,
+    owner: bool = Depends(is_owner),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    _ensure_owner(owner)
+
+    step = _safe_onboarding_step(payload.step)
+    status = _normalize_faq_status(payload.status)
+    question = payload.question.strip()
+    answer = (payload.answer or "").strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Pergunta é obrigatória.")
+    if status == "active" and not answer:
+        raise HTTPException(status_code=400, detail="Resposta é obrigatória para status active.")
+
+    order = payload.order if payload.order is not None else _faq_order_for_new_item(step)
+    aliases = _normalize_aliases(payload.aliases)
+    normalized_question = _normalize_faq_text(question)
+    now = datetime.now(timezone.utc)
+    meta = _default_onboarding_meta(step)
+
+    title = (payload.title or "").strip() or meta["title"]
+    guidance = (payload.guidance or "").strip() or meta["guidance"]
+    source = (payload.source or "manual").strip() or "manual"
+
+    doc_ref = firebase_service.db.collection(ONBOARDING_FAQ_COLLECTION).document()
+    data = {
+        "id": doc_ref.id,
+        "step": step,
+        "order": order,
+        "status": status,
+        "question": question,
+        "answer": answer,
+        "aliases": aliases,
+        "title": title,
+        "guidance": guidance,
+        "source": source,
+        "normalized_question": normalized_question,
+        "hit_count": 0,
+        "created_by": user.get("uid", "owner"),
+        "updated_by": user.get("uid", "owner"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    doc_ref.set(data, merge=True)
+    return {
+        "message": "Pergunta do onboarding FAQ criada com sucesso.",
+        "item": _faq_doc_to_payload(doc_ref.get()),
+    }
+
+
+@router.post("/onboarding-faq/reorder")
+async def reorder_onboarding_faq_items(
+    payload: AdminOnboardingFaqReorderPayload,
+    owner: bool = Depends(is_owner),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    _ensure_owner(owner)
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="Nenhum item informado para reordenação.")
+
+    now = datetime.now(timezone.utc)
+    updated_count = 0
+    for entry in payload.items:
+        item_id = entry.id.strip()
+        if not item_id:
+            continue
+        doc_ref = firebase_service.db.collection(ONBOARDING_FAQ_COLLECTION).document(item_id)
+        doc = doc_ref.get()
+        if not doc.exists:
+            raise HTTPException(status_code=404, detail=f"Item não encontrado: {item_id}")
+        doc_ref.set(
+            {
+                "step": _safe_onboarding_step(entry.step),
+                "order": int(entry.order),
+                "updated_at": now,
+                "updated_by": user.get("uid", "owner"),
+            },
+            merge=True,
+        )
+        updated_count += 1
+
+    return {
+        "message": "Ordenação do onboarding FAQ atualizada com sucesso.",
+        "updated": updated_count,
+    }
+
+
+@router.post("/onboarding-faq/brainstorm")
+async def brainstorm_onboarding_faq(
+    payload: AdminOnboardingFaqBrainstormPayload,
+    owner: bool = Depends(is_owner),
+):
+    _ensure_owner(owner)
+
+    step = _safe_onboarding_step(payload.step)
+    count = int(payload.count)
+    meta = _default_onboarding_meta(step)
+    goal = (payload.goal or "").strip()
+    existing_questions = _normalize_string_list(payload.existing_questions)[:60]
+    model_id = (payload.model_id or os.getenv("ONBOARDING_FAQ_BRAINSTORM_MODEL_ID", "deepseek-chat")).strip()
+
+    try:
+        provider, model = _build_model(model_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    instructions = (
+        "Você é especialista em UX de onboarding para software clínico.\n"
+        "Gere perguntas frequentes objetivas e úteis para o usuário final.\n"
+        "Responda EXCLUSIVAMENTE em JSON válido, no formato:\n"
+        '[{"question":"...","answer":"..."}]\n'
+        "Sem markdown, sem comentários, sem texto extra."
+    )
+
+    prompt = (
+        f"Etapa: {step} - {meta['title']}\n"
+        f"Contexto da etapa: {meta['guidance']}\n"
+        f"Objetivo adicional: {goal or 'Gerar FAQ prática para reduzir dúvidas na etapa.'}\n"
+        f"Quantidade: {count}\n"
+        "Evite duplicar perguntas já existentes:\n"
+        + ("\n".join([f"- {question}" for question in existing_questions]) if existing_questions else "- (nenhuma fornecida)")
+    )
+
+    try:
+        agent = Agent(
+            model=model,
+            description="Brainstorm de FAQ de onboarding.",
+            instructions=[instructions],
+            markdown=False,
+        )
+        response = await asyncio.to_thread(agent.run, prompt)
+        raw_output = str(getattr(response, "content", "") or "").strip()
+        suggestions = _extract_json_array(raw_output)[:count]
+        if not suggestions:
+            raise ValueError("Não foi possível interpretar sugestões válidas em JSON.")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Falha ao gerar brainstorming: {exc}")
+
+    return {
+        "step": step,
+        "title": meta["title"],
+        "guidance": meta["guidance"],
+        "model_id": model_id,
+        "provider": provider,
+        "suggestions": suggestions,
+    }
+
+
+@router.put("/onboarding-faq/{item_id}")
+async def update_onboarding_faq_item(
+    item_id: str,
+    payload: AdminOnboardingFaqUpdatePayload,
+    owner: bool = Depends(is_owner),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    _ensure_owner(owner)
+    normalized_item_id = item_id.strip()
+    if not normalized_item_id:
+        raise HTTPException(status_code=400, detail="item_id inválido.")
+
+    doc_ref = firebase_service.db.collection(ONBOARDING_FAQ_COLLECTION).document(normalized_item_id)
+    existing_doc = doc_ref.get()
+    if not existing_doc.exists:
+        raise HTTPException(status_code=404, detail="Item de FAQ não encontrado.")
+
+    existing_data = existing_doc.to_dict() or {}
+    current_step = _safe_onboarding_step(int(existing_data.get("step") or 1))
+    current_status = str(existing_data.get("status") or "draft")
+    current_question = str(existing_data.get("question") or "").strip()
+    current_answer = str(existing_data.get("answer") or "").strip()
+    current_order = int(existing_data.get("order") or 0)
+    current_aliases = _normalize_aliases(existing_data.get("aliases") if isinstance(existing_data.get("aliases"), list) else [])
+    current_title = str(existing_data.get("title") or "").strip()
+    current_guidance = str(existing_data.get("guidance") or "").strip()
+    current_source = str(existing_data.get("source") or "manual").strip() or "manual"
+
+    next_step = _safe_onboarding_step(payload.step) if payload.step is not None else current_step
+    next_status = _normalize_faq_status(payload.status) if payload.status is not None else _normalize_faq_status(current_status)
+    next_question = payload.question.strip() if payload.question is not None else current_question
+    next_answer = (payload.answer or "").strip() if payload.answer is not None else current_answer
+    next_aliases = _normalize_aliases(payload.aliases) if payload.aliases is not None else current_aliases
+    step_changed = next_step != current_step
+    next_order = payload.order if payload.order is not None else (_faq_order_for_new_item(next_step) if step_changed else current_order)
+
+    if not next_question:
+        raise HTTPException(status_code=400, detail="Pergunta é obrigatória.")
+    if next_status == "active" and not next_answer:
+        raise HTTPException(status_code=400, detail="Resposta é obrigatória para status active.")
+
+    meta = _default_onboarding_meta(next_step)
+    next_title = payload.title.strip() if payload.title is not None else (current_title or meta["title"])
+    next_guidance = payload.guidance.strip() if payload.guidance is not None else (current_guidance or meta["guidance"])
+    next_source = payload.source.strip() if payload.source is not None else current_source
+
+    now = datetime.now(timezone.utc)
+    update_data = {
+        "step": next_step,
+        "status": next_status,
+        "question": next_question,
+        "answer": next_answer,
+        "aliases": next_aliases,
+        "order": int(next_order),
+        "title": next_title,
+        "guidance": next_guidance,
+        "source": next_source or "manual",
+        "normalized_question": _normalize_faq_text(next_question),
+        "updated_at": now,
+        "updated_by": user.get("uid", "owner"),
+    }
+    doc_ref.set(update_data, merge=True)
+    return {
+        "message": "Pergunta do onboarding FAQ atualizada com sucesso.",
+        "item": _faq_doc_to_payload(doc_ref.get()),
     }
 
 

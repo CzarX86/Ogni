@@ -62,6 +62,12 @@ const uiDensity = computed({
   set: (val: any) => setDensity(val)
 })
 
+const handleOrbPositionChange = (value: any) => {
+  if (value === 'navbar' || value === 'bottom-right') {
+    setOrbPosition(value)
+  }
+}
+
 
 const settings = ref({
   ai_model: 'gpt-4o-mini',
@@ -81,6 +87,7 @@ const isDrafting = ref(false)
 const isUploadingAvatar = ref(false)
 const isRefreshingAvatar = ref(false)
 const avatarInput = ref<HTMLInputElement | null>(null)
+const CRP_DIGIT_LIMIT = 9
 
 const profile = ref({
   name: '',
@@ -92,6 +99,24 @@ const profile = ref({
   avatar_custom_url: '',
   avatar_whatsapp_url: '',
   avatar_email_url: ''
+})
+
+const normalizeCrpDigits = (value: string): string => {
+  return (value || '').replace(/\D/g, '').slice(0, CRP_DIGIT_LIMIT)
+}
+
+const formatCrp = (value: string): string => {
+  const digits = normalizeCrpDigits(value)
+  if (!digits) return ''
+  if (digits.length <= 2) return digits
+  return `${digits.slice(0, 2)}/${digits.slice(2)}`
+}
+
+const crpMasked = computed({
+  get: () => formatCrp(profile.value.crp || ''),
+  set: (value: string) => {
+    profile.value.crp = formatCrp(value)
+  }
 })
 
 const startHour = computed(() => {
@@ -350,7 +375,12 @@ onMounted(async () => {
               </div>
               <div class="grid gap-2">
                 <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">CRP</Label>
-                <Input v-model="profile.crp" class="rounded-2xl bg-white/60 border border-slate-100 h-12 shadow-sm" />
+                <Input
+                  v-model="crpMasked"
+                  inputmode="numeric"
+                  placeholder="00/0000000"
+                  class="rounded-2xl bg-white/60 border border-slate-100 h-12 shadow-sm"
+                />
               </div>
               <div class="grid gap-2 md:col-span-2">
                 <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Bio</Label>
@@ -445,7 +475,7 @@ onMounted(async () => {
 
               <div class="grid gap-3">
                 <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Posição na Interface</Label>
-                <Select v-model="orbPosition">
+                <Select :model-value="orbPosition" @update:model-value="handleOrbPositionChange">
                   <SelectTrigger class="rounded-2xl bg-white border-slate-100 h-14 shadow-sm focus:ring-slate-200">
                     <SelectValue placeholder="Escolha a posição" />
                   </SelectTrigger>

@@ -36,6 +36,8 @@ import {
 } from 'lucide-vue-next'
 
 import { useAssistant } from '@/composables/useAssistant'
+import { useAssistantSheet } from '@/composables/useAssistantSheet'
+import { useAIAssistantTasks, type AssistantTask } from '@/composables/useAIAssistantTasks'
 import { useUIPreferences } from '@/composables/useUIPreferences'
 import { usePerspective, type Perspective } from '@/composables/usePerspective'
 import { useAuth } from '@/composables/useAuth'
@@ -69,10 +71,37 @@ const { perspective, isActualOwner } = usePerspective()
 
 const { preferences } = useUIPreferences()
 const { state: assistantState } = useAssistant()
+const { open: openAssistantSheet } = useAssistantSheet()
+const { recentTasks, activeTasksCount, getStatusMeta } = useAIAssistantTasks()
+const hoveredOrbTaskId = ref<string | null>(null)
 
 const globalLogout = inject<(fn: () => Promise<void>) => Promise<void>>('globalLogout')
 
 const showOrbInNavbar = computed(() => preferences.value.orbPosition === 'navbar')
+const orbDotOffsets: Array<Record<string, string>> = [
+  { top: '-2px', left: '2px' },
+  { top: '8px', left: '-5px' },
+  { bottom: '9px', left: '-5px' },
+  { bottom: '-2px', left: '7px' },
+  { top: '14px', left: '-4px' },
+]
+
+const orbTaskDots = computed(() => {
+  return recentTasks.value
+    .filter((task) => task.isUnread)
+    .slice(0, orbDotOffsets.length)
+    .map((task, index) => ({
+      task,
+      style: orbDotOffsets[index] || {},
+    }))
+})
+
+const unreadTasksCount = computed(() => orbTaskDots.value.length)
+
+const hoveredOrbTask = computed<AssistantTask | null>(() => {
+  if (!hoveredOrbTaskId.value) return null
+  return recentTasks.value.find((task) => task.id === hoveredOrbTaskId.value) || null
+})
 const router = useRouter()
 const route = useRoute()
 const isOpen = ref(false)
@@ -237,6 +266,32 @@ const isMenuGroupActive = (group: MenuGroup) => {
   return group.items.some((item) => isMenuItemActive(item))
 }
 
+const formatTaskTimestamp = (isoDate: string) => {
+  const date = new Date(isoDate)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+const compactTaskUpdate = (text: string) => {
+  const value = String(text || '').trim()
+  if (value.length <= 62) return value
+  return `${value.slice(0, 59)}...`
+}
+
+const openAssistantChat = () => {
+  openAssistantSheet({ channel: 'chat' })
+}
+
+const openTaskDetailFromOrb = (taskId: string) => {
+  openAssistantSheet({ channel: 'tasks', taskId })
+  hoveredOrbTaskId.value = null
+}
+
 const setPerspectiveAndNavigate = async (target: Perspective) => {
   perspective.value = target
 
@@ -313,14 +368,95 @@ watch(
   },
   { immediate: true },
 )
+
+watch(recentTasks, (tasks) => {
+  if (tasks.length === 0) {
+    hoveredOrbTaskId.value = null
+    return
+  }
+  if (hoveredOrbTaskId.value && !tasks.some((task) => task.id === hoveredOrbTaskId.value)) {
+    hoveredOrbTaskId.value = null
+  }
+}, { immediate: true })
 </script>
 
 <template>
   <nav class="border-b border-slate-200/50 bg-white/90 backdrop-blur-md sticky top-0 z-50 shadow-sm transition-all duration-300">
     <div class="flex h-16 items-center px-4 md:px-8 max-w-7xl mx-auto justify-between">
       <div class="flex items-center gap-3">
-        <AssistantOrb :size="36" variant="logo" state="idle" :audio-reactive="false" class="flex-shrink-0" />
-        <span class="font-bold text-lg hidden md:block text-slate-900">RorschApp</span>
+        <div v-if="showOrbInNavbar" class="group/orb relative">
+          <button
+            type="button"
+            class="relative rounded-full p-0.5 transition-transform duration-300 hover:scale-105 active:scale-95"
+            title="AI Assistant"
+            @click="openAssistantChat"
+          >
+            <AssistantOrb
+              :size="36"
+              :state="assistantState"
+              :audio-reactive="true"
+              class="transition-opacity ring-2 ring-transparent group-hover/orb:ring-slate-100 rounded-full"
+            />
+          </button>
+
+          <div class="absolute -inset-3 pointer-events-none">
+            <button
+              v-for="dot in orbTaskDots"
+              :key="dot.task.id"
+              type="button"
+              :style="dot.style"
+              :class="[
+                'absolute h-2.5 w-2.5 rounded-full border transition-all duration-300 pointer-events-auto',
+                getStatusMeta(dot.task.status).dotClass,
+                hoveredOrbTaskId === dot.task.id
+                  ? 'opacity-100 scale-110 ring-2 ring-emerald-200/70'
+                  : 'opacity-30 scale-90 group-hover/orb:opacity-95 group-hover/orb:scale-105'
+              ]"
+              @mouseenter="hoveredOrbTaskId = dot.task.id"
+              @mouseleave="hoveredOrbTaskId = null"
+              @click.stop="openTaskDetailFromOrb(dot.task.id)"
+            >
+              <span class="sr-only">{{ dot.task.title }}</span>
+            </button>
+
+            <div
+              v-if="hoveredOrbTask"
+              class="absolute top-full left-0 mt-3 w-[240px] rounded-2xl border border-slate-700/80 bg-slate-950/95 px-3 py-2.5 shadow-2xl pointer-events-none z-20"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[10px] font-black uppercase tracking-[0.12em] text-slate-200">Tarefa IA</span>
+                <span :class="['rounded-full border px-2 py-0.5 text-[10px] font-bold', getStatusMeta(hoveredOrbTask.status).chipClass]">
+                  {{ getStatusMeta(hoveredOrbTask.status).label }}
+                </span>
+              </div>
+              <p class="mt-1 text-[11px] font-semibold text-slate-100 truncate">{{ hoveredOrbTask.title }}</p>
+              <p class="mt-1 text-[10px] text-slate-300 leading-tight">{{ compactTaskUpdate(hoveredOrbTask.latestUpdate) }}</p>
+              <p class="mt-1 text-[9px] text-slate-400">{{ formatTaskTimestamp(hoveredOrbTask.updatedAt) }}</p>
+            </div>
+          </div>
+
+          <div class="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 pointer-events-none">
+            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+            <span class="relative inline-flex rounded-full h-3.5 w-3.5 bg-emerald-500 border border-white/60"></span>
+          </div>
+
+          <div class="absolute top-full left-0 mt-2 opacity-0 group-hover/orb:opacity-100 translate-y-2 group-hover/orb:translate-y-0 transition-all duration-300 pointer-events-none">
+            <div class="px-2.5 py-1 rounded-xl border border-emerald-500/35 bg-slate-950/90 text-[9px] font-bold text-emerald-300 uppercase tracking-wider whitespace-nowrap shadow-2xl">
+              {{ unreadTasksCount > 0 ? `${unreadTasksCount} novidade(s)` : (activeTasksCount > 0 ? `${activeTasksCount} tarefa(s) ativa(s)` : 'Falar com Assistente') }}
+            </div>
+          </div>
+        </div>
+
+        <AssistantOrb v-else :size="36" variant="logo" state="idle" :audio-reactive="false" class="flex-shrink-0" />
+        <button
+          v-if="showOrbInNavbar"
+          type="button"
+          class="font-bold text-lg hidden md:block text-slate-900 text-left"
+          @click="openAssistantChat"
+        >
+          RorschApp
+        </button>
+        <span v-else class="font-bold text-lg hidden md:block text-slate-900">RorschApp</span>
       </div>
 
       <div class="hidden md:flex items-center gap-2">
@@ -398,14 +534,6 @@ watch(
       </div>
 
       <div class="flex items-center gap-4">
-        <div v-if="showOrbInNavbar" class="hidden md:flex items-center gap-2 mr-2 cursor-pointer group" title="AI Assistant">
-          <AssistantOrb :size="40" :state="assistantState" :audio-reactive="true" class="group-hover:opacity-100 transition-opacity ring-2 ring-transparent group-hover:ring-slate-100 rounded-full" />
-          <div class="hidden lg:block text-right">
-            <p class="text-xs font-semibold text-slate-700">AI Secretary</p>
-            <p class="text-[10px] text-emerald-600 animate-pulse">Online</p>
-          </div>
-        </div>
-
         <div class="hidden md:flex items-center gap-3 pl-4 border-l border-slate-200">
           <div class="text-right hidden lg:block">
             <p class="text-xs font-semibold text-slate-900">{{ profileName }}</p>

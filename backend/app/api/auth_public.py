@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import os
@@ -83,6 +83,42 @@ def _get_identity_doc_id(phone_e164: str) -> str:
     return f"phone_{digest}"
 
 
+def _as_utc_datetime(value: object) -> Optional[datetime]:
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _deactivate_otp(doc_id: str, reason: str, extra: Optional[dict] = None) -> None:
+    now = datetime.now(timezone.utc)
+    payload = {
+        "active": False,
+        "invalidation_reason": reason,
+        "invalidated_at": now,
+        "updated_at": now,
+    }
+    if extra:
+        payload.update(extra)
+    firebase_service.db.collection("auth_phone_otps").document(doc_id).set(payload, merge=True)
+
+
+def _deactivate_other_otps(phone_e164: str, purpose: str, keep_doc_id: Optional[str] = None) -> None:
+    docs = firebase_service.db.collection("auth_phone_otps").where("phone", "==", phone_e164).limit(100).stream()
+    for doc in docs:
+        if keep_doc_id and doc.id == keep_doc_id:
+            continue
+        data = doc.to_dict() or {}
+        if data.get("purpose") != purpose:
+            continue
+        if data.get("used") is True:
+            continue
+        if data.get("active") is False:
+            continue
+        _deactivate_otp(doc.id, "superseded_by_new_code")
+
+
 def _find_latest_valid_otp(phone_e164: str, purpose: str) -> Optional[tuple[str, dict]]:
     docs = firebase_service.db.collection("auth_phone_otps").where("phone", "==", phone_e164).limit(50).stream()
     rows: list[tuple[str, dict]] = []
@@ -92,14 +128,24 @@ def _find_latest_valid_otp(phone_e164: str, purpose: str) -> Optional[tuple[str,
             continue
         if data.get("used") is True:
             continue
+        if data.get("active") is False:
+            continue
         rows.append((doc.id, data))
 
-    rows.sort(key=lambda row: row[1].get("created_at", datetime.min), reverse=True)
-    now = datetime.utcnow()
+    rows.sort(
+        key=lambda row: _as_utc_datetime(row[1].get("created_at")) or datetime(1970, 1, 1, tzinfo=timezone.utc),
+        reverse=True,
+    )
+    now = datetime.now(timezone.utc)
     for doc_id, data in rows:
-        expires_at = data.get("expires_at")
-        if not expires_at or expires_at >= now:
-            return doc_id, data
+        expires_at = _as_utc_datetime(data.get("expires_at"))
+        if not expires_at:
+            _deactivate_otp(doc_id, "invalid_missing_expiration")
+            continue
+        if expires_at < now:
+            _deactivate_otp(doc_id, "expired")
+            continue
+        return doc_id, data
     return None
 
 
@@ -118,7 +164,7 @@ async def request_whatsapp_code(payload: WhatsAppCodeRequest):
             detail="Autenticacao por WhatsApp indisponivel no momento.",
         )
 
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     cooldown_seconds = int(os.getenv("AUTH_OTP_COOLDOWN_SECONDS", "60"))
     ttl_minutes = int(os.getenv("AUTH_OTP_TTL_MINUTES", "10"))
     max_requests_hour = int(os.getenv("AUTH_OTP_MAX_REQUESTS_PER_HOUR", "5"))
@@ -135,6 +181,9 @@ async def request_whatsapp_code(payload: WhatsAppCodeRequest):
         created_at = data.get("created_at")
         if not isinstance(created_at, datetime):
             continue
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+            
         if latest_created_at is None or created_at > latest_created_at:
             latest_created_at = created_at
         if created_at >= one_hour_ago:
@@ -166,12 +215,14 @@ async def request_whatsapp_code(payload: WhatsAppCodeRequest):
         "attempts": 0,
         "max_attempts": max_attempts,
         "used": False,
+        "active": True,
         "expires_at": now + timedelta(minutes=ttl_minutes),
         "created_at": now,
         "updated_at": now,
         "delivery_status": "pending",
     }
     firebase_service.db.collection("auth_phone_otps").document(otp_id).set(otp_data)
+    _deactivate_other_otps(phone_e164=phone_e164, purpose=purpose, keep_doc_id=otp_id)
 
     send_result = await whatsapp_service.send_message(
         instance_name=instance_name,
@@ -184,10 +235,13 @@ async def request_whatsapp_code(payload: WhatsAppCodeRequest):
         firebase_service.db.collection("auth_phone_otps").document(otp_id).set(
             {
                 "delivery_status": "failed",
+                "active": False,
+                "invalidation_reason": "delivery_failed",
+                "invalidated_at": datetime.now(timezone.utc),
                 "delivery_error": detail,
                 "delivery_provider_error": provider_error,
                 "delivery_provider_status": send_result.get("status_code"),
-                "updated_at": datetime.utcnow(),
+                "updated_at": datetime.now(timezone.utc),
             },
             merge=True,
         )
@@ -196,8 +250,8 @@ async def request_whatsapp_code(payload: WhatsAppCodeRequest):
     firebase_service.db.collection("auth_phone_otps").document(otp_id).set(
         {
             "delivery_status": "sent",
-            "sent_at": datetime.utcnow(),
-            "updated_at": datetime.utcnow(),
+            "sent_at": datetime.now(timezone.utc),
+            "updated_at": datetime.now(timezone.utc),
         },
         merge=True,
     )
@@ -229,8 +283,14 @@ async def verify_whatsapp_code(payload: WhatsAppCodeVerify):
     otp_id, otp_data = match
     max_attempts = int(otp_data.get("max_attempts", 5))
     attempts = int(otp_data.get("attempts", 0))
+    now = datetime.now(timezone.utc)
+    expires_at = _as_utc_datetime(otp_data.get("expires_at"))
+    if not expires_at or expires_at < now:
+        _deactivate_otp(otp_id, "expired")
+        raise HTTPException(status_code=400, detail="Codigo invalido ou expirado.")
 
     if attempts >= max_attempts:
+        _deactivate_otp(otp_id, "max_attempts_reached")
         raise HTTPException(
             status_code=429,
             detail="Numero maximo de tentativas atingido. Solicite um novo codigo.",
@@ -240,19 +300,32 @@ async def verify_whatsapp_code(payload: WhatsAppCodeVerify):
     provided_hash = _code_hash(phone_e164, code)
     if not hmac.compare_digest(expected_hash, provided_hash):
         attempts += 1
-        firebase_service.db.collection("auth_phone_otps").document(otp_id).set(
-            {"attempts": attempts, "updated_at": datetime.utcnow()},
-            merge=True,
-        )
+        reached_limit = attempts >= max_attempts
+        payload = {"attempts": attempts, "updated_at": datetime.now(timezone.utc)}
+        if reached_limit:
+            payload.update(
+                {
+                    "active": False,
+                    "invalidation_reason": "max_attempts_reached",
+                    "invalidated_at": datetime.now(timezone.utc),
+                }
+            )
+        firebase_service.db.collection("auth_phone_otps").document(otp_id).set(payload, merge=True)
         remaining = max(0, max_attempts - attempts)
         raise HTTPException(
             status_code=400,
             detail=f"Codigo incorreto. Tentativas restantes: {remaining}.",
         )
 
-    now = datetime.utcnow()
     firebase_service.db.collection("auth_phone_otps").document(otp_id).set(
-        {"used": True, "used_at": now, "updated_at": now},
+        {
+            "used": True,
+            "active": False,
+            "invalidation_reason": "verified",
+            "invalidated_at": now,
+            "used_at": now,
+            "updated_at": now,
+        },
         merge=True,
     )
 
@@ -300,4 +373,5 @@ async def verify_whatsapp_code(payload: WhatsAppCodeVerify):
         "uid": uid,
         "is_new_user": is_new_user,
         "phone": _mask_phone(phone_e164),
+        "phone_e164": phone_e164,
     }

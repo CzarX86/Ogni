@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 import logging
 import json
 import time
+from datetime import datetime, timedelta
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
@@ -80,17 +81,28 @@ app.include_router(auth_public_router)
 app.include_router(accountants_public_router)
 
 
-# Configurar health check a cada 8 horas (somente quando habilitado)
+# Configurar health check recorrente e também na inicialização
 health_service = get_health_check_service()
 if health_service and health_service.is_enabled():
+    # Agendar checks periódicos
     scheduler.add_job(
         health_service.perform_daily_check,
-        CronTrigger(hour="4,12,20", minute=0),  # A cada 8 horas: 4:00, 12:00, 20:00
-        id="health_check",
-        name="Evolution API Health Check"
+        CronTrigger(hour="4,12,20", minute=0),
+        id="health_check_periodic",
+        name="Evolution API Periodic Health Check"
     )
+    
+    # Executar um check imediato (ou agendar para daqui a alguns segundos para não bloquear o boot)
+    scheduler.add_job(
+        health_service.perform_daily_check,
+        trigger='date',
+        run_date=datetime.now() + timedelta(seconds=5),
+        id="health_check_startup",
+        name="Evolution API Startup Health Check"
+    )
+    
     scheduler.start()
-    logger.info("Evolution health-check scheduler enabled.")
+    logger.info("Evolution health-check scheduler enabled with startup check.")
 else:
     logger.info("Evolution health-check scheduler disabled (missing EVOLUTION_API_URL or EVOLUTION_API_KEY).")
 
@@ -118,11 +130,17 @@ async def get_system_health():
     doc = db.collection("system_health").document("evolution_api").get()
     if doc.exists:
         data = doc.to_dict()
+        last_check = data.get("last_check")
+        
+        # Garantir que last_check seja enviado de forma que o frontend possa lidar
+        # Se for um datetime do Python (vindo do Firestore SDK), o FastAPI/pydantic 
+        # converterá para ISO string.
+        
         return {
             "evolution_api": {
                 "status": data.get("status"),
-                "last_check": data.get("last_check"),
-                "error": data.get("human_error") if data.get("human_error") else data.get("error")
+                "last_check": last_check,
+                "error": data.get("human_error") or data.get("error")
             }
         }
     else:

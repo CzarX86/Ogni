@@ -25,7 +25,14 @@ const isPublicPage = computed(() => {
   if (route.path === '/login') return true
   return route.matched.some((record) => record.meta.public === true)
 })
+const isOnboardingPage = computed(() => route.path === '/onboarding')
 const showChatWidget = computed(() => !route.path.startsWith('/accountant'))
+const mainContentClass = computed(() => {
+  if (isOnboardingPage.value) {
+    return 'flex-1 flex flex-col w-full'
+  }
+  return 'flex-1 flex flex-col p-4 md:p-8 max-w-7xl mx-auto w-full'
+})
 const isLoggingOut = ref(false)
 const logoutUserName = computed(() => user.value?.displayName || user.value?.email || '')
 // const tenantId = computed(() => user.value?.uid || "default-psy-1")
@@ -47,16 +54,20 @@ provide('globalLogout', handleGlobalLogout)
   <MagneticTooltip />
 
   <div v-if="isPublicPage">
-    <RouterView />
+    <RouterView v-slot="{ Component }">
+      <transition name="fade" mode="out-in">
+        <component :is="Component" />
+      </transition>
+    </RouterView>
   </div>
 
   <div v-else class="min-h-screen flex flex-col bg-slate-50/50 relative z-0">
     <Toaster position="top-right" richColors />
     <!-- Top Navigation -->
-    <Navbar />
+    <Navbar v-if="!isOnboardingPage" />
 
     <!-- Main Content Area -->
-    <div class="flex-1 flex flex-col p-4 md:p-8 max-w-7xl mx-auto w-full">
+    <div :class="mainContentClass">
       <RouterView v-slot="{ Component }">
         <transition mode="out-in" name="fade">
           <component :is="Component" />

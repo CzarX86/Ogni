@@ -2,12 +2,12 @@ from fastapi import APIRouter, HTTPException, Depends
 from app.services.firebase import firebase_service
 from app.services.auth import get_psychologist_id
 from typing import List, Optional
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
 
 from app.models.schemas import Appointment, AppointmentCreate, Patient, Psychologist, AppointmentStatus
-from datetime import timedelta
+# from datetime import timedelta (prevent duplicate if already imported)
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 STATUS_ALIASES = {
@@ -173,7 +173,11 @@ async def list_appointments(
     if start_date and end_date:
         try:
             s_date = datetime.fromisoformat(start_date)
+            if s_date.tzinfo is None:
+                s_date = s_date.replace(tzinfo=timezone.utc)
             e_date = datetime.fromisoformat(end_date)
+            if e_date.tzinfo is None:
+                e_date = e_date.replace(tzinfo=timezone.utc)
             
             # Ensure full day coverage if times are not provided or zeroed
             start_range = s_date.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -190,6 +194,8 @@ async def list_appointments(
         # Actually our schema uses datetime. We'll filter based on start/end of day.
         try:
             target_date = datetime.fromisoformat(date)
+            if target_date.tzinfo is None:
+                target_date = target_date.replace(tzinfo=timezone.utc)
             start_of_day = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
             end_of_day = target_date.replace(hour=23, minute=59, second=59, microsecond=999999)
             
@@ -256,7 +262,7 @@ async def update_appointment_status(
 
     old_status = (appointment.status or "").lower()
     appointment.status = normalized
-    appointment.updated_at = datetime.utcnow()
+    appointment.updated_at = datetime.now(timezone.utc)
     
     # Automation: Handle payment when status is "Pago"
     if appointment.status == AppointmentStatus.PAID and old_status != AppointmentStatus.PAID:
@@ -286,7 +292,7 @@ async def update_appointment_status(
                     appointment_id=appointment_id, # Hard link
                     amount=amount,
                     description=record_desc,
-                    date=datetime.utcnow(),
+                    date=datetime.now(timezone.utc),
                     type=FinancialRecordType.REVENUE
                 )
                 firebase_service.create("financial_records", financial_record, user_id=psychologist_id)

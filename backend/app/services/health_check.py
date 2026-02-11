@@ -33,14 +33,15 @@ class HealthCheckService:
 
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                response = await client.get(f"{self.evolution_api_url}/health")
+                response = await client.get(f"{self.evolution_api_url}/")
                 if response.status_code != 200:
-                    return {"status": "down", "error": f"Health check failed: {response.status_code}"}
+                    return {"status": "down", "error": f"Health check failed (HTTP {response.status_code})"}
 
                 base_result = {
                     "status": "up",
                     "details": {
                         "health_status_code": response.status_code,
+                        "version": response.json().get("version", "unknown"),
                         "probe_mode": "active" if self.active_probe_enabled else "passive"
                     }
                 }

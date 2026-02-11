@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field, EmailStr, field_validator
 from typing import Optional, List, Dict
-from datetime import datetime
+from datetime import datetime, timezone
 import uuid
 import re
 
@@ -34,8 +34,8 @@ def validate_cnpj_algo(cnpj: str) -> bool:
 
 class BaseIDModel(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class ContractSection(BaseModel):
     title: str
@@ -44,7 +44,7 @@ class ContractSection(BaseModel):
 class PatientContractAcceptance(BaseModel):
     section_index: int
     accepted: bool
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class UIPreferences(BaseModel):
     themeMode: str = "soft-modern"
@@ -229,6 +229,19 @@ class Patient(BaseIDModel):
         "use_enum_values": True
     }
 
+    @field_validator("payment_modality", mode="before")
+    @classmethod
+    def normalize_payment_modality(cls, v):
+        if v is None:
+            return PaymentModality.PER_SESSION.value
+        if isinstance(v, PaymentModality):
+            return v.value
+        if isinstance(v, str):
+            normalized = v.strip().lower()
+            if normalized in {item.value for item in PaymentModality}:
+                return normalized
+        return PaymentModality.PER_SESSION.value
+
     @field_validator("payment_timing", mode="before")
     @classmethod
     def normalize_payment_timing(cls, v):
@@ -304,7 +317,7 @@ class EvolutionNote(BaseIDModel):
     patient_id: str
     psychologist_id: str
     content: str
-    date: datetime = Field(default_factory=datetime.utcnow)
+    date: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     source: str = "manual"  # manual | ai_assisted
     ai_draft_id: Optional[str] = None
     ai_prompt_version: Optional[str] = None
@@ -388,7 +401,7 @@ class FinancialRecord(BaseIDModel):
     appointment_id: Optional[str] = None # Link record to specific appointment
     amount: float
     description: str
-    date: datetime = Field(default_factory=datetime.utcnow)
+    date: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     type: str = FinancialRecordType.REVENUE
 
 class RecurringExpenseType(str):
@@ -474,7 +487,7 @@ class PatientBalance(BaseIDModel):
     sessions_allowed: int = 0
     sessions_used: int = 0
     balance_amount: float = 0.0 # For accounts with prepaid credit
-    last_updated: datetime = Field(default_factory=datetime.utcnow)
+    last_updated: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class AIUsageLog(BaseIDModel):
     tenant_id: str # Psychologist.id
@@ -495,7 +508,7 @@ class AIUsageLog(BaseIDModel):
     total_tokens: int
     estimated_cost_usd: float
     estimated_cost_brl: float
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class AuditLog(BaseIDModel):
     tenant_id: str
@@ -505,7 +518,7 @@ class AuditLog(BaseIDModel):
     doc_id: str
     previous_state: Optional[Dict] = None
     new_state: Optional[Dict] = None
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class PreConsultationReport(BaseIDModel):
     tenant_id: str

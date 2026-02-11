@@ -1,15 +1,85 @@
 
-> frontend@0.0.0 build /Users/juliocezar/Dev/personal/PsicoSecretary$/frontend
+> rorschapp-frontend@0.0.0 build
 > vue-tsc -b && vite build
 
-src/components/ChatWidget.vue(2,25): error TS6133: 'watch' is declared but its value is never read.
-src/components/Navbar.vue(2,15): error TS6133: 'computed' is declared but its value is never read.
-src/components/ui/native-select/NativeSelectOptGroup.vue(12,13): error TS2353: Object literal may only specify known properties, and ''data-slot'' does not exist in type 'OptgroupHTMLAttributes & ReservedProps'.
-src/components/ui/native-select/NativeSelectOption.vue(12,11): error TS2353: Object literal may only specify known properties, and ''data-slot'' does not exist in type 'OptionHTMLAttributes & ReservedProps'.
-src/router/index.ts(48,24): error TS6133: 'from' is declared but its value is never read.
-src/views/Dashboard.vue(3,35): error TS6133: 'CalendarDate' is declared but its value is never read.
-src/views/Dashboard.vue(152,22): error TS2322: Type '{ readonly calendar: { identifier: CalendarIdentifier; fromJulianDay: (jd: number) => CalendarDate; toJulianDay: (date: AnyCalendarDate) => number; ... 11 more ...; isInverseEra?: ((date: AnyCalendarDate) => boolean) | undefined; }; ... 11 more ...; compare: (b: AnyCalendarDate) => number; }' is not assignable to type 'DateValue | DateValue[] | undefined'.
-  Type '{ readonly calendar: { identifier: CalendarIdentifier; fromJulianDay: (jd: number) => CalendarDate; toJulianDay: (date: AnyCalendarDate) => number; ... 11 more ...; isInverseEra?: ((date: AnyCalendarDate) => boolean) | undefined; }; ... 11 more ...; compare: (b: AnyCalendarDate) => number; }' is missing the following properties from type 'ZonedDateTime': #private, hour, minute, second, and 4 more.
-src/views/Dashboard.vue(152,70): error TS2322: Type 'DateValue | undefined' is not assignable to type '{ readonly calendar: { identifier: CalendarIdentifier; fromJulianDay: (jd: number) => CalendarDate; toJulianDay: (date: AnyCalendarDate) => number; ... 11 more ...; isInverseEra?: ((date: AnyCalendarDate) => boolean) | undefined; }; ... 11 more ...; compare: (b: AnyCalendarDate) => number; }'.
-  Type 'undefined' is not assignable to type '{ readonly calendar: { identifier: CalendarIdentifier; fromJulianDay: (jd: number) => CalendarDate; toJulianDay: (date: AnyCalendarDate) => number; ... 11 more ...; isInverseEra?: ((date: AnyCalendarDate) => boolean) | undefined; }; ... 11 more ...; compare: (b: AnyCalendarDate) => number; }'.
- ELIFECYCLE  Command failed with exit code 2.
+vite v7.3.1 building client environment for production...
+transforming...
+✓ 2635 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/registerSW.js                                                                 0.13 kB
+dist/manifest.webmanifest                                                          0.38 kB
+dist/index.html                                                                    2.38 kB │ gzip:   0.78 kB
+dist/assets/rorschach_fabric_v2-jbxhJe-s.png                                      45.24 kB
+dist/assets/rorschach_fabric-B2-i5E8C.png                                         93.66 kB
+dist/assets/PatientStatement-Yk913Am8.css                                          0.11 kB │ gzip:   0.11 kB
+dist/assets/PatientInvitation-7iE6RD7a.css                                         0.14 kB │ gzip:   0.11 kB
+dist/assets/Settings-Cy7HEYTi.css                                                  0.14 kB │ gzip:   0.11 kB
+dist/assets/OrbTest-BNQgDxnR.css                                                   0.28 kB │ gzip:   0.20 kB
+dist/assets/Login-Brn4th7q.css                                                     0.39 kB │ gzip:   0.21 kB
+dist/assets/Onboarding-C6DFZPJE.css                                                0.42 kB │ gzip:   0.22 kB
+dist/assets/Docs-PmUIvosr.css                                                      0.43 kB │ gzip:   0.21 kB
+dist/assets/WhatsappSettings-BCf54S-m.css                                          0.60 kB │ gzip:   0.30 kB
+dist/assets/AssistantOrbRorschach-DSjJQkEq.css                                     0.77 kB │ gzip:   0.35 kB
+dist/assets/NeumorphicBento-Wt76u9Gl.css                                           1.13 kB │ gzip:   0.44 kB
+dist/assets/Dashboard-gu98c3fD.css                                                 2.25 kB │ gzip:   0.85 kB
+dist/assets/LandingPage-Cf-YdMaP.css                                               9.11 kB │ gzip:   2.50 kB
+dist/assets/vendor-DppCjOAl.css                                                   15.46 kB │ gzip:   3.11 kB
+dist/assets/index-TdUc_YUg.css                                                   163.44 kB │ gzip:  24.81 kB
+dist/assets/DialogTrigger.vue_vue_type_script_setup_true_lang-Jlf2dj_R.js          0.35 kB │ gzip:   0.27 kB
+dist/assets/CardHeader.vue_vue_type_script_setup_true_lang-Btf8zMjP.js             0.46 kB │ gzip:   0.33 kB
+dist/assets/CardTitle.vue_vue_type_script_setup_true_lang-BNQ8-3uM.js              0.55 kB │ gzip:   0.31 kB
+dist/assets/AccountantDashboard-BAZBGxho.js                                        0.65 kB │ gzip:   0.29 kB
+dist/assets/CardContent.vue_vue_type_script_setup_true_lang-BZNKyLmL.js            0.66 kB │ gzip:   0.38 kB
+dist/assets/Label.vue_vue_type_script_setup_true_lang-eY2uL9bp.js                  0.70 kB │ gzip:   0.44 kB
+dist/assets/badge.vue_vue_type_script_setup_true_lang-BtIGqYvP.js                  0.71 kB │ gzip:   0.42 kB
+dist/assets/Textarea.vue_vue_type_script_setup_true_lang-Dj9BrEnG.js               0.82 kB │ gzip:   0.50 kB
+dist/assets/finance-0HU0qlP4.js                                                    1.91 kB │ gzip:   0.99 kB
+dist/assets/patients-BJKQahSj.js                                                   1.92 kB │ gzip:   1.07 kB
+dist/assets/records-BwMEXqYX.js                                                    2.09 kB │ gzip:   1.12 kB
+dist/assets/agenda-BYSS25lM.js                                                     2.10 kB │ gzip:   1.05 kB
+dist/assets/overview-Dt5wWLeX.js                                                   2.27 kB │ gzip:   1.16 kB
+dist/assets/Docs-CAOpsELn.js                                                       5.29 kB │ gzip:   2.28 kB
+dist/assets/Records-BhEnvf20.js                                                    5.29 kB │ gzip:   2.15 kB
+dist/assets/ai-secretary-Bgt9YPfT.js                                               5.39 kB │ gzip:   2.38 kB
+dist/assets/NeumorphicBento-DAcYv-_2.js                                            5.41 kB │ gzip:   2.19 kB
+dist/assets/PatientStatement-C5bqd4oB.js                                           5.49 kB │ gzip:   2.16 kB
+dist/assets/SelectValue.vue_vue_type_script_setup_true_lang-B1ElZQ1e.js            5.80 kB │ gzip:   1.96 kB
+dist/assets/Subscription-CzwfWe4P.js                                               6.34 kB │ gzip:   2.46 kB
+dist/assets/UsageStatement-dplpcqPz.js                                             6.98 kB │ gzip:   2.50 kB
+dist/assets/OrbRenderer.vue_vue_type_script_setup_true_lang-D1LgrJ6Y.js            7.33 kB │ gzip:   2.43 kB
+dist/assets/AccountantAffiliateLanding-CcrimkCU.js                                10.04 kB │ gzip:   3.36 kB
+dist/assets/PatientInvitation-DZJjfZng.js                                         12.83 kB │ gzip:   4.24 kB
+dist/assets/AssistantOrbRorschach-BZTLj63M.js                                     13.42 kB │ gzip:   4.92 kB
+dist/assets/AccountantDashboard.vue_vue_type_script_setup_true_lang-CZI2XjAj.js   13.51 kB │ gzip:   4.00 kB
+dist/assets/WhatsappSettings-tQpXYYb6.js                                          16.61 kB │ gzip:   5.72 kB
+dist/assets/OrbTest-BiMS0IK2.js                                                   17.09 kB │ gzip:   5.51 kB
+dist/assets/Login-DtPZ80XC.js                                                     17.87 kB │ gzip:   5.78 kB
+dist/assets/AdminOrbStudio-SrxHUZCa.js                                            18.33 kB │ gzip:   5.13 kB
+dist/assets/Patients-KPLyxKMe.js                                                  21.15 kB │ gzip:   6.27 kB
+dist/assets/Settings-Bz-gjQc3.js                                                  22.94 kB │ gzip:   6.49 kB
+dist/assets/Onboarding-DYivJocn.js                                                23.52 kB │ gzip:   6.71 kB
+dist/assets/vendor-icons-DFL1vonc.js                                              25.81 kB │ gzip:   8.25 kB
+dist/assets/Finance-C9EVDHw1.js                                                   28.24 kB │ gzip:   6.81 kB
+dist/assets/LandingPage-C8jPFCHa.js                                               29.43 kB │ gzip:   9.83 kB
+dist/assets/CuratorDashboard-GaMNGvzY.js                                          30.09 kB │ gzip:   7.98 kB
+dist/assets/vendor-vue-CYe4mVYQ.js                                                34.74 kB │ gzip:  13.69 kB
+dist/assets/PatientDetails-BRP65dX4.js                                            41.65 kB │ gzip:  11.19 kB
+dist/assets/Dashboard-CpLBNO41.js                                                 77.32 kB │ gzip:  21.37 kB
+dist/assets/index-C8TEZVFe.js                                                    113.13 kB │ gzip:  36.54 kB
+dist/assets/vendor-ui-CGqyVQg5.js                                                140.98 kB │ gzip:  35.17 kB
+dist/assets/vendor-DxdmveaD.js                                                   285.01 kB │ gzip: 111.07 kB
+dist/assets/vendor-firebase-CGbK1wSr.js                                          419.01 kB │ gzip: 128.52 kB
+✓ built in 10.62s
+error during build:
+Error: [GenerateSW] 'ignoreVary' property is not expected to be here. Did you mean property 'mode'?
+    at validate (/Users/juliocezar/Dev/personal/PsicoSecretary$/frontend/node_modules/.pnpm/workbox-build@7.4.0/node_modules/workbox-build/build/lib/validate-options.js:52:11)
+    at validateGenerateSWOptions (/Users/juliocezar/Dev/personal/PsicoSecretary$/frontend/node_modules/.pnpm/workbox-build@7.4.0/node_modules/workbox-build/build/lib/validate-options.js:107:44)
+    at generateSW (/Users/juliocezar/Dev/personal/PsicoSecretary$/frontend/node_modules/.pnpm/workbox-build@7.4.0/node_modules/workbox-build/build/generate-sw.js:65:70)
+    at generateServiceWorker (file:///Users/juliocezar/Dev/personal/PsicoSecretary$/frontend/node_modules/.pnpm/vite-plugin-pwa@1.2.0_vite@7.3.1_@types+node@24.10.9_jiti@2.6.1_lightningcss@1.30.2_ter_26444e15607279fd7f7c6ea23c4a931b/node_modules/vite-plugin-pwa/dist/index.js:208:29)
+    at async _generateSW (file:///Users/juliocezar/Dev/personal/PsicoSecretary$/frontend/node_modules/.pnpm/vite-plugin-pwa@1.2.0_vite@7.3.1_@types+node@24.10.9_jiti@2.6.1_lightningcss@1.30.2_ter_26444e15607279fd7f7c6ea23c4a931b/node_modules/vite-plugin-pwa/dist/index.js:234:5)
+    at async Object.handler (file:///Users/juliocezar/Dev/personal/PsicoSecretary$/frontend/node_modules/.pnpm/vite-plugin-pwa@1.2.0_vite@7.3.1_@types+node@24.10.9_jiti@2.6.1_lightningcss@1.30.2_ter_26444e15607279fd7f7c6ea23c4a931b/node_modules/vite-plugin-pwa/dist/index.js:427:13)
+    at async PluginDriver.hookParallel (file:///Users/juliocezar/Dev/personal/PsicoSecretary$/frontend/node_modules/.pnpm/rollup@4.57.1/node_modules/rollup/dist/es/shared/node-entry.js:22452:17)
+    at async Object.close (file:///Users/juliocezar/Dev/personal/PsicoSecretary$/frontend/node_modules/.pnpm/rollup@4.57.1/node_modules/rollup/dist/es/shared/node-entry.js:23471:13)
+    at async buildEnvironment (file:///Users/juliocezar/Dev/personal/PsicoSecretary$/frontend/node_modules/.pnpm/vite@7.3.1_@types+node@24.10.9_jiti@2.6.1_lightningcss@1.30.2_terser@5.46.0/node_modules/vite/dist/node/chunks/config.js:33555:15)
+    at async Object.build (file:///Users/juliocezar/Dev/personal/PsicoSecretary$/frontend/node_modules/.pnpm/vite@7.3.1_@types+node@24.10.9_jiti@2.6.1_lightningcss@1.30.2_terser@5.46.0/node_modules/vite/dist/node/chunks/config.js:33900:19)

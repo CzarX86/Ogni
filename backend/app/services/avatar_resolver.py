@@ -44,6 +44,7 @@ async def build_patient_avatar_fields(
     psychologist_id: str,
     existing: Optional[Dict[str, Any]] = None,
     force_refresh_whatsapp: bool = False,
+    allow_whatsapp_lookup: bool = True,
 ) -> Dict[str, Any]:
     existing = existing or {}
     merged = {**existing, **payload}
@@ -57,6 +58,8 @@ async def build_patient_avatar_fields(
 
     existing_phone = existing.get("phone")
     should_refresh_whatsapp = bool(
+        allow_whatsapp_lookup
+        and
         _normalize_phone_br(phone)
         and (
             force_refresh_whatsapp
@@ -97,6 +100,7 @@ async def build_psychologist_avatar_fields(
     existing: Optional[Dict[str, Any]] = None,
     auth_user: Optional[Dict[str, Any]] = None,
     force_refresh_whatsapp: bool = False,
+    allow_whatsapp_lookup: bool = True,
 ) -> Dict[str, Any]:
     existing = existing or {}
     auth_user = auth_user or {}
@@ -116,6 +120,8 @@ async def build_psychologist_avatar_fields(
     whatsapp_avatar_url = merged.get("avatar_whatsapp_url")
     existing_phone = existing.get("phone")
     should_refresh_whatsapp = bool(
+        allow_whatsapp_lookup
+        and
         _normalize_phone_br(phone)
         and (
             force_refresh_whatsapp

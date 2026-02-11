@@ -1,0 +1,80 @@
+
+> rorschapp-frontend@0.0.0 build
+> vue-tsc -b && vite build
+
+vite v7.3.1 building client environment for production...
+transforming...
+✓ 2634 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/registerSW.js                                                                 0.13 kB
+dist/manifest.webmanifest                                                          0.38 kB
+dist/index.html                                                                    1.43 kB │ gzip:   0.56 kB
+dist/assets/rorschach_fabric_v2-jbxhJe-s.png                                      45.24 kB
+dist/assets/rorschach_fabric-B2-i5E8C.png                                         93.66 kB
+dist/assets/PatientStatement-Yk913Am8.css                                          0.11 kB │ gzip:   0.11 kB
+dist/assets/PatientInvitation-7iE6RD7a.css                                         0.14 kB │ gzip:   0.11 kB
+dist/assets/Settings-Cy7HEYTi.css                                                  0.14 kB │ gzip:   0.11 kB
+dist/assets/OrbTest-BNQgDxnR.css                                                   0.28 kB │ gzip:   0.20 kB
+dist/assets/Login-Brn4th7q.css                                                     0.39 kB │ gzip:   0.21 kB
+dist/assets/Onboarding-C6DFZPJE.css                                                0.42 kB │ gzip:   0.22 kB
+dist/assets/Docs-PmUIvosr.css                                                      0.43 kB │ gzip:   0.21 kB
+dist/assets/WhatsappSettings-BCf54S-m.css                                          0.60 kB │ gzip:   0.30 kB
+dist/assets/AssistantOrbRorschach-DSjJQkEq.css                                     0.77 kB │ gzip:   0.35 kB
+dist/assets/NeumorphicBento-Wt76u9Gl.css                                           1.13 kB │ gzip:   0.44 kB
+dist/assets/Dashboard-D1-iGNdV.css                                                 2.25 kB │ gzip:   0.86 kB
+dist/assets/LandingPage-Cf-YdMaP.css                                               9.11 kB │ gzip:   2.50 kB
+dist/assets/vendor-DppCjOAl.css                                                   15.46 kB │ gzip:   3.11 kB
+dist/assets/index-dHoSzHAy.css                                                   163.36 kB │ gzip:  24.79 kB
+dist/assets/DialogTrigger.vue_vue_type_script_setup_true_lang-Jlf2dj_R.js          0.35 kB │ gzip:   0.27 kB
+dist/assets/CardHeader.vue_vue_type_script_setup_true_lang-9gz2EGXJ.js             0.46 kB │ gzip:   0.33 kB
+dist/assets/CardTitle.vue_vue_type_script_setup_true_lang-DoZWYoIG.js              0.55 kB │ gzip:   0.31 kB
+dist/assets/AccountantDashboard-CDUvEoY9.js                                        0.65 kB │ gzip:   0.30 kB
+dist/assets/CardContent.vue_vue_type_script_setup_true_lang-pBYjBe5_.js            0.66 kB │ gzip:   0.38 kB
+dist/assets/Label.vue_vue_type_script_setup_true_lang-BXPAOfoq.js                  0.70 kB │ gzip:   0.44 kB
+dist/assets/badge.vue_vue_type_script_setup_true_lang-BtIGqYvP.js                  0.71 kB │ gzip:   0.42 kB
+dist/assets/Textarea.vue_vue_type_script_setup_true_lang-CzMc_3RW.js               0.82 kB │ gzip:   0.50 kB
+dist/assets/finance-0HU0qlP4.js                                                    1.91 kB │ gzip:   0.99 kB
+dist/assets/patients-BJKQahSj.js                                                   1.92 kB │ gzip:   1.07 kB
+dist/assets/records-BwMEXqYX.js                                                    2.09 kB │ gzip:   1.12 kB
+dist/assets/agenda-BYSS25lM.js                                                     2.10 kB │ gzip:   1.05 kB
+dist/assets/overview-Dt5wWLeX.js                                                   2.27 kB │ gzip:   1.16 kB
+dist/assets/Docs-Dewyhq8x.js                                                       5.29 kB │ gzip:   2.28 kB
+dist/assets/Records-BS4ljRhC.js                                                    5.29 kB │ gzip:   2.15 kB
+dist/assets/ai-secretary-Bgt9YPfT.js                                               5.39 kB │ gzip:   2.38 kB
+dist/assets/NeumorphicBento-BmgWLWDw.js                                            5.41 kB │ gzip:   2.19 kB
+dist/assets/PatientStatement-BZHiVeIK.js                                           5.49 kB │ gzip:   2.15 kB
+dist/assets/SelectValue.vue_vue_type_script_setup_true_lang-xxpfDtjx.js            5.80 kB │ gzip:   1.96 kB
+dist/assets/Subscription-DY5CVgV3.js                                               6.34 kB │ gzip:   2.46 kB
+dist/assets/UsageStatement-BOswMKES.js                                             6.98 kB │ gzip:   2.50 kB
+dist/assets/OrbRenderer.vue_vue_type_script_setup_true_lang-Ck7xg_M5.js            7.33 kB │ gzip:   2.43 kB
+dist/assets/AccountantAffiliateLanding-DhSUnI1O.js                                10.04 kB │ gzip:   3.37 kB
+dist/assets/PatientInvitation-CesH5Pbc.js                                         12.83 kB │ gzip:   4.25 kB
+dist/assets/AssistantOrbRorschach-DMQohNuH.js                                     13.42 kB │ gzip:   4.92 kB
+dist/assets/AccountantDashboard.vue_vue_type_script_setup_true_lang-C6mENCi0.js   13.51 kB │ gzip:   4.01 kB
+dist/assets/WhatsappSettings-Bezer1fV.js                                          16.61 kB │ gzip:   5.72 kB
+dist/assets/OrbTest-CTxuNZr_.js                                                   17.09 kB │ gzip:   5.50 kB
+dist/assets/Login-BEl__J2T.js                                                     17.87 kB │ gzip:   5.78 kB
+dist/assets/AdminOrbStudio-CqEDLMBn.js                                            18.33 kB │ gzip:   5.13 kB
+dist/assets/Patients-w8ZGkAET.js                                                  21.15 kB │ gzip:   6.27 kB
+dist/assets/Settings-CoQ-HOJ9.js                                                  22.94 kB │ gzip:   6.49 kB
+dist/assets/Onboarding-BvRec_uX.js                                                23.52 kB │ gzip:   6.72 kB
+dist/assets/vendor-icons-CIs6lI6l.js                                              25.81 kB │ gzip:   8.25 kB
+dist/assets/Finance-CQ_tidaN.js                                                   28.24 kB │ gzip:   6.81 kB
+dist/assets/LandingPage-CW7nMGk8.js                                               29.43 kB │ gzip:   9.83 kB
+dist/assets/CuratorDashboard-UODjU6go.js                                          30.09 kB │ gzip:   7.98 kB
+dist/assets/vendor-vue-CYe4mVYQ.js                                                34.74 kB │ gzip:  13.69 kB
+dist/assets/PatientDetails-Cd1biAB4.js                                            41.65 kB │ gzip:  11.19 kB
+dist/assets/Dashboard-BUz2jJ9g.js                                                 76.90 kB │ gzip:  21.22 kB
+dist/assets/index-QkD05VSs.js                                                    109.71 kB │ gzip:  35.24 kB
+dist/assets/vendor-ui-CGqyVQg5.js                                                140.98 kB │ gzip:  35.17 kB
+dist/assets/vendor-DxdmveaD.js                                                   285.01 kB │ gzip: 111.07 kB
+dist/assets/vendor-firebase-CGbK1wSr.js                                          419.01 kB │ gzip: 128.52 kB
+✓ built in 6.80s
+
+PWA v1.2.0
+mode      generateSW
+precache  64 entries (1634.30 KiB)
+files generated
+  dist/sw.js
+  dist/workbox-5119daf5.js

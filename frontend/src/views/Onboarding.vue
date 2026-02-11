@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, computed, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../services/api'
+import { auth } from '../services/firebase'
+import MarkdownIt from 'markdown-it'
 
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -28,6 +30,10 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { resolveAvatarUrl, avatarInitials, imageFileToAvatarDataUrl } from '@/lib/avatar'
 
 const router = useRouter()
+const route = useRoute()
+const WHATSAPP_PHONE_PREFILL_KEY = 'psico_whatsapp_phone_prefill'
+const CRP_DIGIT_LIMIT = 9
+const md = new MarkdownIt({ html: false, breaks: true, linkify: true })
 
 const currentStep = ref(1)
 const steps = [
@@ -65,6 +71,7 @@ const isSaving = ref(false)
 const isUploadingAvatar = ref(false)
 const isRefreshingAvatar = ref(false)
 const avatarInput = ref<HTMLInputElement | null>(null)
+const bioEditorMode = ref<'edit' | 'preview'>('edit')
 
 const startHour = computed(() => {
   const start = profile.value.settings?.working_hours?.start
@@ -78,6 +85,64 @@ const endHour = computed(() => {
   const parts = end.split(':')
   return parseInt(parts[0] || '18')
 })
+
+const normalizePhoneToE164 = (value: string): string => {
+  const digits = (value || '').replace(/\D/g, '')
+  if (!digits) return ''
+  if (digits.length === 10 || digits.length === 11) return `+55${digits}`
+  if (digits.length >= 12 && digits.length <= 15) return `+${digits}`
+  return ''
+}
+
+const normalizeCrpDigits = (value: string): string => {
+  return (value || '').replace(/\D/g, '').slice(0, CRP_DIGIT_LIMIT)
+}
+
+const formatCrp = (value: string): string => {
+  const digits = normalizeCrpDigits(value)
+  if (!digits) return ''
+  if (digits.length <= 2) return digits
+  return `${digits.slice(0, 2)}/${digits.slice(2)}`
+}
+
+const crpMasked = computed({
+  get: () => formatCrp(profile.value.crp || ''),
+  set: (value: string) => {
+    profile.value.crp = formatCrp(value)
+  }
+})
+
+const bioPreviewHtml = computed(() => {
+  const raw = (profile.value.bio || '').trim()
+  if (!raw) {
+    return '<p class="text-slate-400">A prévia da bio aparecerá aqui.</p>'
+  }
+  return md.render(raw)
+})
+
+const handleBioGenerated = (bio: string) => {
+  profile.value.bio = bio || ''
+  bioEditorMode.value = 'preview'
+}
+
+const applyPhonePrefillIfNeeded = () => {
+  if (profile.value.phone?.trim()) return
+  const fromAuth = normalizePhoneToE164(auth.currentUser?.phoneNumber || '')
+  const fromStorage = normalizePhoneToE164(localStorage.getItem(WHATSAPP_PHONE_PREFILL_KEY) || '')
+  const fallbackPhone = fromAuth || fromStorage
+  if (fallbackPhone) {
+    profile.value.phone = fallbackPhone
+  }
+}
+
+const parseStepFromQuery = (value: unknown): number => {
+  const raw = Array.isArray(value) ? value[0] : value
+  const parsed = Number.parseInt(String(raw ?? ''), 10)
+  if (!Number.isFinite(parsed)) return 1
+  if (parsed < 1) return 1
+  if (parsed > steps.length) return steps.length
+  return parsed
+}
 
 const fetchProfile = async () => {
   try {
@@ -105,6 +170,7 @@ const fetchProfile = async () => {
   } catch (error) {
     console.error('Failed to fetch profile:', error)
   } finally {
+    applyPhonePrefillIfNeeded()
     isLoading.value = false
   }
 }
@@ -124,16 +190,40 @@ const prevStep = () => {
 }
 
 const completeOnboarding = async () => {
+  const startedAt = performance.now()
+  let telemetryStatus: 'success' | 'error' = 'success'
+  let telemetryError = ''
   try {
     isSaving.value = true
     profile.value.setup_completed = true
-    await api.post('/psychologists/profile', profile.value)
+    await api.post('/psychologists/profile?defer_avatar_refresh=true', profile.value)
+    localStorage.removeItem(WHATSAPP_PHONE_PREFILL_KEY)
     toast.success('Configuração inicial concluída!')
     router.push('/')
-  } catch (error) {
+  } catch (error: any) {
+    telemetryStatus = 'error'
+    telemetryError = String(error?.message || 'unknown_error')
     console.error('Failed to complete onboarding:', error)
     toast.error('Erro ao salvar configurações.')
   } finally {
+    const durationMs = Math.max(0, Math.round(performance.now() - startedAt))
+    const connection = (navigator as any)?.connection
+    const networkType =
+      typeof connection?.effectiveType === 'string' ? String(connection.effectiveType) : null
+
+    void api
+      .post('/psychologists/onboarding/telemetry', {
+        event_name: 'onboarding_submit_client',
+        status: telemetryStatus,
+        duration_ms: durationMs,
+        step: currentStep.value,
+        metadata: {
+          defer_avatar_refresh: true,
+          network_type: networkType,
+        },
+        error: telemetryError || undefined,
+      })
+      .catch(() => {})
     isSaving.value = false
   }
 }
@@ -180,7 +270,23 @@ const refreshAutomaticAvatar = async () => {
   }
 }
 
-onMounted(fetchProfile)
+watch(currentStep, (step) => {
+  const stepQuery = String(step)
+  if (String(route.query.step || '') === stepQuery) return
+  router.replace({ query: { ...route.query, step: stepQuery } }).catch(() => {})
+})
+
+watch(() => route.query.step, (value) => {
+  const parsed = parseStepFromQuery(value)
+  if (parsed !== currentStep.value) {
+    currentStep.value = parsed
+  }
+})
+
+onMounted(() => {
+  currentStep.value = parseStepFromQuery(route.query.step)
+  fetchProfile()
+})
 </script>
 
 <template>
@@ -285,14 +391,56 @@ onMounted(fetchProfile)
             </div>
             <div class="grid gap-2">
               <Label class="ml-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">CRP (Conselho Regional)</Label>
-              <Input v-model="profile.crp" placeholder="00/00000" class="h-14 rounded-2xl border-slate-100 bg-white shadow-sm focus:ring-slate-400" />
+              <Input
+                v-model="crpMasked"
+                inputmode="numeric"
+                placeholder="00/0000000"
+                class="h-14 rounded-2xl border-slate-100 bg-white shadow-sm focus:ring-slate-400"
+              />
             </div>
             <div class="grid gap-2">
-              <div class="flex items-center justify-between pr-1">
+              <div class="flex flex-wrap items-center justify-between gap-2 pr-1">
                 <Label class="ml-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">Bio / Especialidades (Breve)</Label>
-                <BioAIGenerator :name="profile.name" @generated="(bio) => profile.bio = bio" />
+                <div class="flex items-center gap-2">
+                  <div class="inline-flex items-center rounded-full border border-slate-200 bg-white p-1">
+                    <button
+                      type="button"
+                      @click="bioEditorMode = 'edit'"
+                      :class="[
+                        'px-3 py-1 text-[10px] font-bold uppercase tracking-wide rounded-full transition-colors',
+                        bioEditorMode === 'edit' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-900'
+                      ]"
+                    >
+                      Editar
+                    </button>
+                    <button
+                      type="button"
+                      @click="bioEditorMode = 'preview'"
+                      :class="[
+                        'px-3 py-1 text-[10px] font-bold uppercase tracking-wide rounded-full transition-colors',
+                        bioEditorMode === 'preview' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-900'
+                      ]"
+                    >
+                      Prévia
+                    </button>
+                  </div>
+                  <BioAIGenerator :name="profile.name" @generated="handleBioGenerated" />
+                </div>
               </div>
-              <Textarea v-model="profile.bio" placeholder="Ex: Psicólogo Clínico com foco em TCC..." class="min-h-[120px] rounded-2xl border-slate-100 bg-white shadow-sm focus:ring-slate-400" />
+              <Textarea
+                v-if="bioEditorMode === 'edit'"
+                v-model="profile.bio"
+                placeholder="Ex: Psicólogo Clínico com foco em TCC..."
+                class="min-h-[120px] rounded-2xl border-slate-100 bg-white shadow-sm focus:ring-slate-400"
+              />
+              <div
+                v-else
+                class="bio-preview min-h-[120px] rounded-2xl border border-slate-100 bg-white p-4 text-sm text-slate-700"
+                v-html="bioPreviewHtml"
+              />
+              <p class="text-[11px] text-slate-500">
+                A prévia interpreta formatação markdown gerada pela IA (ex.: negrito e listas).
+              </p>
             </div>
           </div>
           <div class="flex flex-col-reverse sm:flex-row justify-between items-stretch sm:items-center gap-3 mt-auto">
@@ -308,25 +456,50 @@ onMounted(fetchProfile)
         <Card v-else-if="currentStep === 3" :key="3" class="rounded-[2rem] md:rounded-[3rem] border-none shadow-2xl glass p-5 md:p-10 flex flex-col gap-6 min-h-[520px] md:min-h-[600px]">
           <div class="space-y-2">
              <h2 class="text-3xl font-bold text-slate-800">Sua Disponibilidade</h2>
-             <p class="text-slate-500">Defina os horários em que você atende. A IA usará essa grade para sugerir agendamentos.</p>
+             <p class="text-slate-500">Defina seus horários gerais de atendimento, duração padrão das consultas e ajuste a grade semanal para orientar os agendamentos da IA.</p>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-2xl mb-4">
             <div class="grid gap-2">
-              <Label class="text-[10px] font-bold uppercase tracking-widest text-slate-400">De</Label>
+              <Label class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Horário inicial de atendimento</Label>
               <Input type="time" v-model="profile.settings.working_hours.start" class="h-12 rounded-2xl border-slate-100 bg-white text-center font-bold" />
             </div>
             <div class="grid gap-2">
-              <Label class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Até</Label>
+              <Label class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Horário final de atendimento</Label>
               <Input type="time" v-model="profile.settings.working_hours.end" class="h-12 rounded-2xl border-slate-100 bg-white text-center font-bold" />
             </div>
             <div class="grid gap-2">
-              <Label class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Duração</Label>
+              <Label class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Duração padrão da consulta</Label>
               <select v-model.number="profile.settings.consultation_duration_minutes" class="h-12 rounded-2xl border border-slate-100 bg-white text-center font-bold text-slate-700">
                 <option :value="45">45 minutos</option>
                 <option :value="50">50 minutos</option>
                 <option :value="55">55 minutos</option>
                 <option :value="60">60 minutos</option>
               </select>
+            </div>
+          </div>
+          <div class="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 space-y-2">
+            <p class="font-semibold text-slate-700">Como usar a grade:</p>
+            <p>1. Clique no cabeçalho de um dia (Seg, Ter...) para selecionar e definir o dia inteiro.</p>
+            <p>2. Clique no horário da linha (ex.: 09:00) para selecionar esse horário em todos os dias.</p>
+            <p>3. Clique em uma célula específica para definir apenas aquele dia + horário.</p>
+            <p>4. Você também pode arrastar para selecionar vários slots de uma vez e aplicar um status em lote.</p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div class="rounded-2xl border border-emerald-100 bg-emerald-50 px-4 py-3">
+              <p class="font-semibold text-emerald-800">Livre</p>
+              <p class="text-emerald-700">Disponível para agendamento automático.</p>
+            </div>
+            <div class="rounded-2xl border border-slate-200 bg-slate-100 px-4 py-3">
+              <p class="font-semibold text-slate-700">Bloqueado</p>
+              <p class="text-slate-600">Indisponível para esse horário.</p>
+            </div>
+            <div class="rounded-2xl border border-amber-100 bg-amber-50 px-4 py-3">
+              <p class="font-semibold text-amber-800">Flexível</p>
+              <p class="text-amber-700">Não é livre por padrão, mas pode ser negociado.</p>
+            </div>
+            <div class="rounded-2xl border border-slate-200 bg-white px-4 py-3">
+              <p class="font-semibold text-slate-700">Inativo</p>
+              <p class="text-slate-600">Fora da rotina de atendimento. É o estado padrão quando o slot fica vazio/não configurado.</p>
             </div>
           </div>
           <div class="flex-1 min-h-[300px] bg-slate-50/50 rounded-[2rem] border border-slate-100 overflow-hidden">
@@ -445,5 +618,25 @@ onMounted(fetchProfile)
 .fade-slide-leave-to {
   opacity: 0;
   transform: translateX(-30px);
+}
+
+.bio-preview :deep(p) {
+  margin: 0 0 0.75rem;
+  line-height: 1.5;
+}
+
+.bio-preview :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.bio-preview :deep(strong) {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.bio-preview :deep(ul),
+.bio-preview :deep(ol) {
+  margin: 0 0 0.75rem;
+  padding-left: 1.25rem;
 }
 </style>
