@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Depends, Query
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, List
 from datetime import datetime, timezone
 import time
 from pydantic import BaseModel, Field
@@ -24,6 +24,140 @@ class OnboardingTelemetryPayload(BaseModel):
     step: Optional[int] = Field(default=None, ge=1, le=5)
     metadata: Dict[str, Any] = Field(default_factory=dict)
     error: Optional[str] = Field(default=None, max_length=500)
+
+
+class AssistantTaskSyncPayload(BaseModel):
+    tasks: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+ASSISTANT_TASKS_COLLECTION = "assistant_task_snapshots"
+MAX_ASSISTANT_TASKS = 40
+MAX_ASSISTANT_TASK_HISTORY = 80
+ALLOWED_ASSISTANT_TASK_TYPES = {"reschedule_negotiation", "cancel_now_reschedule_later", "generic"}
+ALLOWED_ASSISTANT_TASK_STATUSES = {"queued", "in_progress", "completed", "failed"}
+ALLOWED_ASSISTANT_TASK_HISTORY_TYPES = {"created", "status", "update", "summary", "title"}
+
+
+def _safe_text(value: Any, *, max_len: int = 500, fallback: str = "") -> str:
+    if value is None:
+        return fallback
+    text = str(value).strip()
+    if not text:
+        return fallback
+    return text[:max_len]
+
+
+def _safe_iso_datetime(value: Any, *, fallback: Optional[str] = None) -> str:
+    if isinstance(value, str):
+        raw = value.strip()
+        if raw:
+            try:
+                parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                return parsed.isoformat()
+            except Exception:
+                pass
+    return fallback or datetime.now(timezone.utc).isoformat()
+
+
+def _normalize_assistant_history_entry(raw: Any, *, now_iso: str) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+
+    message = _safe_text(raw.get("message"), max_len=1000)
+    if not message:
+        return None
+
+    history_type = _safe_text(raw.get("type"), max_len=24, fallback="update").lower()
+    if history_type not in ALLOWED_ASSISTANT_TASK_HISTORY_TYPES:
+        history_type = "update"
+
+    status = _safe_text(raw.get("status"), max_len=24).lower()
+    normalized_status = status if status in ALLOWED_ASSISTANT_TASK_STATUSES else None
+
+    return {
+        "id": _safe_text(raw.get("id"), max_len=80, fallback=f"hist_{int(datetime.now(timezone.utc).timestamp() * 1000)}"),
+        "type": history_type,
+        "message": message,
+        "status": normalized_status,
+        "at": _safe_iso_datetime(raw.get("at"), fallback=now_iso),
+    }
+
+
+def _normalize_assistant_task(raw: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+
+    task_id = _safe_text(raw.get("id"), max_len=80)
+    title = _safe_text(raw.get("title"), max_len=220)
+    if not task_id or not title:
+        return None
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    task_type = _safe_text(raw.get("type"), max_len=48, fallback="generic").lower()
+    if task_type not in ALLOWED_ASSISTANT_TASK_TYPES:
+        task_type = "generic"
+
+    status = _safe_text(raw.get("status"), max_len=24, fallback="queued").lower()
+    if status not in ALLOWED_ASSISTANT_TASK_STATUSES:
+        status = "queued"
+
+    created_at = _safe_iso_datetime(raw.get("createdAt"), fallback=now_iso)
+    updated_at = _safe_iso_datetime(raw.get("updatedAt"), fallback=created_at)
+    latest_update = _safe_text(
+        raw.get("latestUpdate"),
+        max_len=1200,
+        fallback="Tarefa designada para a assistente.",
+    )
+    summary = _safe_text(raw.get("summary"), max_len=4000)
+
+    history_raw = raw.get("history")
+    normalized_history: List[Dict[str, Any]] = []
+    if isinstance(history_raw, list):
+        for entry in history_raw[:MAX_ASSISTANT_TASK_HISTORY]:
+            normalized_entry = _normalize_assistant_history_entry(entry, now_iso=now_iso)
+            if normalized_entry:
+                normalized_history.append(normalized_entry)
+
+    normalized_history.sort(key=lambda item: item.get("at") or "")
+    if not normalized_history:
+        normalized_history = [
+            {
+                "id": f"hist_{task_id}_created",
+                "type": "created",
+                "message": latest_update,
+                "status": status,
+                "at": created_at,
+            }
+        ]
+        if summary and summary != latest_update:
+            normalized_history.append(
+                {
+                    "id": f"hist_{task_id}_summary",
+                    "type": "summary",
+                    "message": summary,
+                    "status": status,
+                    "at": updated_at,
+                }
+            )
+
+    return {
+        "id": task_id,
+        "type": task_type,
+        "title": title,
+        "status": status,
+        "isUnread": bool(raw.get("isUnread")),
+        "patientName": _safe_text(raw.get("patientName"), max_len=180) or None,
+        "appointmentId": _safe_text(raw.get("appointmentId"), max_len=120) or None,
+        "latestUpdate": latest_update,
+        "summary": summary or None,
+        "history": normalized_history,
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+    }
+
+
+def _sort_assistant_tasks(tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return sorted(tasks, key=lambda item: item.get("updatedAt") or item.get("createdAt") or "", reverse=True)
 
 
 def _log_onboarding_telemetry(
@@ -110,6 +244,59 @@ async def get_permissions(
         "roles": roles,
         "accountant_psychologist_ids": get_accountant_psychologist_ids(user) if is_accountant else []
     }
+
+
+@router.get("/me/assistant-tasks")
+async def get_my_assistant_tasks(psychologist_id: str = Depends(get_psychologist_id)):
+    doc_ref = firebase_service.db.collection(ASSISTANT_TASKS_COLLECTION).document(psychologist_id)
+    snapshot = doc_ref.get()
+    if not snapshot.exists:
+        return {"tasks": [], "updated_at": None}
+
+    data = snapshot.to_dict() or {}
+    raw_tasks = data.get("tasks") if isinstance(data.get("tasks"), list) else []
+    normalized_tasks = [
+        item
+        for item in (_normalize_assistant_task(task) for task in raw_tasks[:MAX_ASSISTANT_TASKS * 2])
+        if item
+    ]
+    normalized_tasks = _sort_assistant_tasks(normalized_tasks)[:MAX_ASSISTANT_TASKS]
+    return {
+        "tasks": normalized_tasks,
+        "updated_at": data.get("updated_at"),
+    }
+
+
+@router.post("/me/assistant-tasks")
+async def sync_my_assistant_tasks(
+    payload: AssistantTaskSyncPayload,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    normalized_tasks = [
+        item
+        for item in (_normalize_assistant_task(task) for task in payload.tasks[:MAX_ASSISTANT_TASKS * 2])
+        if item
+    ]
+    normalized_tasks = _sort_assistant_tasks(normalized_tasks)[:MAX_ASSISTANT_TASKS]
+    now = datetime.now(timezone.utc)
+
+    doc_ref = firebase_service.db.collection(ASSISTANT_TASKS_COLLECTION).document(psychologist_id)
+    current = doc_ref.get()
+    current_data = current.to_dict() if current.exists else {}
+    created_at = current_data.get("created_at") or now
+
+    doc_ref.set(
+        {
+            "id": psychologist_id,
+            "psychologist_id": psychologist_id,
+            "tasks": normalized_tasks,
+            "task_count": len(normalized_tasks),
+            "created_at": created_at,
+            "updated_at": now,
+        },
+        merge=True,
+    )
+    return {"ok": True, "tasks": normalized_tasks, "updated_at": now}
 
 @router.get("/me", response_model=Psychologist)
 async def get_me(user: Dict = Depends(get_current_user)):

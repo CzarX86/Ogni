@@ -13,13 +13,10 @@ export function usePerspective() {
   const { user } = useAuth()
   const { preferences } = useUIPreferences()
   
-  // Initialize perspective from preferences if available, otherwise from localStorage/default
+  // Initialize perspective from synchronized preferences when available.
   onMounted(() => {
     if (preferences.value.preferredPerspective) {
       currentPerspective.value = preferences.value.preferredPerspective as Perspective
-    } else {
-      const stored = localStorage.getItem('user_perspective')
-      if (stored) currentPerspective.value = stored as Perspective
     }
   })
 
@@ -39,13 +36,11 @@ export function usePerspective() {
         verifiedIsAccountant.value = Array.isArray(perms?.roles) ? perms.roles.includes('accountant') : false
         
         if (perms.is_owner) {
-          const hasStoredPerspective = !!localStorage.getItem('user_perspective')
           const preferredPerspective = preferences.value.preferredPerspective
 
           // Owner-first default on first load when there is no explicit saved preference.
-          if (!hasStoredPerspective && (!preferredPerspective || preferredPerspective === 'psychologist')) {
+          if (!preferredPerspective || preferredPerspective === 'psychologist') {
             currentPerspective.value = 'owner'
-            localStorage.setItem('user_perspective', 'owner')
             preferences.value.preferredPerspective = 'owner'
           }
 
@@ -54,7 +49,6 @@ export function usePerspective() {
           console.log('[God Mode] Access Denied for:', currentUser.email)
           if (verifiedIsAccountant.value) {
             currentPerspective.value = 'accountant'
-            localStorage.setItem('user_perspective', 'accountant')
             preferences.value.preferredPerspective = 'accountant'
           } else if (currentPerspective.value === 'owner' || currentPerspective.value === 'accountant') {
             currentPerspective.value = 'psychologist'
@@ -79,7 +73,6 @@ export function usePerspective() {
       if (val === 'accountant' && !verifiedIsOwner.value && !verifiedIsAccountant.value) return
       
       currentPerspective.value = val
-      localStorage.setItem('user_perspective', val)
       
       // Persist to backend via UIPreferences
       if (preferences.value.preferredPerspective !== val) {

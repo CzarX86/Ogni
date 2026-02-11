@@ -2,15 +2,29 @@ import { ref, onMounted } from 'vue'
 import { auth } from '../services/firebase'
 import { onAuthStateChanged } from 'firebase/auth'
 import type { User } from 'firebase/auth'
+import {
+  APP_STORAGE_KEYS,
+  clearClientPersistence,
+  getSessionValue,
+  migrateLocalToSession,
+  setSessionValue,
+} from '@/services/clientStorage'
 
 export const user = ref<User | null>(null)
 export const isAuthLoading = ref(true)
 
 // Check for persisted dev user immediately
-const storedDevUser = typeof window !== 'undefined' ? localStorage.getItem('psico_dev_user') : null
+const storedDevUser =
+  typeof window !== 'undefined'
+    ? (getSessionValue(APP_STORAGE_KEYS.devUser) || migrateLocalToSession(APP_STORAGE_KEYS.devUser))
+    : null
 if (storedDevUser) {
-  user.value = JSON.parse(storedDevUser)
-  isAuthLoading.value = false
+  try {
+    user.value = JSON.parse(storedDevUser)
+    isAuthLoading.value = false
+  } catch {
+    // Ignore invalid legacy payloads.
+  }
 }
 
 export function useAuth() {
@@ -52,14 +66,17 @@ export function useAuth() {
       isDev: true // Marker for dev user
     } as any
     user.value = devUser
-    localStorage.setItem('psico_dev_user', JSON.stringify(devUser))
+    setSessionValue(APP_STORAGE_KEYS.devUser, JSON.stringify(devUser))
     isAuthLoading.value = false
   }
 
   const logout = async () => {
-    localStorage.removeItem('psico_dev_user')
-    await auth.signOut()
-    user.value = null
+    try {
+      await auth.signOut()
+    } finally {
+      await clearClientPersistence()
+      user.value = null
+    }
   }
 
   return {

@@ -28,10 +28,15 @@ import BioAIGenerator from '@/components/onboarding/BioAIGenerator.vue'
 import { toast } from '@/components/ui/sonner'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { resolveAvatarUrl, avatarInitials, imageFileToAvatarDataUrl } from '@/lib/avatar'
+import {
+  APP_STORAGE_KEYS,
+  getSessionValue,
+  migrateLocalToSession,
+  removeEverywhere,
+} from '@/services/clientStorage'
 
 const router = useRouter()
 const route = useRoute()
-const WHATSAPP_PHONE_PREFILL_KEY = 'psico_whatsapp_phone_prefill'
 const CRP_DIGIT_LIMIT = 9
 const md = new MarkdownIt({ html: false, breaks: true, linkify: true })
 
@@ -128,7 +133,11 @@ const handleBioGenerated = (bio: string) => {
 const applyPhonePrefillIfNeeded = () => {
   if (profile.value.phone?.trim()) return
   const fromAuth = normalizePhoneToE164(auth.currentUser?.phoneNumber || '')
-  const fromStorage = normalizePhoneToE164(localStorage.getItem(WHATSAPP_PHONE_PREFILL_KEY) || '')
+  const fromStorage = normalizePhoneToE164(
+    getSessionValue(APP_STORAGE_KEYS.whatsappPhonePrefill) ||
+    migrateLocalToSession(APP_STORAGE_KEYS.whatsappPhonePrefill) ||
+    '',
+  )
   const fallbackPhone = fromAuth || fromStorage
   if (fallbackPhone) {
     profile.value.phone = fallbackPhone
@@ -197,7 +206,7 @@ const completeOnboarding = async () => {
     isSaving.value = true
     profile.value.setup_completed = true
     await api.post('/psychologists/profile?defer_avatar_refresh=true', profile.value)
-    localStorage.removeItem(WHATSAPP_PHONE_PREFILL_KEY)
+    removeEverywhere(APP_STORAGE_KEYS.whatsappPhonePrefill)
     toast.success('Configuração inicial concluída!')
     router.push('/')
   } catch (error: any) {

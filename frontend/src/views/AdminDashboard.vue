@@ -27,6 +27,7 @@ import {
   LogOut,
   Trash2,
   Link2,
+  ExternalLink,
   UserCog,
   Building2,
   CircleDollarSign,
@@ -155,6 +156,31 @@ interface OnboardingFaqBrainstormSuggestion {
   answer: string
 }
 
+interface InventorySurfaceMeta {
+  title?: string
+  description?: string
+  group?: string
+  access?: string
+  note?: string
+}
+
+interface InventorySurfaceItem {
+  title: string
+  description: string
+  path: string
+  fullUrl: string
+  group: string
+  access: string
+  accessLabel: string
+  note: string
+  dynamic: boolean
+}
+
+interface InventorySurfaceGroup {
+  group: string
+  items: InventorySurfaceItem[]
+}
+
 type ListFilter = 'all' | 'needs_support' | 'healthy'
 type SubscriptionStatus = 'active' | 'trialing' | 'past_due' | 'canceled' | 'inactive'
 
@@ -273,6 +299,94 @@ const metricCards = computed(() => {
       tone: 'text-indigo-700 bg-indigo-100',
     },
   ]
+})
+
+const appOrigin = computed(() => {
+  if (typeof window === 'undefined') return ''
+  return window.location.origin
+})
+
+const routePathToTemplate = (path: string) => {
+  const normalized = path.startsWith('/') ? path : `/${path}`
+  return normalized.replace(/:([a-zA-Z0-9_]+)/g, '{$1}')
+}
+
+const readInventoryMeta = (rawMeta: unknown): InventorySurfaceMeta | null => {
+  if (!rawMeta || typeof rawMeta !== 'object') return null
+  const metaRecord = rawMeta as Record<string, unknown>
+  const rawInventory = metaRecord.inventory
+  if (!rawInventory || typeof rawInventory !== 'object') return null
+  const inv = rawInventory as Record<string, unknown>
+  return {
+    title: typeof inv.title === 'string' ? inv.title : undefined,
+    description: typeof inv.description === 'string' ? inv.description : undefined,
+    group: typeof inv.group === 'string' ? inv.group : undefined,
+    access: typeof inv.access === 'string' ? inv.access : undefined,
+    note: typeof inv.note === 'string' ? inv.note : undefined,
+  }
+}
+
+const inventoryAccessLabel = (value: string) => {
+  const normalized = value.trim().toLowerCase()
+  if (normalized === 'public') return 'Público'
+  if (normalized === 'owner') return 'Apenas owner'
+  if (normalized === 'auth') return 'Autenticado'
+  return 'Especial'
+}
+
+const inventoryAccessBadgeVariant = (value: string) => {
+  const normalized = value.trim().toLowerCase()
+  if (normalized === 'public') return 'default'
+  return 'secondary'
+}
+
+const inventorySurfaces = computed<InventorySurfaceItem[]>(() => {
+  return router
+    .getRoutes()
+    .map((route) => {
+      const inventoryMeta = readInventoryMeta(route.meta)
+      if (!inventoryMeta) return null
+
+      const path = route.path.startsWith('/') ? route.path : `/${route.path}`
+      const pathTemplate = routePathToTemplate(path)
+      const dynamic = path.includes(':')
+      const fallbackAccess = route.meta?.public === true ? 'public' : route.meta?.requiresAuth === true ? 'auth' : 'special'
+      const access = (inventoryMeta.access || fallbackAccess).trim().toLowerCase()
+      const fullUrl = appOrigin.value ? `${appOrigin.value}${pathTemplate}` : pathTemplate
+
+      return {
+        title: (inventoryMeta.title || String(route.name || pathTemplate)).trim(),
+        description: (inventoryMeta.description || 'Superfície mapeada no inventário administrativo.').trim(),
+        path: pathTemplate,
+        fullUrl,
+        group: (inventoryMeta.group || 'Outros').trim(),
+        access,
+        accessLabel: inventoryAccessLabel(access),
+        note: (inventoryMeta.note || '').trim(),
+        dynamic,
+      } satisfies InventorySurfaceItem
+    })
+    .filter((item): item is InventorySurfaceItem => item !== null)
+    .sort((a, b) => a.path.localeCompare(b.path, 'pt-BR'))
+})
+
+const inventorySurfaceGroups = computed<InventorySurfaceGroup[]>(() => {
+  const grouped = new Map<string, InventorySurfaceItem[]>()
+  for (const item of inventorySurfaces.value) {
+    const current = grouped.get(item.group)
+    if (current) {
+      current.push(item)
+    } else {
+      grouped.set(item.group, [item])
+    }
+  }
+
+  return Array.from(grouped.entries())
+    .map(([group, items]) => ({
+      group,
+      items: items.sort((a, b) => a.title.localeCompare(b.title, 'pt-BR')),
+    }))
+    .sort((a, b) => a.group.localeCompare(b.group, 'pt-BR'))
 })
 
 const filteredPsychologists = computed(() => {
@@ -910,6 +1024,28 @@ const deletePsychologistAccount = (person: PsychologistSummary) => {
   )
 }
 
+const copyInventorySurfaceUrl = async (item: InventorySurfaceItem) => {
+  if (typeof navigator === 'undefined' || !navigator.clipboard) {
+    toast.error('Clipboard indisponível neste navegador.')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(item.fullUrl)
+    toast.success('URL copiada para a área de transferência.')
+  } catch (error: any) {
+    console.error('Failed to copy inventory URL:', error)
+    toast.error(error?.message || 'Falha ao copiar URL.')
+  }
+}
+
+const openInventorySurface = (item: InventorySurfaceItem) => {
+  if (item.dynamic) {
+    toast.info('Essa rota exige parâmetro. Copie a URL e substitua os campos em chaves.')
+    return
+  }
+  window.open(item.fullUrl, '_blank', 'noopener,noreferrer')
+}
+
 const formatDate = (value?: any) => {
   if (!value) return '-'
   
@@ -992,6 +1128,63 @@ watch(
               </div>
               <div :class="['w-10 h-10 rounded-2xl flex items-center justify-center', metric.tone]">
                 <component :is="metric.icon" class="w-5 h-5" />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      </section>
+
+      <section>
+        <Card class="rounded-3xl border-none shadow-sm">
+          <CardHeader>
+            <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+              <div>
+                <CardTitle class="text-xl">Inventário de superfícies especiais</CardTitle>
+                <CardDescription>
+                  Mapa de tudo que está fora do fluxo padrão da aplicação (público, admin e sandbox).
+                </CardDescription>
+              </div>
+              <Badge variant="secondary">{{ inventorySurfaces.length }} itens</Badge>
+            </div>
+          </CardHeader>
+          <CardContent class="space-y-4">
+            <div v-if="inventorySurfaceGroups.length === 0" class="rounded-2xl border border-dashed border-slate-200 p-6 text-sm text-slate-500">
+              Nenhuma superfície especial cadastrada no inventário.
+            </div>
+
+            <div v-for="group in inventorySurfaceGroups" :key="group.group" class="space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-[11px] uppercase tracking-widest font-bold text-slate-500">{{ group.group }}</p>
+                <Badge variant="secondary">{{ group.items.length }}</Badge>
+              </div>
+
+              <div class="space-y-2">
+                <div
+                  v-for="item in group.items"
+                  :key="`${group.group}:${item.path}`"
+                  class="rounded-2xl border border-slate-100 bg-slate-50/50 p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3"
+                >
+                  <div class="space-y-1">
+                    <p class="font-semibold text-slate-900 text-sm">{{ item.title }}</p>
+                    <p class="text-xs text-slate-600">{{ item.description }}</p>
+                    <p class="text-xs text-slate-500 break-all"><code>{{ item.fullUrl }}</code></p>
+                    <p v-if="item.note" class="text-xs text-amber-700">{{ item.note }}</p>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-2">
+                    <Badge :variant="inventoryAccessBadgeVariant(item.access)">
+                      {{ item.accessLabel }}
+                    </Badge>
+                    <Button size="sm" variant="outline" class="rounded-full" @click="copyInventorySurfaceUrl(item)">
+                      <Link2 class="w-3.5 h-3.5 mr-1" />
+                      Copiar URL
+                    </Button>
+                    <Button size="sm" class="rounded-full" :disabled="item.dynamic" @click="openInventorySurface(item)">
+                      <ExternalLink class="w-3.5 h-3.5 mr-1" />
+                      {{ item.dynamic ? 'Requer parâmetro' : 'Abrir' }}
+                    </Button>
+                  </div>
+                </div>
               </div>
             </div>
           </CardContent>

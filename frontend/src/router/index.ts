@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { auth } from '../services/firebase'
 import { onAuthStateChanged } from 'firebase/auth'
 import { api } from '../services/api'
+import { clearClientPersistence } from '@/services/clientStorage'
 
 const LandingPage = () => import('../views/LandingPage.vue')
 const Dashboard = () => import('../views/Dashboard.vue')
@@ -30,7 +31,15 @@ const routes = [
     path: '/',
     name: 'Landing',
     component: LandingPage,
-    meta: { public: true }
+    meta: {
+      public: true,
+      inventory: {
+        title: 'Landing principal',
+        description: 'Página pública inicial do produto.',
+        group: 'Páginas públicas',
+        access: 'public',
+      },
+    }
   },
   {
     path: '/dashboard',
@@ -85,13 +94,30 @@ const routes = [
     path: '/docs',
     name: 'DocsOverview',
     component: Docs,
-    meta: { requiresAuth: false }
+    meta: {
+      requiresAuth: false,
+      inventory: {
+        title: 'Docs (visão geral)',
+        description: 'Central de documentação dentro do frontend.',
+        group: 'Conteúdo aberto',
+        access: 'public',
+      },
+    }
   },
   {
     path: '/docs/:id',
     name: 'Docs',
     component: Docs,
-    meta: { requiresAuth: false },
+    meta: {
+      requiresAuth: false,
+      inventory: {
+        title: 'Docs (conteúdo específico)',
+        description: 'Rota dinâmica para páginas individuais de documentação.',
+        group: 'Conteúdo aberto',
+        access: 'public',
+        note: 'Substitua :id pelo identificador da página de docs.',
+      },
+    },
     props: true
   },
   {
@@ -104,7 +130,16 @@ const routes = [
     path: '/register/:token',
     name: 'PatientInvitation',
     component: PatientInvitation,
-    meta: { public: true }
+    meta: {
+      public: true,
+      inventory: {
+        title: 'Convite de paciente',
+        description: 'Página pública de convite com token.',
+        group: 'Fluxos públicos com token',
+        access: 'public',
+        note: 'Substitua :token por um token válido de convite.',
+      },
+    }
   },
   {
     path: '/financeiro/extrato/:id',
@@ -128,31 +163,71 @@ const routes = [
     path: '/curator',
     name: 'Curator',
     component: CuratorDashboard,
-    meta: { requiresAuth: true }
+    meta: {
+      requiresAuth: true,
+      inventory: {
+        title: 'Curadoria',
+        description: 'Painel de curadoria para manutenção de conteúdo e IA.',
+        group: 'Superfícies administrativas',
+        access: 'owner',
+      },
+    }
   },
   {
     path: '/admin/orb',
     name: 'AdminOrbStudio',
     component: AdminOrbStudio,
-    meta: { requiresAuth: true }
+    meta: {
+      requiresAuth: true,
+      inventory: {
+        title: 'Orb Studio',
+        description: 'Ferramenta administrativa para ajustes do Orb.',
+        group: 'Superfícies administrativas',
+        access: 'owner',
+      },
+    }
   },
   {
     path: '/orb-test',
     name: 'OrbTest',
     component: OrbTest,
-    meta: { public: true }
+    meta: {
+      public: true,
+      inventory: {
+        title: 'Orb Test',
+        description: 'Página de teste visual/comportamental do Orb.',
+        group: 'Sandbox e testes',
+        access: 'public',
+      },
+    }
   },
   {
     path: '/design-test',
     name: 'DesignTest',
     component: NeumorphicBento,
-    meta: { public: true }
+    meta: {
+      public: true,
+      inventory: {
+        title: 'Design Test',
+        description: 'Página de experimentação visual.',
+        group: 'Sandbox e testes',
+        access: 'public',
+      },
+    }
   },
   {
     path: '/parceria/contador',
     name: 'AccountantAffiliateLanding',
     component: AccountantAffiliateLanding,
-    meta: { public: true }
+    meta: {
+      public: true,
+      inventory: {
+        title: 'Landing de parceria para contadores',
+        description: 'Página pública de afiliação para captação de contadores.',
+        group: 'Parcerias',
+        access: 'public',
+      },
+    }
   }
 ]
 
@@ -205,6 +280,7 @@ router.beforeEach(async (to, _from, next) => {
     } catch {
       // Ignore signOut failures here; route protection still applies.
     }
+    await clearClientPersistence()
     next('/login?verify=1')
   } else if (to.path === '/login' && currentUser && isVerifiedUser) {
     next('/dashboard')

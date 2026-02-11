@@ -1,4 +1,6 @@
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
+import { api } from '@/services/api'
+import { APP_STORAGE_KEYS } from '@/services/clientStorage'
 
 export type AssistantTaskStatus = 'queued' | 'in_progress' | 'completed' | 'failed'
 export type AssistantTaskType = 'reschedule_negotiation' | 'cancel_now_reschedule_later' | 'generic'
@@ -39,12 +41,17 @@ type CreateAssistantTaskInput = {
 
 type UpdateAssistantTaskInput = Partial<Pick<AssistantTask, 'title' | 'status' | 'latestUpdate' | 'summary' | 'isUnread'>>
 
-const STORAGE_KEY = 'psico_ai_assistant_tasks_v1'
 const MAX_TASKS = 40
+const MAX_TASK_HISTORY = 80
+const SYNC_DEBOUNCE_MS = 650
 
 const tasks = ref<AssistantTask[]>([])
 const hydrated = ref(false)
-let persistWatcherInitialized = false
+let hydratingPromise: Promise<void> | null = null
+let syncTimer: ReturnType<typeof setTimeout> | null = null
+let syncInFlight = false
+let syncPending = false
+let localRevision = 0
 
 const statusMeta = {
   queued: {
@@ -117,7 +124,7 @@ const normalizeHistory = (raw: unknown): AssistantTaskHistoryEntry[] => {
     })
     .filter((entry): entry is AssistantTaskHistoryEntry => Boolean(entry))
   normalized.sort((a, b) => toTimestamp(a.at) - toTimestamp(b.at))
-  return normalized
+  return normalized.slice(-MAX_TASK_HISTORY)
 }
 
 const normalizeTask = (raw: any): AssistantTask | null => {
@@ -157,46 +164,151 @@ const normalizeTask = (raw: any): AssistantTask | null => {
   }
 }
 
-const loadFromStorage = () => {
-  if (typeof window === 'undefined') return
+const setTasks = (next: AssistantTask[]) => {
+  const clone = next.slice(0, MAX_TASKS)
+  sortByMostRecent(clone)
+  tasks.value = clone
+}
+
+const loadLegacyLocalTasks = (): AssistantTask[] => {
+  if (typeof window === 'undefined') return []
   try {
-    const serialized = localStorage.getItem(STORAGE_KEY)
-    if (!serialized) {
-      tasks.value = []
-      return
-    }
-    const parsed = JSON.parse(serialized)
-    if (!Array.isArray(parsed)) {
-      tasks.value = []
-      return
-    }
+    const raw = window.localStorage.getItem(APP_STORAGE_KEYS.assistantTasks)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
     const normalized = parsed
-      .map((entry) => normalizeTask(entry))
-      .filter((entry): entry is AssistantTask => Boolean(entry))
-    sortByMostRecent(normalized)
-    tasks.value = normalized.slice(0, MAX_TASKS)
+      .map((entry: any) => normalizeTask(entry))
+      .filter((entry: AssistantTask | null): entry is AssistantTask => Boolean(entry))
+    return normalized
   } catch {
-    tasks.value = []
+    return []
+  } finally {
+    try {
+      window.localStorage.removeItem(APP_STORAGE_KEYS.assistantTasks)
+    } catch {
+      // Ignore cleanup failures.
+    }
   }
 }
 
-const persistToStorage = () => {
-  if (typeof window === 'undefined') return
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks.value.slice(0, MAX_TASKS)))
-  } catch (error) {
-    console.error('Failed to persist assistant tasks', error)
+const mergeTasks = (remote: AssistantTask[], local: AssistantTask[]) => {
+  const byId = new Map<string, AssistantTask>()
+  for (const task of remote) {
+    byId.set(task.id, task)
   }
+  for (const task of local) {
+    const current = byId.get(task.id)
+    if (!current) {
+      byId.set(task.id, task)
+      continue
+    }
+    const currentTs = toTimestamp(current.updatedAt || current.createdAt)
+    const taskTs = toTimestamp(task.updatedAt || task.createdAt)
+    if (taskTs >= currentTs) {
+      byId.set(task.id, task)
+    }
+  }
+  return Array.from(byId.values())
+}
+
+const hydrateFromBackend = async (force = false) => {
+  if (hydrated.value && !force) return
+  if (hydratingPromise) {
+    await hydratingPromise
+    return
+  }
+
+  const revisionAtStart = localRevision
+  hydratingPromise = (async () => {
+    const legacyLocal = loadLegacyLocalTasks()
+    if (legacyLocal.length > 0) {
+      const mergedLegacy = mergeTasks(tasks.value, legacyLocal)
+      setTasks(mergedLegacy)
+      localRevision += 1
+      syncPending = true
+    }
+
+    try {
+      const payload: any = await api.get('/psychologists/me/assistant-tasks')
+      const remoteRaw = Array.isArray(payload?.tasks) ? payload.tasks : []
+      const remoteNormalized = remoteRaw
+        .map((entry: any) => normalizeTask(entry))
+        .filter((entry: AssistantTask | null): entry is AssistantTask => Boolean(entry))
+
+      if (localRevision !== revisionAtStart) {
+        const merged = mergeTasks(remoteNormalized, tasks.value)
+        setTasks(merged)
+      } else {
+        setTasks(mergeTasks(remoteNormalized, legacyLocal))
+      }
+    } catch (error) {
+      console.warn('[useAIAssistantTasks] Failed to load tasks from backend:', error)
+      if (legacyLocal.length > 0 && tasks.value.length === 0) {
+        setTasks(legacyLocal)
+      }
+    } finally {
+      hydrated.value = true
+      hydratingPromise = null
+      if (syncPending) {
+        scheduleSync()
+      }
+    }
+  })()
+  await hydratingPromise
+}
+
+const normalizeForSync = (task: AssistantTask): AssistantTask => {
+  return {
+    ...task,
+    history: Array.isArray(task.history) ? task.history.slice(-MAX_TASK_HISTORY) : [],
+  }
+}
+
+const flushSync = async () => {
+  if (!hydrated.value) return
+  if (syncInFlight) {
+    syncPending = true
+    return
+  }
+
+  syncInFlight = true
+  syncPending = false
+  try {
+    const snapshot = tasks.value.slice(0, MAX_TASKS).map((task) => normalizeForSync(task))
+    await api.post('/psychologists/me/assistant-tasks', { tasks: snapshot })
+  } catch (error) {
+    console.error('[useAIAssistantTasks] Failed to sync tasks to backend:', error)
+  } finally {
+    syncInFlight = false
+    if (syncPending) {
+      void flushSync()
+    }
+  }
+}
+
+const scheduleSync = () => {
+  if (syncTimer) {
+    clearTimeout(syncTimer)
+  }
+  syncTimer = setTimeout(() => {
+    syncTimer = null
+    void flushSync()
+  }, SYNC_DEBOUNCE_MS)
+}
+
+const markDirtyAndSync = () => {
+  localRevision += 1
+  syncPending = true
+  if (!hydrated.value) {
+    return
+  }
+  scheduleSync()
 }
 
 const ensureHydrated = () => {
-  if (!hydrated.value) {
-    loadFromStorage()
-    hydrated.value = true
-  }
-  if (!persistWatcherInitialized) {
-    watch(tasks, persistToStorage, { deep: true })
-    persistWatcherInitialized = true
+  if (!hydrated.value && !hydratingPromise) {
+    void hydrateFromBackend()
   }
 }
 
@@ -221,7 +333,8 @@ const createTask = (input: CreateAssistantTaskInput): AssistantTask => {
   if (task.summary && task.summary !== task.latestUpdate) {
     task.history.push(createHistoryEntry('summary', task.summary, now, task.status))
   }
-  tasks.value = [task, ...tasks.value].slice(0, MAX_TASKS)
+  setTasks([task, ...tasks.value])
+  markDirtyAndSync()
   return task
 }
 
@@ -269,12 +382,14 @@ const updateTask = (taskId: string, patch: UpdateAssistantTaskInput) => {
   const clone = tasks.value.slice()
   clone[idx] = updatedTask
   sortByMostRecent(clone)
-  tasks.value = clone.slice(0, MAX_TASKS)
+  setTasks(clone)
+  markDirtyAndSync()
 }
 
 const clearAllTasks = () => {
   ensureHydrated()
   tasks.value = []
+  markDirtyAndSync()
 }
 
 const markTaskAsRead = (taskId: string) => {
@@ -299,5 +414,6 @@ export function useAIAssistantTasks() {
     markTaskAsRead,
     clearAllTasks,
     getStatusMeta,
+    refreshFromBackend: () => hydrateFromBackend(true),
   }
 }

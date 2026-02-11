@@ -1,5 +1,5 @@
 from app.services.whatsapp_service import whatsapp_service
-import asyncio
+from app.services.whatsapp_dispatcher import whatsapp_dispatcher
 
 class WhatsAppTools:
     def __init__(self, tenant_id: str):
@@ -17,9 +17,18 @@ class WhatsAppTools:
         :return: A confirmation message or error.
         """
         try:
-            result = await whatsapp_service.send_message(self.instance_name, number, message)
-            if "error" in result:
-                return f"Failed to send message: {result['error']}"
+            result = await whatsapp_dispatcher.send_text_reliable(
+                instance_name=self.instance_name,
+                number=number,
+                text=message,
+                idempotency_key=f"agent:{self.tenant_id}:{number}:{hash(message)}",
+                context_type="agent_tool",
+                context_id=self.tenant_id,
+            )
+            if not result.get("ok") and result.get("status") != "retry_scheduled":
+                return f"Failed to send message: {result.get('result', {}).get('error', 'unknown error')}"
+            if result.get("status") == "retry_scheduled":
+                return "Message queued for retry (temporary provider failure)."
             return "Message sent successfully!"
         except Exception as e:
             return f"Error sending message: {str(e)}"

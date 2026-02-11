@@ -1,6 +1,7 @@
 import { ref, watch } from 'vue'
 import { api } from '../services/api'
 import { useDebounceFn } from '@vueuse/core'
+import { APP_STORAGE_KEYS } from '@/services/clientStorage'
 
 type UIDensity = 'compact' | 'comfortable' | 'spacious'
 
@@ -13,7 +14,16 @@ interface UIPreferences {
   preferredPerspective?: string
 }
 
-const STORAGE_KEY = 'psicosecretary-settings-v5'
+const STORAGE_KEY = APP_STORAGE_KEYS.uiPreferences
+const STORAGE_VERSION = 1
+const STORAGE_TTL_MS = 1000 * 60 * 60 * 24 * 30
+
+type UIPreferencesEnvelope = {
+  version: number
+  value: UIPreferences
+  writtenAt: number
+  expiresAt: number
+}
 
 const getDefaults = (): UIPreferences => ({
   themeMode: 'soft-modern',
@@ -44,11 +54,32 @@ const normalizePreferences = (prefs: any): UIPreferences => {
   }
 }
 
+const parseStoredPreferences = (stored: string): UIPreferences | null => {
+  const parsed = JSON.parse(stored)
+  if (!parsed || typeof parsed !== 'object') return null
+
+  const maybeEnvelope = parsed as Partial<UIPreferencesEnvelope>
+  if (maybeEnvelope.value && typeof maybeEnvelope.expiresAt === 'number') {
+    if (maybeEnvelope.expiresAt <= Date.now()) {
+      localStorage.removeItem(STORAGE_KEY)
+      return null
+    }
+    return normalizePreferences({ ...getDefaults(), ...(maybeEnvelope.value as UIPreferences) })
+  }
+
+  // Legacy format migration (plain UIPreferences JSON).
+  const legacyNormalized = normalizePreferences({ ...getDefaults(), ...(parsed as UIPreferences) })
+  saveToStorage(legacyNormalized)
+  return legacyNormalized
+}
+
 const loadFromStorage = (): UIPreferences => {
+  if (typeof window === 'undefined') return getDefaults()
   try {
     const stored = localStorage.getItem(STORAGE_KEY)
     if (stored) {
-      return normalizePreferences({ ...getDefaults(), ...JSON.parse(stored) })
+      const parsed = parseStoredPreferences(stored)
+      if (parsed) return parsed
     }
   } catch (e) {
     console.error('Failed to load preferences:', e)
@@ -57,8 +88,16 @@ const loadFromStorage = (): UIPreferences => {
 }
 
 const saveToStorage = (prefs: UIPreferences) => {
+  if (typeof window === 'undefined') return
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs))
+    const now = Date.now()
+    const envelope: UIPreferencesEnvelope = {
+      version: STORAGE_VERSION,
+      value: prefs,
+      writtenAt: now,
+      expiresAt: now + STORAGE_TTL_MS,
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(envelope))
   } catch (e) {
     console.error('Failed to save preferences:', e)
   }

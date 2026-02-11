@@ -7,11 +7,14 @@ import secrets
 import uuid
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+import httpx
+from fastapi import APIRouter, HTTPException, Request
 from firebase_admin import auth as firebase_auth
 from pydantic import BaseModel, Field
 
 from app.services.firebase import firebase_service
+from app.services.rate_limiter import RateLimitExceeded, enforce_rate_limit
+from app.services.whatsapp_dispatcher import whatsapp_dispatcher
 from app.services.whatsapp_errors import extract_provider_error_message, humanize_whatsapp_error
 from app.services.whatsapp_service import whatsapp_service
 
@@ -22,6 +25,8 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 class WhatsAppCodeRequest(BaseModel):
     phone: str = Field(..., min_length=8, max_length=25)
     purpose: str = Field(default="login")
+    device_id: Optional[str] = Field(default=None, min_length=6, max_length=120)
+    captcha_token: Optional[str] = Field(default=None, min_length=8, max_length=4000)
 
 
 class WhatsAppCodeVerify(BaseModel):
@@ -64,9 +69,53 @@ def _mask_phone(phone_e164: str) -> str:
 
 
 def _code_hash(phone_e164: str, code: str) -> str:
-    salt = os.getenv("AUTH_OTP_SALT", "change-me-in-production")
+    salt = os.getenv("AUTH_OTP_SALT", "")
+    if not salt:
+        if os.getenv("AUTH_OTP_SALT_STRICT", "0") == "1":
+            raise RuntimeError("AUTH_OTP_SALT não configurado.")
+        # Backward-compatible fallback to avoid breaking active authentication flows.
+        salt = os.getenv("EVOLUTION_API_KEY", "fallback-auth-salt")
     payload = f"{phone_e164}|{code}|{salt}".encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
+
+
+def _request_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    if forwarded:
+        return forwarded
+    client = request.client.host if request.client else "unknown"
+    return client or "unknown"
+
+
+async def _verify_captcha_if_enabled(token: Optional[str], ip: str) -> None:
+    require_captcha = os.getenv("AUTH_OTP_REQUIRE_CAPTCHA", "0") == "1"
+    if not require_captcha:
+        return
+
+    secret = (os.getenv("AUTH_OTP_CAPTCHA_SECRET") or "").strip()
+    if not secret:
+        raise HTTPException(status_code=503, detail="Captcha obrigatório não configurado.")
+    if not token:
+        raise HTTPException(status_code=400, detail="Captcha obrigatório.")
+
+    endpoint = os.getenv(
+        "AUTH_OTP_CAPTCHA_VERIFY_URL",
+        "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+    )
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            response = await client.post(
+                endpoint,
+                data={"secret": secret, "response": token, "remoteip": ip},
+            )
+            response.raise_for_status()
+            data = response.json() if "application/json" in response.headers.get("content-type", "") else {}
+            if not bool(data.get("success")):
+                raise HTTPException(status_code=400, detail="Captcha inválido.")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Falha ao validar captcha.")
 
 
 def _otp_message(code: str, ttl_minutes: int) -> str:
@@ -150,7 +199,7 @@ def _find_latest_valid_otp(phone_e164: str, purpose: str) -> Optional[tuple[str,
 
 
 @router.post("/whatsapp/request-code")
-async def request_whatsapp_code(payload: WhatsAppCodeRequest):
+async def request_whatsapp_code(payload: WhatsAppCodeRequest, request: Request):
     try:
         phone_e164 = _normalize_phone_br(payload.phone)
         purpose = _normalize_purpose(payload.purpose)
@@ -165,6 +214,21 @@ async def request_whatsapp_code(payload: WhatsAppCodeRequest):
         )
 
     now = datetime.now(timezone.utc)
+    requester_ip = _request_ip(request)
+    await _verify_captcha_if_enabled(payload.captcha_token, requester_ip)
+
+    try:
+        enforce_rate_limit("otp_ip", requester_ip, int(os.getenv("AUTH_OTP_MAX_REQUESTS_PER_IP_PER_HOUR", "20")), 3600)
+        if payload.device_id:
+            enforce_rate_limit(
+                "otp_device",
+                payload.device_id.strip().lower(),
+                int(os.getenv("AUTH_OTP_MAX_REQUESTS_PER_DEVICE_PER_HOUR", "20")),
+                3600,
+            )
+    except RateLimitExceeded as exc:
+        raise HTTPException(status_code=429, detail=f"Limite de solicitações atingido. Tente em {exc.retry_after_seconds}s.")
+
     cooldown_seconds = int(os.getenv("AUTH_OTP_COOLDOWN_SECONDS", "60"))
     ttl_minutes = int(os.getenv("AUTH_OTP_TTL_MINUTES", "10"))
     max_requests_hour = int(os.getenv("AUTH_OTP_MAX_REQUESTS_PER_HOUR", "5"))
@@ -224,14 +288,18 @@ async def request_whatsapp_code(payload: WhatsAppCodeRequest):
     firebase_service.db.collection("auth_phone_otps").document(otp_id).set(otp_data)
     _deactivate_other_otps(phone_e164=phone_e164, purpose=purpose, keep_doc_id=otp_id)
 
-    send_result = await whatsapp_service.send_message(
+    send_result = await whatsapp_dispatcher.send_text_reliable(
         instance_name=instance_name,
         number=phone_e164,
-        message=_otp_message(code, ttl_minutes),
+        text=_otp_message(code, ttl_minutes),
+        idempotency_key=f"otp:{otp_id}",
+        context_type="auth_otp",
+        context_id=otp_id,
+        metadata={"purpose": purpose, "ip": requester_ip},
     )
-    if "error" in send_result:
-        provider_error = extract_provider_error_message(send_result)
-        http_status, detail = humanize_whatsapp_error(send_result, operation="request_code")
+    if not send_result.get("ok") and send_result.get("status") != "retry_scheduled":
+        provider_error = extract_provider_error_message(send_result.get("result") or send_result)
+        http_status, detail = humanize_whatsapp_error(send_result.get("result") or send_result, operation="request_code")
         firebase_service.db.collection("auth_phone_otps").document(otp_id).set(
             {
                 "delivery_status": "failed",
@@ -249,7 +317,8 @@ async def request_whatsapp_code(payload: WhatsAppCodeRequest):
 
     firebase_service.db.collection("auth_phone_otps").document(otp_id).set(
         {
-            "delivery_status": "sent",
+            "delivery_status": "queued" if send_result.get("status") == "retry_scheduled" else "sent_pending_ack",
+            "dispatch_message_id": send_result.get("message_id"),
             "sent_at": datetime.now(timezone.utc),
             "updated_at": datetime.now(timezone.utc),
         },

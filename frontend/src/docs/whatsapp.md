@@ -20,11 +20,13 @@ Substituímos o tradicional e-mail/senha por um fluxo de acesso baseado em códi
 
 ## Evolution API
 
-Utilizamos a **Evolution API** como nossa ponte de comunicação oficial com o WhatsApp. Esta integração é de nível empresarial e permite alta confiabilidade no envio de mensagens.
+Utilizamos a **Evolution API** como nossa ponte de comunicação oficial com o WhatsApp. Para manter robustez com `WHATSAPP-BAILEYS`, o sistema opera com confirmação de entrega (ACK), retentativas automáticas e fallback para texto quando interativos não forem suportados.
 
 ### Recursos Integrados
 
-- **Envio de Mensagens**: Textos automáticos e interativos.
+- **Envio de Mensagens**: Textos automáticos com rastreio de ACK (entrega/leitura).
+- **Fila de Reenvio (Outbox)**: Falhas temporárias entram em retentativa automática sem perder mensagens.
+- **Fallback de Interação**: Se botão/lista falhar, o fluxo segue por menu numérico em texto.
 - **Sincronização de Foto**: A IA pode buscar a foto de perfil do seu paciente para facilitar a identificação visual na clínica.
 - **Status em Tempo Real**: O sistema monitora se a sua instância está conectada.
 
@@ -53,4 +55,4 @@ A Secretária IA utiliza o WhatsApp para ser proativa em seu favor:
 ---
 
 > [!TIP]
-> **Dica de Estabilidade**: Mantenha seu celular conectado à internet e a bateria carregada para garantir que as mensagens automatizadas sejam entregues sem interrupções. Você pode verificar o status da conexão diretamente em **Configurações > WhatsApp**.
+> **Dica de Estabilidade**: Mantenha seu celular conectado à internet e a bateria carregada para garantir que as mensagens automatizadas sejam entregues sem interrupções. O sistema monitora ACK e faz retentativas automáticas quando houver falha temporária.

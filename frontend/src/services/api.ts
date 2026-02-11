@@ -1,4 +1,5 @@
 import { getAuth, onAuthStateChanged } from "firebase/auth";
+import { APP_STORAGE_KEYS, getSessionValue, migrateLocalToSession } from "./clientStorage";
 
 const trimTrailingSlash = (value: string) => value.replace(/\/+$/, "");
 const rawConfiguredApiUrl = String(import.meta.env.VITE_API_URL || "").trim();
@@ -28,7 +29,7 @@ async function waitForAuthInitialization(timeoutMs = 2500): Promise<void> {
     if (auth.currentUser) return;
 
     if (import.meta.env.DEV) {
-        const stored = localStorage.getItem('psico_dev_user');
+        const stored = getSessionValue(APP_STORAGE_KEYS.devUser) || migrateLocalToSession(APP_STORAGE_KEYS.devUser);
         if (stored) return;
     }
 
@@ -68,13 +69,13 @@ async function getHeaders() {
         token = await user.getIdToken();
     } else if (import.meta.env.DEV) {
         // Fallback for mock auth in dev mode
-        const stored = localStorage.getItem('psico_dev_user');
+        const stored = getSessionValue(APP_STORAGE_KEYS.devUser) || migrateLocalToSession(APP_STORAGE_KEYS.devUser);
         if (stored) {
             try {
                 const devUser = JSON.parse(stored);
                 if (devUser.isDev) token = 'local-dev-token';
             } catch (e) {
-                console.error('Failed to parse dev user from localStorage', e);
+                console.error('Failed to parse dev user from session storage', e);
             }
         }
     }

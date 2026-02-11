@@ -19,6 +19,12 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { toast } from '@/components/ui/sonner'
 import { useAIAssistantTasks } from '@/composables/useAIAssistantTasks'
 import { resolveAvatarUrl, avatarInitials } from '@/lib/avatar'
+import {
+  APP_STORAGE_KEYS,
+  getSessionValue,
+  migrateLocalToSession,
+  setSessionValue,
+} from '@/services/clientStorage'
 
 const route = useRoute()
 const router = useRouter()
@@ -33,11 +39,12 @@ const appointmentMode = ref<'online' | 'presencial' | 'hybrid'>('hybrid')
 const weekOffset = ref(0)
 const isCalendarExpanded = ref(false)
 const { createTask, updateTask } = useAIAssistantTasks()
+const LAST_APPOINTMENT_TYPE_TTL_MS = 1000 * 60 * 60 * 12
 
 const scheduleForm = ref({
   patient_id: '',
   start_time: '',
-  type: localStorage.getItem('last_appointment_type') || 'Presencial',
+  type: getSessionValue(APP_STORAGE_KEYS.lastAppointmentType) || migrateLocalToSession(APP_STORAGE_KEYS.lastAppointmentType) || 'Presencial',
   notes: ''
 })
 
@@ -180,7 +187,7 @@ const handleCreateAppointment = async () => {
     const resolvedType = getTypeForCurrentMode()
     
     if (showTypeSelector.value) {
-      localStorage.setItem('last_appointment_type', resolvedType)
+      setSessionValue(APP_STORAGE_KEYS.lastAppointmentType, resolvedType, LAST_APPOINTMENT_TYPE_TTL_MS)
     }
     
     await api.post('/appointments', {

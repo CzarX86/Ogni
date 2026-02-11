@@ -2,16 +2,22 @@ import httpx
 import os
 from typing import Optional, Dict, Any
 import asyncio
+import logging
 from dotenv import load_dotenv
 
 load_dotenv()
 
+logger = logging.getLogger("psicosecretary")
+
 class WhatsAppService:
     def __init__(self):
         self.base_url = os.getenv("EVOLUTION_API_URL", "http://localhost:8080").rstrip("/")
-        self.api_key = os.getenv("EVOLUTION_API_KEY", "psico_admin_key_2026_x7y9")
+        self.api_key = os.getenv("EVOLUTION_API_KEY", "")
+        self.strict_api_key = os.getenv("EVOLUTION_API_KEY_STRICT", "0") == "1"
         self.instance_integration = os.getenv("EVOLUTION_INSTANCE_INTEGRATION")
         self.instance_number = os.getenv("EVOLUTION_INSTANCE_NUMBER")
+        self.require_https = os.getenv("EVOLUTION_REQUIRE_HTTPS", "0") == "1"
+        self.allow_insecure_transport = os.getenv("EVOLUTION_ALLOW_INSECURE_HTTP", "1") == "1"
         self.headers = {
             "apikey": self.api_key,
             "Content-Type": "application/json"
@@ -19,6 +25,49 @@ class WhatsAppService:
         self.timeout = float(os.getenv("EVOLUTION_API_TIMEOUT", "10"))
         self.max_retries = int(os.getenv("EVOLUTION_API_RETRIES", "3"))
         self.retry_backoff = float(os.getenv("EVOLUTION_API_RETRY_BACKOFF", "0.5"))
+        self._validate_configuration()
+
+    def _validate_configuration(self) -> None:
+        if not self.api_key:
+            if self.strict_api_key:
+                raise RuntimeError("EVOLUTION_API_KEY não configurada.")
+            logger.warning("EVOLUTION_API_KEY não configurada; requisições WhatsApp podem falhar.")
+
+        is_http = self.base_url.startswith("http://")
+        is_localhost = "localhost" in self.base_url or "127.0.0.1" in self.base_url
+        if is_http and not is_localhost:
+            if self.require_https and not self.allow_insecure_transport:
+                raise RuntimeError(
+                    "Conexão insegura com Evolution API bloqueada: use HTTPS ou defina EVOLUTION_ALLOW_INSECURE_HTTP=1 explicitamente."
+                )
+            logger.warning(
+                "Evolution API está configurada com HTTP sem TLS em endpoint remoto."
+            )
+
+    @staticmethod
+    def normalize_phone_to_e164_like(number: str) -> str:
+        digits = "".join(filter(str.isdigit, number or ""))
+        if not digits:
+            raise ValueError("Número inválido")
+        if len(digits) in (10, 11):
+            digits = f"55{digits}"
+        if len(digits) < 12 or len(digits) > 15:
+            raise ValueError("Número inválido. Use DDI + DDD + número.")
+        return digits
+
+    @staticmethod
+    def sanitize_provider_response(payload: Dict[str, Any]) -> Dict[str, Any]:
+        if not isinstance(payload, dict):
+            return {"raw": str(payload)[:200]}
+        key = payload.get("key") if isinstance(payload.get("key"), dict) else {}
+        return {
+            "status": payload.get("status"),
+            "status_code": payload.get("status_code"),
+            "messageType": payload.get("messageType"),
+            "provider_message_id": key.get("id"),
+            "remoteJid": key.get("remoteJid"),
+            "error": payload.get("error"),
+        }
 
     @staticmethod
     def _is_invalid_integration_error(result: Dict[str, Any]) -> bool:
@@ -117,8 +166,11 @@ class WhatsAppService:
 
     async def send_message(self, instance_name: str, number: str, message: str) -> Dict[str, Any]:
         """Sends a text message via WhatsApp."""
-        # Ensure number is in international format without +
-        clean_number = "".join(filter(str.isdigit, number))
+        try:
+            # Ensure number is in international format without +
+            clean_number = self.normalize_phone_to_e164_like(number)
+        except ValueError as exc:
+            return {"error": str(exc), "status_code": 400}
 
         # Modern Evolution v2 format (text field at root)
         # We include both text and textMessage for maximum compatibility across v1/v2

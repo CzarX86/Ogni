@@ -39,6 +39,7 @@ const { preferences, setOrbStyle, setOrbPosition, setDensity } = useUIPreference
 const activeCategory = ref('atendimento')
 
 const categories = [
+  { id: 'perfil', name: 'Perfil', icon: User, description: 'Dados do Psicólogo' },
   { id: 'atendimento', name: 'Atendimento', icon: Calendar, description: 'Horários e Disponibilidade' },
   { id: 'interface', name: 'Aparência', icon: Palette, description: 'Efeitos e Interface' },
   { id: 'ia', name: 'IA & Motor', icon: Bot, description: 'Modelos e Inteligência' },
@@ -319,7 +320,7 @@ onMounted(async () => {
 
       <!-- Content Area -->
       <main class="flex-1 w-full min-h-[500px] animate-fade-in-up delay-100">
-        <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden mb-6">
+        <Card v-if="activeCategory === 'perfil'" class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden mb-6">
           <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-50/30">
             <div class="flex items-center gap-4">
               <div class="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center">

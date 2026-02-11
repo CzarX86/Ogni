@@ -1,8 +1,9 @@
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request
 from app.services.firebase import firebase_service
 from app.services.auth import get_psychologist_id, get_current_user
-from app.services.whatsapp_service import whatsapp_service
 from app.services.whatsapp_errors import humanize_whatsapp_error
+from app.services.whatsapp_dispatcher import whatsapp_dispatcher
+from app.services.rate_limiter import enforce_rate_limit, RateLimitExceeded
 from app.services.avatar_resolver import build_patient_avatar_fields
 from app.models.schemas import Invitation, InvitationStatus, Patient, Psychologist, InvitationCreate, InvitationRegister
 from datetime import datetime, timedelta
@@ -163,7 +164,7 @@ async def register_patient(token: str, patient_data: InvitationRegister):
     return {"message": "Cadastro realizado com sucesso", "patient_id": patient_id}
 
 @router.post("/send")
-async def send_invitation_whatsapp(payload: dict, user = Depends(get_current_user)):
+async def send_invitation_whatsapp(payload: dict, request: Request, user = Depends(get_current_user)):
     """
     Sends an invitation link via WhatsApp.
     """
@@ -193,6 +194,13 @@ async def send_invitation_whatsapp(payload: dict, user = Depends(get_current_use
             )
         raise HTTPException(status_code=400, detail="Convite inválido ou expirado")
     
+    requester_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "unknown")
+    try:
+        enforce_rate_limit("invite_user", user.get("uid", "unknown"), int(os.getenv("WHATSAPP_INVITE_MAX_PER_HOUR", "60")), 3600)
+        enforce_rate_limit("invite_ip", requester_ip, int(os.getenv("WHATSAPP_INVITE_MAX_PER_IP_PER_HOUR", "120")), 3600)
+    except RateLimitExceeded as exc:
+        raise HTTPException(status_code=429, detail=f"Limite de envio atingido. Tente novamente em {exc.retry_after_seconds}s.")
+
     # Construct the message
     public_app_url = os.getenv("PUBLIC_APP_URL", "https://psicosecretary.web.app")
     link = f"{public_app_url.rstrip('/')}/register/{token}"
@@ -204,10 +212,22 @@ async def send_invitation_whatsapp(payload: dict, user = Depends(get_current_use
     )
     
     instance_name = f"tenant_{user['uid']}"
-    result = await whatsapp_service.send_message(instance_name, phone, message)
-    
-    if "error" in result:
-        status_code, detail = humanize_whatsapp_error(result, operation="send_message")
+    result = await whatsapp_dispatcher.send_text_reliable(
+        instance_name=instance_name,
+        number=phone,
+        text=message,
+        idempotency_key=f"invite:{invitation.id}:{phone}",
+        context_type="invitation",
+        context_id=invitation.id,
+        metadata={"psychologist_id": user.get("uid"), "token": token},
+    )
+
+    if not result.get("ok") and result.get("status") != "retry_scheduled":
+        status_code, detail = humanize_whatsapp_error(result.get("result") or result, operation="send_message")
         raise HTTPException(status_code=status_code, detail=detail)
-        
-    return {"message": "Convite enviado com sucesso via WhatsApp"}
+
+    return {
+        "message": "Convite enviado com sucesso via WhatsApp" if result.get("ok") else "Convite enfileirado para reenvio automático.",
+        "dispatch_status": result.get("status"),
+        "dispatch_message_id": result.get("message_id"),
+    }

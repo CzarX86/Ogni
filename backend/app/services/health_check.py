@@ -3,6 +3,7 @@ import logging
 from typing import Dict, Any
 from firebase_admin import firestore
 from app.services.firebase import get_firestore_client
+from app.services.alert_service import send_ops_alert
 import os
 import uuid
 
@@ -146,6 +147,16 @@ class HealthCheckService:
             "error": result.get("error"),
             "human_error": result.get("human_error")
         })
+
+        if result.get("status") in {"down", "error", "warning"}:
+            await send_ops_alert(
+                "evolution_health_issue",
+                {
+                    "status": result.get("status"),
+                    "error": result.get("human_error") or result.get("error"),
+                    "details": result.get("details"),
+                },
+            )
         
         logger.info(f"Daily health check completed: {result['status']}")
 

@@ -24,7 +24,7 @@ from app.services.clinical_ai import (
 )
 from app.services.firebase import firebase_service
 from app.services.model_router import resolve_model_for_task
-from app.services.whatsapp_service import whatsapp_service
+from app.services.whatsapp_dispatcher import whatsapp_dispatcher
 
 
 logger = logging.getLogger("psicosecretary")
@@ -538,8 +538,20 @@ class DailyPreConsultationScheduler:
 
         if self.notify_whatsapp and psychologist.phone:
             instance_name = f"tenant_{tenant_id}"
-            wa_result = await whatsapp_service.send_message(instance_name, psychologist.phone, summary_text)
-            notification_payload["metadata"]["whatsapp"] = wa_result
+            dispatch = await whatsapp_dispatcher.send_text_reliable(
+                instance_name=instance_name,
+                number=psychologist.phone,
+                text=summary_text,
+                idempotency_key=f"pre_report_daily:{tenant_id}:{metadata.get('local_date')}",
+                context_type="pre_report_daily",
+                context_id=str(metadata.get("run_id") or ""),
+                metadata={"tenant_id": tenant_id},
+            )
+            notification_payload["metadata"]["whatsapp"] = {
+                "dispatch_message_id": dispatch.get("message_id"),
+                "dispatch_status": dispatch.get("status"),
+                "ok": dispatch.get("ok", False),
+            }
 
         firebase_service.create("clinic_notifications", notification_payload, user_id=tenant_id)
 

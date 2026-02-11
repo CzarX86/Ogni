@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 import logging
 import json
 import time
+import os
 from datetime import datetime, timedelta
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -21,8 +22,10 @@ from app.api.clinical_ai import router as clinical_ai_router
 from app.api.admin import router as admin_router
 from app.api.auth_public import router as auth_public_router
 from app.api.accountants_public import router as accountants_public_router
+from app.api.webhooks import router as webhooks_router
 
 from app.services.health_check import get_health_check_service
+from app.services.whatsapp_dispatcher import whatsapp_dispatcher
 
 app = FastAPI(title="RorschApp API", version="0.1.0", redirect_slashes=False)
 
@@ -33,6 +36,17 @@ scheduler = AsyncIOScheduler()
 logger = logging.getLogger("psicosecretary")
 if not logger.handlers:
     logging.basicConfig(level=logging.INFO)
+
+
+def _validate_runtime_security_config() -> None:
+    if os.getenv("AUTH_OTP_SALT"):
+        return
+    if os.getenv("AUTH_OTP_SALT_STRICT", "0") == "1":
+        raise RuntimeError("AUTH_OTP_SALT_STRICT=1, mas AUTH_OTP_SALT não está configurado.")
+    logger.warning("AUTH_OTP_SALT não configurado; usando fallback compatível. Configure para produção.")
+
+
+_validate_runtime_security_config()
 
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
@@ -79,6 +93,7 @@ app.include_router(feedback_router)
 app.include_router(admin_router)
 app.include_router(auth_public_router)
 app.include_router(accountants_public_router)
+app.include_router(webhooks_router)
 
 
 # Configurar health check recorrente e também na inicialização
@@ -103,6 +118,16 @@ if health_service and health_service.is_enabled():
     
     scheduler.start()
     logger.info("Evolution health-check scheduler enabled with startup check.")
+
+    # Retry queue for WhatsApp outbox (best effort).
+    scheduler.add_job(
+        whatsapp_dispatcher.process_retry_queue,
+        trigger='interval',
+        seconds=30,
+        id="whatsapp_outbox_retry",
+        name="WhatsApp Outbox Retry Worker",
+        replace_existing=True,
+    )
 else:
     logger.info("Evolution health-check scheduler disabled (missing EVOLUTION_API_URL or EVOLUTION_API_KEY).")
 
@@ -149,7 +174,6 @@ async def get_system_health():
 
 if __name__ == "__main__":
     import uvicorn
-    import os
     port = int(os.environ.get("PORT", 8000))
     # Note: reload=True only works if passed as a string "app.main:app"
     # For now, we'll suggest the user use uvicorn --reload if they want automatic restarts

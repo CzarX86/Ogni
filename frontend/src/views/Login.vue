@@ -18,12 +18,13 @@ import { Mail, Lock, User, Sparkles, ChevronRight } from 'lucide-vue-next'
 import { useMagneticTooltip } from '../composables/useMagneticTooltip'
 import { useAuth } from '../composables/useAuth'
 import { api } from '../services/api'
+import { APP_STORAGE_KEYS, setSessionValue } from '@/services/clientStorage'
 
 const router = useRouter()
 const route = useRoute()
 const { show: showTooltip, hide: hideTooltip } = useMagneticTooltip()
 const { devLogin } = useAuth()
-const WHATSAPP_PHONE_PREFILL_KEY = 'psico_whatsapp_phone_prefill'
+const WHATSAPP_PHONE_PREFILL_TTL_MS = 1000 * 60 * 60 * 24
 
 const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
 const allowDevLogin = import.meta.env.VITE_ALLOW_DEV_LOGIN !== 'false'
@@ -221,7 +222,7 @@ const requestWhatsappCode = async () => {
     })
     isWhatsappCodeSent.value = true
     if (normalizedPhoneE164.value) {
-      localStorage.setItem(WHATSAPP_PHONE_PREFILL_KEY, normalizedPhoneE164.value)
+      setSessionValue(APP_STORAGE_KEYS.whatsappPhonePrefill, normalizedPhoneE164.value, WHATSAPP_PHONE_PREFILL_TTL_MS)
     }
     infoMessage.value = res?.message || 'Código enviado com sucesso no seu WhatsApp.'
   } catch (error: any) {
@@ -253,7 +254,7 @@ const verifyWhatsappCode = async () => {
     })
     const verifiedPhone = typeof res?.phone_e164 === 'string' && res.phone_e164 ? res.phone_e164 : normalizedPhoneE164.value
     if (verifiedPhone) {
-      localStorage.setItem(WHATSAPP_PHONE_PREFILL_KEY, verifiedPhone)
+      setSessionValue(APP_STORAGE_KEYS.whatsappPhonePrefill, verifiedPhone, WHATSAPP_PHONE_PREFILL_TTL_MS)
     }
     await signInWithCustomToken(auth, res.custom_token)
     resetWhatsappFlow()
