@@ -1,6 +1,13 @@
 import { initializeApp } from "firebase/app";
 import { getAuth, connectAuthEmulator } from "firebase/auth";
-import { getFirestore, enableIndexedDbPersistence, connectFirestoreEmulator } from "firebase/firestore";
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  connectFirestoreEmulator,
+  type Firestore
+} from "firebase/firestore";
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -13,7 +20,17 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = getFirestore(app);
+let dbInstance: Firestore;
+
+try {
+  dbInstance = initializeFirestore(app, {
+    localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+  });
+} catch (err) {
+  console.warn("⚠️ Firestore persistence unavailable, falling back to memory cache.", err);
+  dbInstance = getFirestore(app);
+}
+export const db = dbInstance;
 
 // Auto-connect to emulators if project ID starts with 'demo-'
 if (import.meta.env.VITE_FIREBASE_PROJECT_ID?.startsWith('demo-')) {
@@ -24,13 +41,6 @@ if (import.meta.env.VITE_FIREBASE_PROJECT_ID?.startsWith('demo-')) {
     console.log("☁️ Connected to Production Firebase");
 }
 
-// Enable offline persistence for better UX
-enableIndexedDbPersistence(db).catch((err) => {
-    if (err.code === 'failed-precondition') {
-        console.warn('⚠️ Persistence failed: Multiple tabs open. Close other tabs and refresh.');
-    } else if (err.code === 'unimplemented') {
-        console.warn('⚠️ Persistence not available in this browser.');
-    }
-});
+// Offline persistence is configured via Firestore settings above.
 
 export default app;

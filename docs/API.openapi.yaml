@@ -11,6 +11,7 @@ tags:
   - name: Clínica
   - name: Contratos
   - name: Fiscal
+  - name: Convites
 
 paths:
   /agenda/slots:
@@ -41,13 +42,75 @@ paths:
       responses:
         "202":
           description: Invite sent.
+  /invitations:
+    post:
+      tags: [Convites]
+      summary: Create an invitation link for a patient.
+      responses:
+        "200":
+          description: Invitation created.
+  /invitations/{token}:
+    get:
+      tags: [Convites]
+      summary: Validate invitation token and return public metadata.
+      responses:
+        "200":
+          description: Invitation valid.
+  /invitations/{token}/register:
+    post:
+      tags: [Convites]
+      summary: Register a patient using an invitation token.
+      responses:
+        "200":
+          description: Registration completed.
+  /invitations/send:
+    post:
+      tags: [Convites]
+      summary: Send invitation link via WhatsApp.
+      responses:
+        "200":
+          description: Invitation sent.
   /clinic/ai/pre-report/{appointmentId}:
     get:
       tags: [Clínica]
-      summary: Generate pre-consultation report using IA.
+      summary: Get pre-consultation report (cached by default, force regeneration optional).
       responses:
         "200":
-          description: Report generated.
+          description: Report returned.
+  /clinic/ai/pre-report/daily-run:
+    post:
+      tags: [Clínica]
+      summary: Trigger daily pre-consultation generation for the authenticated psychologist.
+      responses:
+        "200":
+          description: Batch execution summary.
+  /patients/{patientId}/trackers:
+    get:
+      tags: [Clínica]
+      summary: List therapeutic follow-up trackers for a patient.
+      responses:
+        "200":
+          description: Trackers list.
+    post:
+      tags: [Clínica]
+      summary: Create a therapeutic follow-up tracker for a patient.
+      responses:
+        "201":
+          description: Tracker created.
+  /patients/{patientId}/ai/generate-trackers:
+    post:
+      tags: [Clínica]
+      summary: Use AI to generate follow-up trackers from clinical text.
+      responses:
+        "200":
+          description: AI suggestions processed.
+  /psychologists/me/notifications:
+    get:
+      tags: [Psicólogos]
+      summary: List latest system notifications for the authenticated psychologist.
+      responses:
+        "200":
+          description: Notifications list.
   /fiscal/upload-nf:
     post:
       tags: [Fiscal]

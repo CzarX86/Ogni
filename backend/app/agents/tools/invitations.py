@@ -4,6 +4,7 @@ from app.services.whatsapp_service import whatsapp_service
 from app.models.schemas import Invitation, Patient
 from datetime import datetime, timedelta
 import uuid
+import os
 
 class InvitationTools:
     def __init__(self, tenant_id: str):
@@ -25,7 +26,7 @@ class InvitationTools:
                 name=name,
                 phone=phone
             )
-            patient_id = firebase_service.create("patients", patient)
+            patient_id = firebase_service.create("patients", patient, user_id=self.tenant_id)
             
             # 2. Create invitation
             token = str(uuid.uuid4())
@@ -36,11 +37,12 @@ class InvitationTools:
                 token=token,
                 expires_at=datetime.utcnow() + timedelta(hours=48)
             )
-            firebase_service.create("invitations", invitation)
+            firebase_service.create("invitations", invitation, user_id=self.tenant_id)
             
             # 3. Send WhatsApp
             # In production this should come from an environment variable or config
-            link = f"https://psicosecretary.web.app/register/{token}"
+            public_app_url = os.getenv("PUBLIC_APP_URL", "https://psicosecretary.web.app")
+            link = f"{public_app_url.rstrip('/')}/register/{token}"
             message = (
                 f"Olá {name}! 👋\n\n"
                 f"Para agilizarmos seu atendimento na clínica, por favor preencha seus dados cadastrais através deste link seguro: {link}\n\n"

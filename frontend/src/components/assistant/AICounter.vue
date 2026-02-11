@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
-import { db } from '@/services/firebase'
 import { api } from '@/services/api'
-import { doc, onSnapshot } from 'firebase/firestore'
 import { Sparkles } from 'lucide-vue-next'
 
 const props = defineProps<{
@@ -18,31 +16,35 @@ const isBusy = ref(false)
 
 const fetchStats = async () => {
   try {
-    const response = await api.get(`/usage/${props.tenantId}/summary`)
+    const response = await api.get(`/usage/summary`)
     stats.value = response
   } catch (error) {
     console.error('Failed to fetch AI stats:', error)
   }
 }
 
-let interval: ReturnType<typeof setInterval> | undefined
-let unsubscribeStatus: (() => void) | undefined
+const fetchStatus = async () => {
+  try {
+    const response = await api.get(`/ai/status`)
+    isBusy.value = !!response?.is_busy
+  } catch (error) {
+    console.error('Failed to fetch AI status:', error)
+  }
+}
+
+let statsInterval: ReturnType<typeof setInterval> | undefined
+let statusInterval: ReturnType<typeof setInterval> | undefined
 
 onMounted(() => {
   fetchStats()
-  interval = setInterval(fetchStats, 30000)
-
-  // Listen to AI Status in real-time
-  unsubscribeStatus = onSnapshot(doc(db, "ai_status", props.tenantId), (docSnap) => {
-    if (docSnap.exists()) {
-      isBusy.value = docSnap.data().is_busy
-    }
-  })
+  fetchStatus()
+  statsInterval = setInterval(fetchStats, 30000)
+  statusInterval = setInterval(fetchStatus, 10000)
 })
 
 onUnmounted(() => {
-  if (interval) clearInterval(interval)
-  if (unsubscribeStatus) unsubscribeStatus()
+  if (statsInterval) clearInterval(statsInterval)
+  if (statusInterval) clearInterval(statusInterval)
 })
 </script>
 

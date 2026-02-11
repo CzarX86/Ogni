@@ -187,7 +187,7 @@ const getSlotClasses = (d: number, h: number) => {
   return [
     'h-8 w-full rounded-lg transition-all duration-300 flex items-center justify-center cursor-pointer group relative overflow-hidden',
     state === STATES.INACTIVE ? config.color : `bg-gradient-to-br ${config.color} text-white shadow-sm`,
-    isSelected ? 'ring-2 ring-indigo-500 scale-90 z-20' : 'hover:scale-[1.1] hover:z-10',
+    isSelected ? 'ring-2 ring-emerald-500 scale-90 z-20' : 'hover:scale-[1.1] hover:z-10',
   ]
 }
 </script>
@@ -207,9 +207,9 @@ const getSlotClasses = (d: number, h: number) => {
        </div>
        
        <div v-if="selectedSlots.size > 0" class="flex items-center gap-2 animate-in fade-in zoom-in-95 ml-auto">
-          <div class="px-3 py-1 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center gap-1.5 whitespace-nowrap">
-            <MousePointer2 class="w-3 h-3 text-indigo-500" />
-            <span class="text-[9px] font-black text-indigo-600 uppercase tracking-tighter">{{ selectedSlots.size }} Slots</span>
+          <div class="px-3 py-1 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center gap-1.5 whitespace-nowrap">
+            <MousePointer2 class="w-3 h-3 text-emerald-500" />
+            <span class="text-[9px] font-black text-emerald-600 uppercase tracking-tighter">{{ selectedSlots.size }} Slots</span>
           </div>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

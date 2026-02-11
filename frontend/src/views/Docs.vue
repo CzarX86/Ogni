@@ -78,7 +78,7 @@ const groupedDocs = docRegistry.reduce((acc, doc) => {
       </div>
     </header>
 
-    <div class="max-w-7xl mx-auto flex flex-col md:flex-row min-h-[calc(100-4rem)]">
+    <div class="max-w-7xl mx-auto flex flex-col md:flex-row min-h-[calc(100vh-4rem)]">
       <!-- Sidebar -->
       <aside class="w-full md:w-64 border-r border-slate-200/60 p-6 md:sticky md:top-16 md:h-[calc(100vh-4rem)] overflow-y-auto bg-slate-50/30">
         <div v-for="(docs, category) in groupedDocs" :key="category" class="mb-8">

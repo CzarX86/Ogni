@@ -57,12 +57,20 @@ const startConnection = async () => {
     if (res.base64) {
       qrCode.value = res.base64
       toast.info('QR Code gerado. Escaneie com seu WhatsApp.')
+    } else if (res.code) {
+      toast.info(`Use o código de pareamento: ${res.code}`)
+    } else if (res.pairingCode) {
+      toast.info(`Use o código de pareamento: ${res.pairingCode}`)
     } else if (res.status === 'connected') {
       toast.success('WhatsApp já está conectado!')
       await checkStatus()
+    } else {
+      const rawDetail = (res as any)?.raw ? JSON.stringify((res as any).raw).slice(0, 180) : ''
+      toast.error(rawDetail ? `QR indisponível agora. Detalhe: ${rawDetail}` : 'Não foi possível gerar o QR Code agora.')
     }
-  } catch (err) {
-    toast.error('Erro ao iniciar conexão WhatsApp')
+  } catch (err: any) {
+    const message = err?.response?.data?.detail || err?.message || 'Erro ao iniciar conexão WhatsApp'
+    toast.error(message)
   } finally {
     isConnecting.value = false
   }

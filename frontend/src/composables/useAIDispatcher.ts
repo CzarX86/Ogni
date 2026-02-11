@@ -17,6 +17,23 @@ const permissions = ref<AIPermissions>({
 
 const showAuthModal = ref(false);
 const pendingAction = ref<{ type: string; data: any } | null>(null);
+const sensitiveKeywords = ['excluir', 'deletar', 'remover', 'cancelar', 'apagar', 'delete', 'remove', 'cancel'];
+
+const requiresExplicitConfirmation = (action: { type: string; data: any }) => {
+  if (!action || !action.type) return false;
+
+  if (action.type === 'click') {
+    const text = String(action?.data?.text || action?.data?.id || '').toLowerCase();
+    return sensitiveKeywords.some((keyword) => text.includes(keyword));
+  }
+
+  if (action.type === 'navigate') {
+    const path = String(action?.data?.path || '').toLowerCase();
+    return sensitiveKeywords.some((keyword) => path.includes(keyword));
+  }
+
+  return false;
+};
 
 /**
  * useAIDispatcher - Executes UI actions suggested by the AI with LGPD authorization.
@@ -43,11 +60,16 @@ export function useAIDispatcher() {
   };
 
   const dispatchAction = async (action: { type: string; data: any }) => {
-    const type = action.type as keyof AIPermissions | 'show_toast';
+    const type = action.type as keyof AIPermissions | 'show_toast' | 'quick_replies';
     
     if (type === 'show_toast') {
         toast(action.data.message || action.data);
         return;
+    }
+
+    // quick_replies is rendered by the chat widget itself.
+    if (type === 'quick_replies') {
+      return;
     }
 
     // Check LGPD Authorization
@@ -56,6 +78,15 @@ export function useAIDispatcher() {
       pendingAction.value = action;
       showAuthModal.value = true;
       return;
+    }
+
+    if (requiresExplicitConfirmation(action)) {
+      const label = action?.data?.text || action?.data?.id || action?.data?.path || action.type;
+      const confirmed = window.confirm(`A IA solicitou uma ação sensível (${label}). Confirmar execução agora?`);
+      if (!confirmed) {
+        toast.info('Ação sensível cancelada.');
+        return;
+      }
     }
 
     console.log(`[AIDispatcher] Executing authorized action: ${action.type}`, action.data);

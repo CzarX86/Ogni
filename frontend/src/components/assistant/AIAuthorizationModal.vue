@@ -20,7 +20,7 @@ const info = computed(() => {
     return {
       title: 'Navegação Assistida',
       icon: ArrowRight,
-      color: 'bg-blue-100 text-blue-600',
+      color: 'bg-emerald-100 text-emerald-600',
       desc: 'A IA poderá mudar de página para levar você rapidamente a relatórios ou prontuários.'
     }
   } else if (type === 'click') {

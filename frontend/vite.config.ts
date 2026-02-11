@@ -12,6 +12,9 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['vite.svg', 'pwa-icon-192.png', 'pwa-icon-512.png'],
+      workbox: {
+        mode: 'development'
+      },
       manifest: {
         name: 'RorschApp',
         short_name: 'RorschApp',
@@ -37,6 +40,27 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url))
+    }
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return
+          if (id.includes('firebase')) return 'vendor-firebase'
+          if (id.includes('lucide-vue-next')) return 'vendor-icons'
+          if (
+            id.includes('/vue/') ||
+            id.includes('vue-router') ||
+            id.includes('@vueuse/')
+          ) return 'vendor-vue'
+          if (
+            id.includes('radix-vue') ||
+            id.includes('reka-ui')
+          ) return 'vendor-ui'
+          return 'vendor'
+        }
+      }
     }
   },
   server: {

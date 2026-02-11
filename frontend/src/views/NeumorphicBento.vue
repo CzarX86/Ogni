@@ -25,7 +25,7 @@ const toggleButton = (id: string) => {
 }
 
 const bentoItems = [
-  { id: 'kpi-1', title: 'Activity', value: '84%', icon: Activity, size: 'col-span-4 row-span-2', color: 'text-blue-500' },
+  { id: 'kpi-1', title: 'Activity', value: '84%', icon: Activity, size: 'col-span-4 row-span-2', color: 'text-emerald-600' },
   { id: 'kpi-2', title: 'Growth', value: '+12.5%', icon: TrendingUp, size: 'col-span-4 row-span-2', color: 'text-green-500' },
   { id: 'search', title: 'Search', type: 'input', size: 'col-span-4 row-span-1' },
   { id: 'notifications', title: 'Alerts', value: '3 New', icon: Bell, size: 'col-span-4 row-span-1', color: 'text-orange-500' },
@@ -44,7 +44,7 @@ const bentoItems = [
       <div>
         <h1 class="text-3xl font-black text-slate-700 tracking-tight flex items-center gap-3">
           <div class="w-12 h-12 rounded-2xl neu-intense-flat flex items-center justify-center">
-            <Cpu class="w-6 h-6 text-indigo-600" />
+            <Cpu class="w-6 h-6 text-emerald-600" />
           </div>
           Lab: Neumorphic Bento
         </h1>
@@ -55,7 +55,7 @@ const bentoItems = [
         <button 
           @mouseenter="show('Quick Settings')" 
           @mouseleave="hide"
-          class="w-12 h-12 rounded-2xl neu-intense-flat flex items-center justify-center tap-bounce text-slate-600 hover:text-indigo-600 transition-colors"
+          class="w-12 h-12 rounded-2xl neu-intense-flat flex items-center justify-center tap-bounce text-slate-600 hover:text-emerald-600 transition-colors"
         >
           <Settings class="w-6 h-6" />
         </button>
@@ -89,7 +89,7 @@ const bentoItems = [
           <div v-if="item.icon" :class="['p-3 rounded-2xl neu-inner-flat', item.color || 'text-slate-600']">
             <component :is="item.icon" class="w-6 h-6" />
           </div>
-          <div v-else class="p-3 rounded-2xl neu-inner-flat text-indigo-600">
+          <div v-else class="p-3 rounded-2xl neu-inner-flat text-emerald-600">
              <Star class="w-6 h-6" />
           </div>
           <div class="w-8 h-8 rounded-full neu-inner-flat flex items-center justify-center">
@@ -111,7 +111,7 @@ const bentoItems = [
 
           <div v-if="item.type === 'chart'" class="flex-1 mt-6 flex items-end gap-2 pb-2 h-full">
             <div v-for="n in 12" :key="n" 
-                 class="flex-1 rounded-full neu-intense-flat bg-indigo-100/50" 
+                 class="flex-1 rounded-full neu-intense-flat bg-emerald-100/50" 
                  :style="{ height: `${Math.random() * 60 + 20}%` }">
             </div>
           </div>
@@ -123,11 +123,11 @@ const bentoItems = [
     <div class="fixed bottom-12 right-12 flex flex-col items-end gap-4">
       <div class="neu-intense-flat rounded-3xl p-6 max-w-xs animate-subtle-float">
         <div class="flex items-center gap-3 mb-3">
-          <MousePointer2 class="w-5 h-5 text-indigo-600" />
+          <MousePointer2 class="w-5 h-5 text-emerald-600" />
           <span class="font-black text-slate-700 uppercase text-xs tracking-tighter">Magnetic Tech</span>
         </div>
         <p class="text-slate-500 text-sm leading-relaxed">
-          Hover anywhere to see the <span class="text-indigo-600 font-bold">magnetic tooltip</span> system in action.
+          Hover anywhere to see the <span class="text-emerald-600 font-bold">magnetic tooltip</span> system in action.
         </p>
       </div>
       
@@ -135,8 +135,8 @@ const bentoItems = [
         @click="show('Feature Enhanced!')"
         class="group relative w-16 h-16 rounded-3xl neu-intense-flat flex items-center justify-center tap-bounce overflow-hidden"
       >
-        <div class="absolute inset-0 bg-indigo-500 opacity-0 group-hover:opacity-10 transition-opacity"></div>
-        <Layers class="w-8 h-8 text-slate-600 group-hover:text-indigo-600 transition-colors" />
+        <div class="absolute inset-0 bg-emerald-500 opacity-0 group-hover:opacity-10 transition-opacity"></div>
+        <Layers class="w-8 h-8 text-slate-600 group-hover:text-emerald-600 transition-colors" />
       </button>
     </div>
   </div>

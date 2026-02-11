@@ -14,8 +14,11 @@ export interface InkblotParams {
   aspectRatio: number
   color: [number, number, number] // [r, g, b] 0..1
   symmetry: boolean
-  ferrofluid: boolean
   radialSpeed?: number
+  focusCount?: number
+  focusPointA?: [number, number]
+  focusPointB?: [number, number]
+  focusStrength?: number
 }
 
 const VERTEX_SHADER = `
@@ -42,8 +45,11 @@ uniform float uAspectRatio;
 uniform float uInvert;
 uniform vec3 uColor;
 uniform float uSymmetry;
-uniform float uFerrofluid;
 uniform float uRadialSpeed;
+uniform float uFocusCount;
+uniform vec2 uFocusA;
+uniform vec2 uFocusB;
+uniform float uFocusStrength;
 
 varying vec2 vUv;
 
@@ -85,6 +91,29 @@ float fbm(vec2 st) {
     return value;
 }
 
+vec2 applyFocusShift(vec2 point) {
+    vec2 totalShift = vec2(0.0);
+    float totalWeight = 0.0;
+    float strength = max(0.0, uFocusStrength);
+
+    vec2 deltaA = point - uFocusA;
+    float distA = max(length(deltaA), 0.0001);
+    float weightA = exp(-distA * 6.0);
+    totalShift += (deltaA / distA) * weightA;
+    totalWeight += weightA;
+
+    if (uFocusCount > 1.5) {
+        vec2 deltaB = point - uFocusB;
+        float distB = max(length(deltaB), 0.0001);
+        float weightB = exp(-distB * 6.0);
+        totalShift += (deltaB / distB) * weightB;
+        totalWeight += weightB;
+    }
+
+    if (totalWeight <= 0.0) return point;
+    return point - (totalShift / totalWeight) * (0.03 * strength);
+}
+
 void main() {
     vec2 st = vUv;
     
@@ -93,32 +122,25 @@ void main() {
         st.x = abs(st.x - 0.5) + 0.5;
     }
 
-    // Ferrofluid "Liquid Morph" - High Tension & Organic Peaks
-    if (uFerrofluid > 0.5) {
-        vec2 center = vec2(0.5);
+    st = applyFocusShift(st);
+
+    // Subtle radial drift (used by Rorschach variant)
+    if (abs(uRadialSpeed) > 0.0001) {
+        vec2 center = uFocusA;
+        if (uFocusCount > 1.5) {
+            float distA = distance(st, uFocusA);
+            float distB = distance(st, uFocusB);
+            center = distA < distB ? uFocusA : uFocusB;
+        }
         vec2 dir = st - center;
         float dist = length(dir);
         float angle = atan(dir.y, dir.x);
-
-        // Radial flow: shift center over time
         float radial = dist - uTime * uRadialSpeed;
-        st.x += cos(angle) * (radial * 0.05);
-        st.y += sin(angle) * (radial * 0.05);
-        
-        // Use multi-frequency sine waves for "blobby" peaks
-        float peaks = sin(angle * 6.0 + uTime * 1.2) * 0.5 + 
-                      sin(angle * 3.5 - uTime * 0.8) * 0.3 +
-                      sin(angle * 14.0 + uTime * 2.5) * 0.2;
-        
-        // Soften and shape the peaks to look like rising liquid drops
-        peaks = smoothstep(-0.5, 1.0, peaks);
-        
-        // Add organic noise overlay
-        float noise = fbm(vec2(angle * 4.0, uTime * 0.4)) * 0.5;
-        float totalDistort = (peaks * 0.7 + noise * 0.3);
-        
-        // Pull/Push based on distance - creates a "pulsing drop" effect
-        st -= normalize(dir) * totalDistort * (uWarpStrength * 0.2) * smoothstep(0.0, 0.6, dist);
+        st.x += cos(angle) * (radial * 0.03);
+        st.y += sin(angle) * (radial * 0.03);
+
+        float noise = fbm(vec2(angle * 3.0, uTime * 0.35)) * 0.35;
+        st -= normalize(dir) * noise * (uWarpStrength * 0.12) * smoothstep(0.0, 0.6, dist);
     }
 
     float flow = uTime;
@@ -182,7 +204,7 @@ export class InkblotRenderer {
     const positionLocation = this.gl.getAttribLocation(program, "position")
     this.locations.position = positionLocation
 
-    const uniforms = ['uTime', 'uSpeed', 'uScale', 'uWarpStrength', 'uWarpScale', 'uThreshold', 'uEdgeSoftness', 'uSeed', 'uAspectRatio', 'uInvert', 'uColor', 'uSymmetry', 'uFerrofluid', 'uRadialSpeed']
+    const uniforms = ['uTime', 'uSpeed', 'uScale', 'uWarpStrength', 'uWarpScale', 'uThreshold', 'uEdgeSoftness', 'uSeed', 'uAspectRatio', 'uInvert', 'uColor', 'uSymmetry', 'uRadialSpeed', 'uFocusCount', 'uFocusA', 'uFocusB', 'uFocusStrength']
     uniforms.forEach(u => {
         this.locations[u] = this.gl!.getUniformLocation(program, u)
     })
@@ -263,8 +285,19 @@ export class InkblotRenderer {
     gl.uniform1f(this.locations.uInvert as WebGLUniformLocation, params.invert ? 1.0 : 0.0)
     gl.uniform3f(this.locations.uColor as WebGLUniformLocation, params.color[0], params.color[1], params.color[2])
     gl.uniform1f(this.locations.uSymmetry as WebGLUniformLocation, params.symmetry ? 1.0 : 0.0)
-    gl.uniform1f(this.locations.uFerrofluid as WebGLUniformLocation, params.ferrofluid ? 1.0 : 0.0)
     gl.uniform1f(this.locations.uRadialSpeed as WebGLUniformLocation, params.radialSpeed || 0.0)
+    gl.uniform1f(this.locations.uFocusCount as WebGLUniformLocation, params.focusCount || 1.0)
+    gl.uniform2f(
+      this.locations.uFocusA as WebGLUniformLocation,
+      params.focusPointA?.[0] ?? 0.5,
+      params.focusPointA?.[1] ?? 0.5,
+    )
+    gl.uniform2f(
+      this.locations.uFocusB as WebGLUniformLocation,
+      params.focusPointB?.[0] ?? params.focusPointA?.[0] ?? 0.5,
+      params.focusPointB?.[1] ?? params.focusPointA?.[1] ?? 0.5,
+    )
+    gl.uniform1f(this.locations.uFocusStrength as WebGLUniformLocation, params.focusStrength ?? 1.0)
 
     gl.drawArrays(gl.TRIANGLES, 0, 6)
   }
@@ -286,16 +319,11 @@ export class InkblotRenderer {
         if (isMirrored) ctx.scale(-1, 1)
         ctx.rotate(params.time * 0.2)
         ctx.beginPath()
-        const points = params.ferrofluid ? 32 : 12
+        const points = 12
         for (let i = 0; i <= points; i++) {
             const angle = (i / points) * Math.PI * 2
             let offset = Math.sin(angle * 3 + params.time) * (params.warpStrength * 25) + 
                            Math.cos(angle * 2 - params.time * 1.5) * (params.warpStrength * 20)
-            
-            if (params.ferrofluid) {
-                // Sharper spikes for ferrofluid
-                offset += Math.sin(angle * 12 + params.time * 4) * (params.warpStrength * 10)
-            }
 
             const r = radius + offset
             const x = Math.cos(angle) * r

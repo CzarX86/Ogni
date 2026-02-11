@@ -14,7 +14,7 @@ if [ ! -f .env ]; then
 fi
 
 # Check for required environment variables
-REQUIRED_VARS=("OPENAI_API_KEY" "FIREBASE_SERVICE_ACCOUNT_PATH" "EVOLUTION_API_URL" "EVOLUTION_API_KEY")
+REQUIRED_VARS=("OPENAI_API_KEY" "FIREBASE_SERVICE_ACCOUNT_PATH" "EVOLUTION_API_URL" "EVOLUTION_API_KEY" "AUTH_WHATSAPP_INSTANCE_NAME")
 for var in "${REQUIRED_VARS[@]}"; do
     if ! grep -q "^$var=" .env; then
         echo "⚠️  Warning: $var is not set in .env"

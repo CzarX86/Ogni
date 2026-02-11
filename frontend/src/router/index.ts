@@ -1,19 +1,28 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { auth } from '../services/firebase'
 import { onAuthStateChanged } from 'firebase/auth'
-import Dashboard from '../views/Dashboard.vue'
-import Patients from '../views/Patients.vue'
-import Finance from '../views/Finance.vue'
-import Records from '../views/Records.vue'
-import Settings from '../views/Settings.vue'
-import Login from '../views/Login.vue'
-import PatientDetails from '../views/PatientDetails.vue'
-import Docs from '../views/Docs.vue'
-import Onboarding from '../views/Onboarding.vue'
-import PatientInvitation from '../views/PatientInvitation.vue'
-import LandingPage from '../views/LandingPage.vue'
-import PatientStatement from '../views/PatientStatement.vue'
 import { api } from '../services/api'
+
+const LandingPage = () => import('../views/LandingPage.vue')
+const Dashboard = () => import('../views/Dashboard.vue')
+const Patients = () => import('../views/Patients.vue')
+const PatientDetails = () => import('../views/PatientDetails.vue')
+const Finance = () => import('../views/Finance.vue')
+const AccountantDashboard = () => import('../views/AccountantDashboard.vue')
+const Records = () => import('../views/Records.vue')
+const Settings = () => import('../views/Settings.vue')
+const Subscription = () => import('../views/Subscription.vue')
+const Docs = () => import('../views/Docs.vue')
+const Onboarding = () => import('../views/Onboarding.vue')
+const PatientInvitation = () => import('../views/PatientInvitation.vue')
+const PatientStatement = () => import('../views/PatientStatement.vue')
+const UsageStatement = () => import('../views/UsageStatement.vue')
+const Login = () => import('../views/Login.vue')
+const CuratorDashboard = () => import('../views/CuratorDashboard.vue')
+const AdminOrbStudio = () => import('../views/AdminOrbStudio.vue')
+const OrbTest = () => import('../views/OrbTest.vue')
+const NeumorphicBento = () => import('../views/NeumorphicBento.vue')
+const AccountantAffiliateLanding = () => import('../views/AccountantAffiliateLanding.vue')
 
 
 const routes = [
@@ -49,6 +58,12 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
+    path: '/accountant',
+    name: 'AccountantDashboard',
+    component: AccountantDashboard,
+    meta: { requiresAuth: true }
+  },
+  {
     path: '/records',
     name: 'Records',
     component: Records,
@@ -58,6 +73,12 @@ const routes = [
     path: '/settings',
     name: 'Settings',
     component: Settings,
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/subscription',
+    name: 'Subscription',
+    component: Subscription,
     meta: { requiresAuth: true }
   },
   {
@@ -93,6 +114,12 @@ const routes = [
     props: true
   },
   {
+    path: '/ai/extrato',
+    name: 'UsageStatement',
+    component: UsageStatement,
+    meta: { requiresAuth: true }
+  },
+  {
     path: '/login',
     name: 'Login',
     component: Login
@@ -100,19 +127,31 @@ const routes = [
   {
     path: '/curator',
     name: 'Curator',
-    component: () => import('../views/CuratorDashboard.vue'),
+    component: CuratorDashboard,
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/admin/orb',
+    name: 'AdminOrbStudio',
+    component: AdminOrbStudio,
     meta: { requiresAuth: true }
   },
   {
     path: '/orb-test',
     name: 'OrbTest',
-    component: () => import('../views/OrbTest.vue'),
+    component: OrbTest,
     meta: { public: true }
   },
   {
     path: '/design-test',
     name: 'DesignTest',
-    component: () => import('../views/NeumorphicBento.vue'),
+    component: NeumorphicBento,
+    meta: { public: true }
+  },
+  {
+    path: '/parceria/contador',
+    name: 'AccountantAffiliateLanding',
+    component: AccountantAffiliateLanding,
     meta: { public: true }
   }
 ]
@@ -152,22 +191,53 @@ router.beforeEach(async (to, _from, next) => {
     return next()
   }
 
+  const isVerifiedUser = !!currentUser && (
+    !!(currentUser as any)?.isDev ||
+    !currentUser.email ||
+    currentUser.emailVerified
+  )
+
   if (requiresAuth && !currentUser) {
     next('/login')
-  } else if (to.path === '/login' && currentUser) {
+  } else if (requiresAuth && currentUser && !isVerifiedUser) {
+    try {
+      await auth.signOut()
+    } catch {
+      // Ignore signOut failures here; route protection still applies.
+    }
+    next('/login?verify=1')
+  } else if (to.path === '/login' && currentUser && isVerifiedUser) {
     next('/dashboard')
-  } else if (requiresAuth && currentUser && to.path !== '/onboarding') {
+  } else if (requiresAuth && currentUser && isVerifiedUser && to.path !== '/onboarding') {
     // Check if setup is completed
     try {
+      const perms: any = await api.get('/psychologists/permissions')
+      const isOwner = !!perms?.is_owner
+      const roles: string[] = Array.isArray(perms?.roles) ? perms.roles : []
+      const isAccountant = !isOwner && roles.includes('accountant')
+
+      if (isAccountant) {
+        if (to.path !== '/accountant') {
+          return next('/accountant')
+        }
+        return next()
+      }
+
+      if (to.path === '/curator' || to.path === '/admin/orb') {
+        if (!isOwner) {
+          return next('/dashboard')
+        }
+      }
+
       const profile: any = await api.get('/psychologists/me')
-      if (profile && !profile.setup_completed) {
-        next('/onboarding')
+      if (!isOwner && profile && !profile.setup_completed) {
+        return next('/onboarding')
       } else {
-        next()
+        return next()
       }
     } catch (error) {
       console.error('Failed to check setup status:', error)
-      next()
+      return next()
     }
   } else {
     next()

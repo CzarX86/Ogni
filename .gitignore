@@ -18,6 +18,7 @@ backend/.pytest_cache/
 # Environment
 .env
 .env.local
+backend/serviceAccountKey.json
 
 # IDE
 .vscode/

@@ -253,7 +253,7 @@ onMounted(() => {
             <div>
               <div class="text-sm font-bold flex items-center gap-2">
                 {{ version === 'old' ? 'Classic Neumorphic' : version === 'premium' ? 'Premium Glass' : 'Rorschach Fabric' }}
-                <span v-if="version === 'premium'" class="size-3 bg-blue-500 rounded-full flex items-center justify-center">
+                <span v-if="version === 'premium'" class="size-3 bg-emerald-500 rounded-full flex items-center justify-center">
                   <svg viewBox="0 0 24 24" class="size-2 text-white fill-current"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
                 </span>
               </div>

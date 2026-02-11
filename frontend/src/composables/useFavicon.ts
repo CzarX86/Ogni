@@ -20,7 +20,6 @@ export function useFavicon() {
     aspectRatio: 1.0,
     color: [0, 0, 0],
     symmetry: false,
-    ferrofluid: false
   }
 
   function updateFavicon() {

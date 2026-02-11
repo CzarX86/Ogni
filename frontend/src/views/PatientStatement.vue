@@ -50,7 +50,7 @@ onMounted(fetchStatement)
 
 <template>
     <div class="flex flex-col gap-6 w-full max-w-4xl mx-auto pb-20 print:p-0">
-        <header class="flex items-center justify-between no-print">
+        <header class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between no-print">
             <div class="flex items-center gap-4">
                 <Button variant="ghost" size="icon" @click="router.back()" class="rounded-full">
                     <ArrowLeft class="w-5 h-5" />
@@ -60,8 +60,8 @@ onMounted(fetchStatement)
                     <p class="text-slate-500 text-sm">Histórico de sessões e pagamentos</p>
                 </div>
             </div>
-            <div class="flex gap-2">
-                <Button @click="printStatement" variant="outline" class="rounded-full gap-2">
+            <div class="flex gap-2 w-full sm:w-auto">
+                <Button @click="printStatement" variant="outline" class="rounded-full gap-2 w-full sm:w-auto">
                     <Printer class="w-4 h-4" />
                     Imprimir
                 </Button>
@@ -75,7 +75,7 @@ onMounted(fetchStatement)
         <div v-else-if="statement" class="space-y-8 animate-in fade-in duration-500">
             <!-- Patient Mini Card -->
             <Card class="rounded-[2rem] border-none shadow-none neu-card bg-paper">
-                <CardContent class="p-8 flex flex-col md:flex-row justify-between items-center gap-6">
+                <CardContent class="p-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
                     <div class="flex items-center gap-4">
                         <div class="w-16 h-16 rounded-3xl bg-white flex items-center justify-center text-slate-400 shadow-sm border border-slate-100">
                             <User class="w-8 h-8" />
@@ -85,7 +85,7 @@ onMounted(fetchStatement)
                             <p class="text-slate-500 text-sm">CPF: {{ statement.patient.cpf || 'Não informado' }}</p>
                         </div>
                     </div>
-                    <div class="text-right">
+                    <div class="text-left md:text-right">
                         <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Período</p>
                         <p class="font-bold text-slate-800">Histórico Completo</p>
                     </div>
@@ -96,11 +96,11 @@ onMounted(fetchStatement)
                 <!-- Sessions History -->
                 <section class="space-y-4">
                     <div class="flex items-center gap-2 mb-4">
-                        <Calendar class="w-5 h-5 text-blue-500" />
+                        <Calendar class="w-5 h-5 text-emerald-500" />
                         <h4 class="font-bold text-slate-800 uppercase text-xs tracking-widest">Sessões Realizadas</h4>
                     </div>
                     <div class="space-y-3">
-                        <div v-for="app in statement.appointments" :key="app.id" class="p-4 rounded-2xl bg-paper neu-card-sm border-none shadow-none flex justify-between items-center hover:shadow-md transition-all">
+                        <div v-for="app in statement.appointments" :key="app.id" class="p-4 rounded-2xl bg-paper neu-card-sm border-none shadow-none flex flex-col gap-2 sm:flex-row sm:justify-between sm:items-center hover:shadow-md transition-all">
                             <div>
                                 <p class="font-bold text-slate-800 text-sm">{{ formatDate(app.start_time) }}</p>
                                 <p class="text-[10px] text-slate-400 font-black uppercase tracking-widest">{{ formatTime(app.start_time) }} • {{ app.status }}</p>
@@ -118,7 +118,7 @@ onMounted(fetchStatement)
                         <h4 class="font-bold text-slate-800 uppercase text-xs tracking-widest">Pagamentos Identificados</h4>
                     </div>
                     <div class="space-y-3">
-                        <div v-for="pay in statement.payments" :key="pay.id" class="p-4 rounded-2xl bg-paper neu-card-sm border-none shadow-none flex justify-between items-center hover:shadow-md transition-all">
+                        <div v-for="pay in statement.payments" :key="pay.id" class="p-4 rounded-2xl bg-paper neu-card-sm border-none shadow-none flex flex-col gap-2 sm:flex-row sm:justify-between sm:items-center hover:shadow-md transition-all">
                             <div>
                                 <p class="font-bold text-slate-800 text-sm">{{ pay.description }}</p>
                                 <p class="text-[10px] text-slate-400 font-black uppercase tracking-widest">{{ formatDate(pay.date) }}</p>

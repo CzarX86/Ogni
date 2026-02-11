@@ -1,0 +1,303 @@
+from datetime import datetime, timedelta
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import uuid
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException
+from firebase_admin import auth as firebase_auth
+from pydantic import BaseModel, Field
+
+from app.services.firebase import firebase_service
+from app.services.whatsapp_errors import extract_provider_error_message, humanize_whatsapp_error
+from app.services.whatsapp_service import whatsapp_service
+
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+class WhatsAppCodeRequest(BaseModel):
+    phone: str = Field(..., min_length=8, max_length=25)
+    purpose: str = Field(default="login")
+
+
+class WhatsAppCodeVerify(BaseModel):
+    phone: str = Field(..., min_length=8, max_length=25)
+    code: str = Field(..., min_length=4, max_length=12)
+    purpose: str = Field(default="login")
+
+
+def _digits_only(value: str) -> str:
+    return "".join(ch for ch in value if ch.isdigit())
+
+
+def _normalize_purpose(value: str) -> str:
+    purpose = (value or "login").strip().lower()
+    if purpose not in {"login", "signup"}:
+        raise ValueError("Finalidade inválida.")
+    return purpose
+
+
+def _normalize_phone_br(phone: str) -> str:
+    digits = _digits_only(phone)
+    if not digits:
+        raise ValueError("Telefone inválido.")
+
+    # Assume BR if user typed only local phone.
+    if len(digits) in (10, 11):
+        digits = f"55{digits}"
+
+    if len(digits) < 12 or len(digits) > 15:
+        raise ValueError("Telefone inválido. Use DDI + DDD + número.")
+
+    return f"+{digits}"
+
+
+def _mask_phone(phone_e164: str) -> str:
+    digits = _digits_only(phone_e164)
+    if len(digits) < 4:
+        return phone_e164
+    return f"+{digits[:2]} *****{digits[-4:]}"
+
+
+def _code_hash(phone_e164: str, code: str) -> str:
+    salt = os.getenv("AUTH_OTP_SALT", "change-me-in-production")
+    payload = f"{phone_e164}|{code}|{salt}".encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _otp_message(code: str, ttl_minutes: int) -> str:
+    return (
+        "PsicoSecretary - validacao de acesso\n\n"
+        f"Seu codigo: {code}\n"
+        f"Validade: {ttl_minutes} minutos.\n\n"
+        "Se voce nao solicitou este codigo, ignore esta mensagem."
+    )
+
+
+def _get_identity_doc_id(phone_e164: str) -> str:
+    digest = hashlib.sha256(phone_e164.encode("utf-8")).hexdigest()
+    return f"phone_{digest}"
+
+
+def _find_latest_valid_otp(phone_e164: str, purpose: str) -> Optional[tuple[str, dict]]:
+    docs = firebase_service.db.collection("auth_phone_otps").where("phone", "==", phone_e164).limit(50).stream()
+    rows: list[tuple[str, dict]] = []
+    for doc in docs:
+        data = doc.to_dict() or {}
+        if data.get("purpose") != purpose:
+            continue
+        if data.get("used") is True:
+            continue
+        rows.append((doc.id, data))
+
+    rows.sort(key=lambda row: row[1].get("created_at", datetime.min), reverse=True)
+    now = datetime.utcnow()
+    for doc_id, data in rows:
+        expires_at = data.get("expires_at")
+        if not expires_at or expires_at >= now:
+            return doc_id, data
+    return None
+
+
+@router.post("/whatsapp/request-code")
+async def request_whatsapp_code(payload: WhatsAppCodeRequest):
+    try:
+        phone_e164 = _normalize_phone_br(payload.phone)
+        purpose = _normalize_purpose(payload.purpose)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    instance_name = os.getenv("AUTH_WHATSAPP_INSTANCE_NAME", "").strip()
+    if not instance_name:
+        raise HTTPException(
+            status_code=503,
+            detail="Autenticacao por WhatsApp indisponivel no momento.",
+        )
+
+    now = datetime.utcnow()
+    cooldown_seconds = int(os.getenv("AUTH_OTP_COOLDOWN_SECONDS", "60"))
+    ttl_minutes = int(os.getenv("AUTH_OTP_TTL_MINUTES", "10"))
+    max_requests_hour = int(os.getenv("AUTH_OTP_MAX_REQUESTS_PER_HOUR", "5"))
+
+    # Rate-limits by inspecting recent OTPs for this phone.
+    one_hour_ago = now - timedelta(hours=1)
+    recent_docs = firebase_service.db.collection("auth_phone_otps").where("phone", "==", phone_e164).limit(100).stream()
+    latest_created_at: Optional[datetime] = None
+    request_count = 0
+    for doc in recent_docs:
+        data = doc.to_dict() or {}
+        if data.get("purpose") != purpose:
+            continue
+        created_at = data.get("created_at")
+        if not isinstance(created_at, datetime):
+            continue
+        if latest_created_at is None or created_at > latest_created_at:
+            latest_created_at = created_at
+        if created_at >= one_hour_ago:
+            request_count += 1
+
+    if latest_created_at:
+        elapsed = (now - latest_created_at).total_seconds()
+        if elapsed < cooldown_seconds:
+            retry_in = int(cooldown_seconds - elapsed)
+            raise HTTPException(
+                status_code=429,
+                detail=f"Aguarde {retry_in}s para solicitar outro codigo.",
+            )
+
+    if request_count >= max_requests_hour:
+        raise HTTPException(
+            status_code=429,
+            detail="Limite de codigos por hora atingido. Tente novamente mais tarde.",
+        )
+
+    code = f"{secrets.randbelow(900000) + 100000}"
+    otp_id = str(uuid.uuid4())
+    max_attempts = int(os.getenv("AUTH_OTP_MAX_ATTEMPTS", "5"))
+    otp_data = {
+        "id": otp_id,
+        "phone": phone_e164,
+        "purpose": purpose,
+        "code_hash": _code_hash(phone_e164, code),
+        "attempts": 0,
+        "max_attempts": max_attempts,
+        "used": False,
+        "expires_at": now + timedelta(minutes=ttl_minutes),
+        "created_at": now,
+        "updated_at": now,
+        "delivery_status": "pending",
+    }
+    firebase_service.db.collection("auth_phone_otps").document(otp_id).set(otp_data)
+
+    send_result = await whatsapp_service.send_message(
+        instance_name=instance_name,
+        number=phone_e164,
+        message=_otp_message(code, ttl_minutes),
+    )
+    if "error" in send_result:
+        provider_error = extract_provider_error_message(send_result)
+        http_status, detail = humanize_whatsapp_error(send_result, operation="request_code")
+        firebase_service.db.collection("auth_phone_otps").document(otp_id).set(
+            {
+                "delivery_status": "failed",
+                "delivery_error": detail,
+                "delivery_provider_error": provider_error,
+                "delivery_provider_status": send_result.get("status_code"),
+                "updated_at": datetime.utcnow(),
+            },
+            merge=True,
+        )
+        raise HTTPException(status_code=http_status, detail=detail)
+
+    firebase_service.db.collection("auth_phone_otps").document(otp_id).set(
+        {
+            "delivery_status": "sent",
+            "sent_at": datetime.utcnow(),
+            "updated_at": datetime.utcnow(),
+        },
+        merge=True,
+    )
+
+    return {
+        "message": "Codigo enviado via WhatsApp.",
+        "phone": _mask_phone(phone_e164),
+        "expires_in_seconds": ttl_minutes * 60,
+        "cooldown_seconds": cooldown_seconds,
+    }
+
+
+@router.post("/whatsapp/verify-code")
+async def verify_whatsapp_code(payload: WhatsAppCodeVerify):
+    try:
+        phone_e164 = _normalize_phone_br(payload.phone)
+        purpose = _normalize_purpose(payload.purpose)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    code = _digits_only(payload.code)
+    if not re.fullmatch(r"\d{6}", code or ""):
+        raise HTTPException(status_code=400, detail="Codigo invalido. Use 6 digitos.")
+
+    match = _find_latest_valid_otp(phone_e164, purpose)
+    if not match:
+        raise HTTPException(status_code=400, detail="Codigo invalido ou expirado.")
+
+    otp_id, otp_data = match
+    max_attempts = int(otp_data.get("max_attempts", 5))
+    attempts = int(otp_data.get("attempts", 0))
+
+    if attempts >= max_attempts:
+        raise HTTPException(
+            status_code=429,
+            detail="Numero maximo de tentativas atingido. Solicite um novo codigo.",
+        )
+
+    expected_hash = str(otp_data.get("code_hash", ""))
+    provided_hash = _code_hash(phone_e164, code)
+    if not hmac.compare_digest(expected_hash, provided_hash):
+        attempts += 1
+        firebase_service.db.collection("auth_phone_otps").document(otp_id).set(
+            {"attempts": attempts, "updated_at": datetime.utcnow()},
+            merge=True,
+        )
+        remaining = max(0, max_attempts - attempts)
+        raise HTTPException(
+            status_code=400,
+            detail=f"Codigo incorreto. Tentativas restantes: {remaining}.",
+        )
+
+    now = datetime.utcnow()
+    firebase_service.db.collection("auth_phone_otps").document(otp_id).set(
+        {"used": True, "used_at": now, "updated_at": now},
+        merge=True,
+    )
+
+    identity_doc_id = _get_identity_doc_id(phone_e164)
+    identity_ref = firebase_service.db.collection("auth_phone_identities").document(identity_doc_id)
+    identity_snapshot = identity_ref.get()
+    identity_data = identity_snapshot.to_dict() if identity_snapshot.exists else None
+
+    is_new_user = not bool(identity_data)
+    if identity_data and identity_data.get("uid"):
+        uid = str(identity_data["uid"])
+    else:
+        uid = f"wa_{uuid.uuid4().hex[:24]}"
+        try:
+            firebase_auth.create_user(uid=uid, phone_number=phone_e164)
+        except Exception:
+            # Fallback if phone is already used by another auth account/provider.
+            firebase_auth.create_user(uid=uid)
+
+        identity_ref.set(
+            {
+                "id": identity_doc_id,
+                "uid": uid,
+                "phone": phone_e164,
+                "created_at": now,
+                "updated_at": now,
+                "verified_at": now,
+                "provider": "whatsapp_otp",
+            }
+        )
+
+    identity_ref.set(
+        {
+            "last_login_at": now,
+            "updated_at": now,
+            "verified_at": now,
+            "provider": "whatsapp_otp",
+        },
+        merge=True,
+    )
+
+    custom_token = firebase_auth.create_custom_token(uid).decode("utf-8")
+    return {
+        "custom_token": custom_token,
+        "uid": uid,
+        "is_new_user": is_new_user,
+        "phone": _mask_phone(phone_e164),
+    }

@@ -59,11 +59,13 @@ class FirebaseService:
             return model_class(**doc.to_dict())
         return None
 
-    def list(self, collection: str, model_class: Type[T], filters: List[tuple] = None) -> List[T]:
+    def list(self, collection: str, model_class: Type[T], filters: List[tuple] = None, limit: Optional[int] = None) -> List[T]:
         query = self.db.collection(collection)
         if filters:
             for field, op, value in filters:
                 query = query.where(filter=FieldFilter(field, op, value))
+        if limit:
+            query = query.limit(limit)
         
         docs = query.stream()
         return [model_class(**doc.to_dict()) for doc in docs]
@@ -120,7 +122,14 @@ class FirebaseService:
         log_id = str(uuid.uuid4())
         # We need to extract tenant_id (psychologist_id) from states if possible, or it should be passed.
         # For now, we'll try to find it in the data.
-        tenant_id = (new_state or previous_state or {}).get("psychologist_id") or (new_state or previous_state or {}).get("tenant_id") or "system"
+        tenant_id = (new_state or previous_state or {}).get("psychologist_id") or (new_state or previous_state or {}).get("tenant_id")
+        if not tenant_id or tenant_id == "system":
+            if collection == "psychologists":
+                tenant_id = doc_id
+            elif user_id and user_id != "system":
+                tenant_id = user_id
+            else:
+                tenant_id = "system"
         
         log_data = {
             "id": log_id,
@@ -147,3 +156,10 @@ class FirebaseService:
 
 # Singleton instance
 firebase_service = FirebaseService()
+
+
+def get_firestore_client():
+    """
+    Returns the shared Firestore client used across the backend.
+    """
+    return firebase_service.db

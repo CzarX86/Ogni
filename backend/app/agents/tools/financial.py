@@ -62,7 +62,7 @@ class FinancialTools:
                 date=datetime.utcnow()
             )
             
-            firebase_service.update("financial_records", record.id, record.dict())
+            firebase_service.create("financial_records", record, user_id=self.tenant_id)
             return f"Financial record created successfully: {description} (R$ {amount:.2f})"
         except Exception as e:
             return f"Error creating financial record: {str(e)}"

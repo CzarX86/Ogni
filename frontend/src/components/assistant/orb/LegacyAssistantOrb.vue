@@ -3,6 +3,7 @@ import { ref, onMounted, onUnmounted, watch, computed } from 'vue'
 import { InkblotRenderer, type InkblotParams } from '@/components/assistant/orb/inkblotRenderer'
 import { useAudioReactive, type AudioSourceType as ReactiveAudioSourceType } from '@/composables/useAudioReactive'
 import { useUIPreferences } from '@/composables/useUIPreferences'
+import type { OrbFineTuningState, OrbStateTuning } from '@/composables/useOrbBranding'
 
 export type AssistantState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'success' | 'error' | 'disabled'
 export type AudioSourceProp = ReactiveAudioSourceType | 'auto'
@@ -15,6 +16,11 @@ const props = withDefaults(defineProps<{
   theme?: 'light' | 'dark' | 'auto'
   seed?: number
   variant?: 'default' | 'logo'
+  motionSpeed?: number
+  flowDirection?: number
+  responseIntensity?: number
+  reactionSpeed?: number
+  stateTuning?: Partial<Record<OrbFineTuningState, OrbStateTuning>> | null
 }>(), {
   state: 'idle',
   size: 64,
@@ -22,7 +28,12 @@ const props = withDefaults(defineProps<{
   audioSource: 'auto',
   theme: 'auto',
   seed: 0,
-  variant: 'default'
+  variant: 'default',
+  motionSpeed: 1,
+  flowDirection: 1,
+  responseIntensity: 1,
+  reactionSpeed: 1,
+  stateTuning: null,
 })
 
 const emit = defineEmits<{
@@ -51,9 +62,20 @@ const stateConfig = {
   listening: { speed: 0.10, warp: 0.55, threshold: 0.50, color: [0, 0, 0] as [number, number, number] },
   thinking:  { speed: 0.14, warp: 0.85, threshold: 0.53, color: [0, 0, 0] as [number, number, number] },
   speaking:  { speed: 0.12, warp: 0.65, threshold: 0.50, color: [0, 0, 0] as [number, number, number] },
-  success:   { speed: 0.06, warp: 0.35, threshold: 0.48, color: [0, 0, 0] as [number, number, number] }, 
-  error:     { speed: 0.11, warp: 0.75, threshold: 0.58, color: [0, 0, 0] as [number, number, number] },
+  success:   { speed: 0.06, warp: 0.35, threshold: 0.48, color: [0.0, 0.1, 0.0] as [number, number, number] },
+  error:     { speed: 0.11, warp: 0.75, threshold: 0.58, color: [0.2, 0.0, 0.0] as [number, number, number] },
   disabled:  { speed: 0.00, warp: 0.10, threshold: 0.50, color: [0, 0, 0] as [number, number, number] },
+}
+
+const configurableStates = new Set<OrbFineTuningState>(['idle', 'listening', 'thinking', 'speaking', 'success', 'error'])
+
+const hexToRgbUnit = (hexColor: string): [number, number, number] => {
+  const normalized = String(hexColor || '').trim()
+  if (!/^#[0-9a-fA-F]{6}$/.test(normalized)) return [0, 0, 0]
+  const red = parseInt(normalized.slice(1, 3), 16) / 255
+  const green = parseInt(normalized.slice(3, 5), 16) / 255
+  const blue = parseInt(normalized.slice(5, 7), 16) / 255
+  return [red, green, blue]
 }
 
 const currentParams = ref<InkblotParams>({
@@ -69,7 +91,10 @@ const currentParams = ref<InkblotParams>({
   aspectRatio: 1.0,
   color: [...stateConfig.idle.color],
   symmetry: preferences.value.orbStyle === 'rorschach',
-  ferrofluid: preferences.value.orbStyle === 'ferrofluid'
+  focusCount: 1,
+  focusPointA: [0.5, 0.5],
+  focusPointB: [0.5, 0.5],
+  focusStrength: 1,
 })
 
 const sphereScale = ref(1.0)
@@ -111,7 +136,6 @@ watch(() => props.seed, (s) => { if(s !== undefined) currentParams.value.seed = 
 
 watch(() => preferences.value.orbStyle, (style) => {
   currentParams.value.symmetry = style === 'rorschach'
-  currentParams.value.ferrofluid = style === 'ferrofluid'
 })
 
 watch(audioError, (err) => {
@@ -185,7 +209,18 @@ function checkHoverState() {
 // --- Render Loop ---
 function startRenderLoop() {
   let previousTime = performance.now()
+  let lastFrameTime = 0
+  const frameInterval = 1000 / 30
   const loop = (timestamp: number) => {
+    if (document.hidden) {
+      animationFrameId.value = requestAnimationFrame(loop)
+      return
+    }
+    if (timestamp - lastFrameTime < frameInterval) {
+      animationFrameId.value = requestAnimationFrame(loop)
+      return
+    }
+    lastFrameTime = timestamp
     const dt = Math.min(0.1, (timestamp - previousTime) / 1000)
     previousTime = timestamp
     updatePhysics(dt)
@@ -200,21 +235,34 @@ function startRenderLoop() {
 function updatePhysics(dt: number) {
   const baseTarget = (stateConfig as Record<string, any>)[props.state] || stateConfig.idle
   const style = preferences.value.orbStyle
+  const editableState = configurableStates.has(props.state as OrbFineTuningState)
+    ? (props.state as OrbFineTuningState)
+    : null
+  const stateOverride = editableState ? props.stateTuning?.[editableState] : null
+  const stateColor = stateOverride ? hexToRgbUnit(stateOverride.color_hex) : baseTarget.color
+  const stateFocusPoints = stateOverride?.focus_points?.length ? stateOverride.focus_points : [{ x: 0.5, y: 0.5 }]
+  const primaryFocus = stateFocusPoints[0] || { x: 0.5, y: 0.5 }
+  const secondaryFocus = stateFocusPoints[1] || primaryFocus
+
+  const stateMotionSpeed = stateOverride?.motion_speed ?? baseTarget.speed
+  const stateFlowDirection = stateOverride?.flow_direction ?? 1
+  const stateResponseIntensity = stateOverride?.response_intensity ?? 1
+  const stateReactionSpeed = stateOverride?.reaction_speed ?? 1
+
+  const motionSpeed = Math.max(0.2, props.motionSpeed)
+  const flowDirection = props.flowDirection * stateFlowDirection
+  const responseIntensity = props.responseIntensity * stateResponseIntensity
+  const reactionSpeed = Math.max(0.4, props.reactionSpeed * stateReactionSpeed)
   
-  let targetWarp = baseTarget.warp
-  let targetSpeed = baseTarget.speed
-  let targetThreshold = baseTarget.threshold
-  let targetSoftness = 0.06
+  let targetWarp = stateOverride?.warp ?? baseTarget.warp
+  let targetSpeed = stateMotionSpeed * motionSpeed
+  let targetThreshold = stateOverride?.threshold ?? baseTarget.threshold
+  let targetSoftness = stateOverride?.edge_softness ?? 0.06
 
   if (style === 'rorschach') {
     targetWarp *= 1.5
     targetSpeed *= 0.7
     targetThreshold += 0.05
-  } else if (style === 'ferrofluid') {
-    targetWarp *= 0.9
-    targetSpeed *= 1.1
-    targetThreshold += 0.10
-    targetSoftness = 0.03
   }
 
   const lerp = (a: number, b: number, t: number) => a + (b - a) * t
@@ -227,10 +275,10 @@ function updatePhysics(dt: number) {
   
   if (props.audioReactive && (isListening.value || props.state === 'speaking')) {
      const m = metrics.value
-     audioWarpMod = (m.bass * 0.6) + (m.onset * 0.5)
-     audioSpeedMod = m.mid * 0.6
-     audioThresholdMod = m.level * -0.08
-     audioScalePulse = m.level * 0.15
+     audioWarpMod = ((m.bass * 0.6) + (m.onset * 0.5)) * responseIntensity
+     audioSpeedMod = (m.mid * 0.6) * responseIntensity
+     audioThresholdMod = (m.level * -0.08) * responseIntensity
+     audioScalePulse = (m.level * 0.15) * responseIntensity
      if (m.onset > 0.4) highlightIntensity.value = 1.0 
   }
 
@@ -238,33 +286,37 @@ function updatePhysics(dt: number) {
   let stimuliWarp = 0
   let stimuliSpeed = 0
   if (isHovered.value) {
-     stimuliWarp += 0.045
-     stimuliSpeed += 0.005
+     stimuliWarp += 0.045 * responseIntensity
+     stimuliSpeed += 0.005 * responseIntensity
   }
   if (isPressed.value || manualPulse.value > 0.05) {
-     stimuliWarp += manualPulse.value * 1.0
+     stimuliWarp += manualPulse.value * responseIntensity
      manualPulse.value = lerp(manualPulse.value, 0, dt * 8)
   }
 
   highlightIntensity.value = lerp(highlightIntensity.value, isHovered.value ? 0.8 : 0.5, dt * 5)
 
   // 3. Interpolate Parameters
-  const smoothFactor = 6.0 * dt
+  const smoothFactor = Math.max(0.5, 6.0 * dt * reactionSpeed)
   
   // Logo variant: 50% speed, no interactivity
   const speedMultiplier = props.variant === 'logo' ? 0.5 : 1.0
-  const actualSpeed = (targetSpeed + audioSpeedMod + stimuliSpeed) * speedMultiplier
+  const actualSpeed = (targetSpeed + audioSpeedMod + stimuliSpeed) * speedMultiplier * flowDirection
   currentParams.value.time += actualSpeed * dt
   
   currentParams.value.speed = lerp(currentParams.value.speed, actualSpeed, smoothFactor)
   currentParams.value.warpStrength = lerp(currentParams.value.warpStrength, targetWarp + audioWarpMod + stimuliWarp, smoothFactor)
   currentParams.value.threshold = lerp(currentParams.value.threshold, targetThreshold + audioThresholdMod, smoothFactor)
   currentParams.value.edgeSoftness = lerp(currentParams.value.edgeSoftness, targetSoftness, smoothFactor)
+  currentParams.value.focusCount = stateFocusPoints.length > 1 ? 2 : 1
+  currentParams.value.focusPointA = [primaryFocus.x, primaryFocus.y]
+  currentParams.value.focusPointB = [secondaryFocus.x, secondaryFocus.y]
+  currentParams.value.focusStrength = responseIntensity
   
   // Interpolate Color
-  currentParams.value.color[0] = lerp(currentParams.value.color[0], baseTarget.color[0], smoothFactor)
-  currentParams.value.color[1] = lerp(currentParams.value.color[1], baseTarget.color[1], smoothFactor)
-  currentParams.value.color[2] = lerp(currentParams.value.color[2], baseTarget.color[2], smoothFactor)
+  currentParams.value.color[0] = lerp(currentParams.value.color[0], stateColor[0], smoothFactor)
+  currentParams.value.color[1] = lerp(currentParams.value.color[1], stateColor[1], smoothFactor)
+  currentParams.value.color[2] = lerp(currentParams.value.color[2], stateColor[2], smoothFactor)
 
   // Logo variant: no scale changes
   const targetScale = props.variant === 'logo' ? 1.0 : (1.0 + audioScalePulse) * (isHovered.value ? 1.08 : 1.0)

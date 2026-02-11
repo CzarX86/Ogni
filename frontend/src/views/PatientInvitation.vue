@@ -9,6 +9,8 @@ import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { CheckCircle2, AlertCircle, User, Smartphone, Mail, Calendar, FileText } from 'lucide-vue-next'
 import { toast } from '@/components/ui/sonner'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { resolveAvatarUrl, avatarInitials, imageFileToAvatarDataUrl } from '@/lib/avatar'
 
 const route = useRoute()
 const router = useRouter()
@@ -21,6 +23,14 @@ const error = ref('')
 const psychologist = ref<any>(null)
 const invitation = ref<any>(null)
 const isNameConfirmed = ref(false)
+const avatarInput = ref<HTMLInputElement | null>(null)
+const isUploadingAvatar = ref(false)
+const formatDateTime = (value?: string) => {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleString('pt-BR', { dateStyle: 'medium', timeStyle: 'short' })
+}
 
 const patientData = ref({
   name: '',
@@ -28,6 +38,9 @@ const patientData = ref({
   email: '',
   birth_date: '',
   cpf: '',
+  avatar_custom_url: '',
+  lgpd_consent: false,
+  lgpd_consent_version: 'v1'
 })
 
 const fetchInvitationStatus = async () => {
@@ -38,21 +51,6 @@ const fetchInvitationStatus = async () => {
     psychologist.value = data.psychologist
     if (invitation.value.patient_name) {
       patientData.value.name = invitation.value.patient_name
-    }
-    
-    // If we have a patient_id, we can pre-populate other fields if they exist
-    if (invitation.value.patient_id) {
-       try {
-         const p = await api.get(`/patients/${invitation.value.patient_id}`)
-         if (p) {
-           patientData.value.phone = p.phone || patientData.value.phone
-           patientData.value.email = p.email || patientData.value.email
-           patientData.value.birth_date = p.birth_date || patientData.value.birth_date
-           patientData.value.cpf = p.cpf || patientData.value.cpf
-         }
-       } catch (e) {
-         console.warn('Could not pre-fetch patient data, continuing...', e)
-       }
     }
   } catch (err: any) {
     console.error('Failed to fetch invitation:', err)
@@ -72,6 +70,11 @@ const handleSubmit = async () => {
     toast.error('Por favor, confirme se o nome está correto e completo')
     return
   }
+
+  if (!patientData.value.lgpd_consent) {
+    toast.error('É necessário concordar com o tratamento de dados pessoais')
+    return
+  }
   
   try {
     isSubmitting.value = true
@@ -87,6 +90,31 @@ const handleSubmit = async () => {
 }
 
 onMounted(fetchInvitationStatus)
+
+const psychologistAvatar = () => resolveAvatarUrl(psychologist.value)
+const psychologistInitials = () => avatarInitials(psychologist.value?.name)
+const patientAvatar = () => patientData.value.avatar_custom_url || ''
+const patientInitials = () => avatarInitials(patientData.value.name || 'Paciente')
+
+const openAvatarPicker = () => avatarInput.value?.click()
+
+const onPatientAvatarSelected = async (event: Event) => {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0]
+  if (!file) return
+
+  try {
+    isUploadingAvatar.value = true
+    patientData.value.avatar_custom_url = await imageFileToAvatarDataUrl(file, { maxSize: 512, quality: 0.82 })
+    toast.success('Foto carregada com sucesso.')
+  } catch (error: any) {
+    console.error('Failed to process patient photo:', error)
+    toast.error(error?.message || 'Erro ao processar imagem.')
+  } finally {
+    isUploadingAvatar.value = false
+    if (target) target.value = ''
+  }
+}
 </script>
 
 <template>
@@ -102,6 +130,7 @@ onMounted(fetchInvitationStatus)
       </div>
       <h2 class="text-2xl font-bold text-slate-800 mb-2">Ops! Algo deu errado</h2>
       <p class="text-slate-500 mb-8">{{ error }}</p>
+      <p class="text-xs text-slate-400 mb-6">Se o link expirou, solicite um novo ao(à) profissional.</p>
       <Button @click="router.push('/')" variant="neu" class="w-full h-12 rounded-full bg-slate-900">Voltar para o Início</Button>
     </Card>
 
@@ -127,13 +156,16 @@ onMounted(fetchInvitationStatus)
         <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden">
           <div class="bg-slate-900 p-8 text-white relative overflow-hidden">
             <div class="relative z-10">
-              <div class="w-16 h-16 rounded-2xl bg-white/10 backdrop-blur-xl flex items-center justify-center text-3xl font-bold mb-6">
-                {{ psychologist?.name?.[0] }}
-              </div>
+              <Avatar class="w-16 h-16 rounded-2xl mb-6 border border-white/10">
+                <AvatarImage :src="psychologistAvatar()" />
+                <AvatarFallback class="bg-white/10 text-white font-bold text-2xl">
+                  {{ psychologistInitials() }}
+                </AvatarFallback>
+              </Avatar>
               <h1 class="text-2xl font-bold leading-tight">{{ psychologist?.name }}</h1>
               <p class="text-slate-400 text-sm mt-1">CRP {{ psychologist?.crp }}</p>
             </div>
-            <div class="absolute top-0 right-0 w-32 h-32 bg-indigo-500/20 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2"></div>
+            <div class="absolute top-0 right-0 w-32 h-32 bg-emerald-500/20 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2"></div>
           </div>
           <CardContent class="p-8">
             <p class="text-slate-500 text-sm leading-relaxed">{{ psychologist?.bio }}</p>
@@ -155,12 +187,42 @@ onMounted(fetchInvitationStatus)
 
       <!-- Right side: Registration Form -->
       <Card class="flex-1 rounded-[2.5rem] border-none shadow-2xl glass p-8 md:p-12">
-        <CardHeader class="p-0 mb-10">
-          <CardTitle class="text-3xl font-bold text-slate-800 tracking-tight">Ficha Cadastral</CardTitle>
-          <CardDescription class="text-slate-500 text-md mt-2">Por favor, preencha seus dados para completarmos seu registro.</CardDescription>
-        </CardHeader>
+      <CardHeader class="p-0 mb-10">
+        <CardTitle class="text-3xl font-bold text-slate-800 tracking-tight">Ficha Cadastral</CardTitle>
+        <CardDescription class="text-slate-500 text-md mt-2">Por favor, preencha seus dados para completarmos seu registro.</CardDescription>
+        <p v-if="invitation?.expires_at" class="text-[10px] text-slate-400 uppercase font-black tracking-widest mt-4">
+          Link válido até {{ formatDateTime(invitation.expires_at) }}
+        </p>
+      </CardHeader>
         <CardContent class="p-0">
           <form @submit.prevent="handleSubmit" class="space-y-6">
+            <div class="p-4 rounded-2xl bg-slate-50 border border-slate-100/60 flex flex-col sm:flex-row sm:items-center gap-4">
+              <div class="flex items-center gap-3">
+                <Avatar class="w-14 h-14 rounded-2xl">
+                  <AvatarImage :src="patientAvatar()" />
+                  <AvatarFallback class="bg-slate-900 text-white font-bold">{{ patientInitials() }}</AvatarFallback>
+                </Avatar>
+                <div>
+                  <p class="text-xs font-bold text-slate-700 uppercase tracking-widest">Sua Foto</p>
+                  <p class="text-[11px] text-slate-500">Opcional. Você pode trocar depois.</p>
+                </div>
+              </div>
+              <div class="sm:ml-auto flex gap-2">
+                <input ref="avatarInput" type="file" accept="image/*" class="hidden" @change="onPatientAvatarSelected" />
+                <Button type="button" variant="outline" class="rounded-full" :disabled="isUploadingAvatar" @click="openAvatarPicker">
+                  {{ isUploadingAvatar ? 'Enviando...' : 'Enviar Foto' }}
+                </Button>
+                <Button
+                  v-if="patientData.avatar_custom_url"
+                  type="button"
+                  variant="outline"
+                  class="rounded-full text-rose-600 border-rose-200 hover:bg-rose-50"
+                  @click="patientData.avatar_custom_url = ''"
+                >
+                  Remover
+                </Button>
+              </div>
+            </div>
             <div class="grid gap-2">
               <Label class="ml-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">Nome Completo</Label>
               <div class="relative">
@@ -212,6 +274,18 @@ onMounted(fetchInvitationStatus)
                   <Input v-model="patientData.cpf" placeholder="000.000.000-00" class="h-14 pl-12 rounded-2xl border-slate-100 bg-white shadow-sm focus:ring-slate-900" />
                 </div>
               </div>
+            </div>
+
+            <div class="flex items-start gap-3 mt-2 p-4 rounded-2xl bg-slate-50 border border-slate-100/60">
+              <input
+                type="checkbox"
+                id="consent"
+                v-model="patientData.lgpd_consent"
+                class="mt-0.5 w-5 h-5 rounded-lg border-slate-200 text-slate-900 focus:ring-slate-900 transition-all cursor-pointer"
+              />
+              <label for="consent" class="text-xs font-medium text-slate-600 leading-relaxed cursor-pointer select-none">
+                Autorizo o tratamento dos meus dados pessoais para fins de cadastro e atendimento psicológico, conforme a LGPD.
+              </label>
             </div>
 
             <Button type="submit" :disabled="isSubmitting" class="w-full h-16 rounded-full bg-slate-900 text-lg font-bold shadow-xl hover:scale-[1.02] active:scale-[0.98] transition-all mt-6">

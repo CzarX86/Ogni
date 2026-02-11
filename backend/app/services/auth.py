@@ -4,6 +4,7 @@ from firebase_admin import auth
 from app.services.firebase import firebase_service # Initialized firebase_admin
 
 import os
+from typing import List, Optional
 
 # Security: List of owner emails that can access "God Mode"
 OWNER_EMAILS = ["julio.cezar777@gmail.com", "admin@psicosecretary.com"]
@@ -16,7 +17,9 @@ async def get_current_user(res: HTTPAuthorizationCredentials = Security(security
     The 'uid' in the token corresponds to the Psychologist.id (tenant_id).
     Bypasses token verification if running in emulator mode.
     """
-    if os.getenv("FIRESTORE_EMULATOR_HOST") or os.getenv("MOCK_AUTH"):
+    env = os.getenv("ENV", "").lower()
+    allow_insecure = os.getenv("ALLOW_INSECURE_AUTH") == "1"
+    if (os.getenv("FIRESTORE_EMULATOR_HOST") or os.getenv("MOCK_AUTH")) and (env != "production" or allow_insecure):
         # Local development bypass
         if not res:
             return {"uid": "local-dev-user", "email": "julio.cezar777@gmail.com"}
@@ -36,8 +39,16 @@ async def get_current_user(res: HTTPAuthorizationCredentials = Security(security
     token = res.credentials
     try:
         decoded_token = auth.verify_id_token(token)
+        require_verified_email = os.getenv("REQUIRE_VERIFIED_EMAIL", "1") != "0"
+        if require_verified_email and decoded_token.get("email") and not decoded_token.get("email_verified", False):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Email not verified. Please verify your email before continuing.",
+            )
         return decoded_token
     except Exception as e:
+        if isinstance(e, HTTPException):
+            raise e
         # Final fallback for emulator or mock auth if verification fails
         if os.getenv("FIRESTORE_EMULATOR_HOST") or os.getenv("MOCK_AUTH"):
             return {"uid": "local-dev-user", "email": "julio.cezar777@gmail.com"}
@@ -61,3 +72,136 @@ async def is_owner(user = Security(get_current_user)) -> bool:
     """
     email = user.get("email", "").lower()
     return email in [e.lower() for e in OWNER_EMAILS]
+
+
+def _normalized_owner_emails() -> List[str]:
+    return [email.lower() for email in OWNER_EMAILS]
+
+
+def _normalize_roles(raw_roles: object) -> List[str]:
+    if raw_roles is None:
+        return []
+    if isinstance(raw_roles, str):
+        values = [raw_roles]
+    elif isinstance(raw_roles, list):
+        values = raw_roles
+    else:
+        values = []
+
+    normalized: List[str] = []
+    for role in values:
+        if not isinstance(role, str):
+            continue
+        value = role.strip().lower()
+        if value and value not in normalized:
+            normalized.append(value)
+    return normalized
+
+
+def get_roles_for_user(user: dict, owner: Optional[bool] = None) -> List[str]:
+    """
+    Returns normalized role list using custom claims + owner fallback.
+
+    Supported custom claims:
+    - role: "accountant"
+    - roles: ["accountant", ...]
+    """
+    is_user_owner = owner
+    if is_user_owner is None:
+        is_user_owner = user.get("email", "").lower() in _normalized_owner_emails()
+
+    roles = _normalize_roles(user.get("roles"))
+    roles += _normalize_roles(user.get("role"))
+
+    if is_user_owner and "owner" not in roles:
+        roles.insert(0, "owner")
+
+    if not roles:
+        roles = ["psychologist"]
+
+    deduped: List[str] = []
+    for role in roles:
+        if role not in deduped:
+            deduped.append(role)
+    return deduped
+
+
+def get_accountant_psychologist_ids(user: dict) -> List[str]:
+    """
+    Returns which psychologist tenants an accountant can access.
+
+    Supported custom claims:
+    - psychologist_id: "uid-1"
+    - psychologist_ids: ["uid-1", "uid-2"]
+    - tenant_id: "uid-1" (legacy fallback)
+    """
+    targets: List[str] = []
+
+    single = user.get("psychologist_id")
+    if isinstance(single, str) and single.strip():
+        targets.append(single.strip())
+
+    many = user.get("psychologist_ids")
+    if isinstance(many, list):
+        for value in many:
+            if isinstance(value, str) and value.strip():
+                targets.append(value.strip())
+
+    tenant_fallback = user.get("tenant_id")
+    if isinstance(tenant_fallback, str) and tenant_fallback.strip():
+        targets.append(tenant_fallback.strip())
+
+    deduped: List[str] = []
+    for target in targets:
+        if target not in deduped:
+            deduped.append(target)
+    return deduped
+
+
+def resolve_finance_scope_for_user(user: dict, target_psychologist_id: Optional[str] = None) -> str:
+    """
+    Resolves which psychologist_id should be used for finance access.
+
+    - Owner can inspect own tenant or an explicit target.
+    - Accountant must be constrained to psychologist_id(s) from custom claims.
+    - Psychologist can only access their own uid.
+    """
+    normalized_target = target_psychologist_id.strip() if isinstance(target_psychologist_id, str) and target_psychologist_id.strip() else None
+    email = user.get("email", "").lower()
+    uid = user.get("uid")
+
+    if not uid:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuário inválido.")
+
+    owner = email in _normalized_owner_emails()
+    roles = get_roles_for_user(user, owner=owner)
+
+    if owner:
+        return normalized_target or uid
+
+    if "accountant" in roles:
+        allowed_targets = get_accountant_psychologist_ids(user)
+        if not allowed_targets:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Conta de contador sem vínculo financeiro com psicólogo."
+            )
+        if normalized_target and normalized_target not in allowed_targets:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Sem permissão para acessar os dados financeiros deste psicólogo."
+            )
+        return normalized_target or allowed_targets[0]
+
+    if normalized_target and normalized_target != uid:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Sem permissão para acessar dados financeiros de outro psicólogo."
+        )
+
+    return uid
+
+
+async def is_accountant(user = Security(get_current_user)) -> bool:
+    roles = get_roles_for_user(user)
+    return "accountant" in roles

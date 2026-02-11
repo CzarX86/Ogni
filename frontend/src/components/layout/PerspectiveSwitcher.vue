@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { usePerspective, type Perspective } from '@/composables/usePerspective'
-import { Shield, User, Users, ChevronUp } from 'lucide-vue-next'
+import { Shield, User, Users, ChevronUp, FileBarChart2 } from 'lucide-vue-next'
 import { ref } from 'vue'
 
 const { perspective, isActualOwner } = usePerspective()
@@ -12,9 +12,10 @@ const setPerspective = (p: Perspective) => {
 }
 
 const perspectives: { id: Perspective, label: string, icon: any, color: string }[] = [
-  { id: 'owner', label: 'Admin/Dono', icon: Shield, color: 'bg-indigo-500' },
+  { id: 'owner', label: 'Admin/Dono', icon: Shield, color: 'bg-slate-700' },
   { id: 'psychologist', label: 'Psicólogo', icon: User, color: 'bg-emerald-500' },
-  { id: 'patient', label: 'Paciente', icon: Users, color: 'bg-blue-500' }
+  { id: 'accountant', label: 'Contador', icon: FileBarChart2, color: 'bg-blue-600' },
+  { id: 'patient', label: 'Paciente', icon: Users, color: 'bg-emerald-300' }
 ]
 </script>
 
@@ -56,7 +57,7 @@ const perspectives: { id: Perspective, label: string, icon: any, color: string }
           isOpen ? 'bg-slate-900/80 scale-105' : 'bg-slate-900/40 hover:bg-slate-900/60'
         ]"
       >
-        <div class="absolute inset-0 bg-gradient-to-r from-indigo-500/20 via-emerald-500/20 to-blue-500/20 opacity-0 group-hover:opacity-100 transition-opacity duration-1000"></div>
+        <div class="absolute inset-0 bg-gradient-to-r from-slate-700/20 via-emerald-500/20 to-emerald-300/20 opacity-0 group-hover:opacity-100 transition-opacity duration-1000"></div>
         
         <div class="flex items-center gap-2 relative z-10">
           <div class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></div>

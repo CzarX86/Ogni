@@ -1,16 +1,189 @@
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Security
 from app.services.firebase import firebase_service
-from app.services.auth import get_psychologist_id
+from app.services.auth import get_psychologist_id, get_current_user, resolve_finance_scope_for_user, get_roles_for_user
 from app.models.schemas import (
     FinancialRecord, RecurringExpense, Patient, Appointment, 
-    FinancialRecordType, RecurringExpenseType,
+    FinancialRecordType, RecurringExpenseType, AppointmentStatus,
     RecurringExpenseCreate, FinancialRecordCreate, PatientBalance
 )
 from typing import List, Dict, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from pydantic import BaseModel
 import calendar
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 router = APIRouter(prefix="/finance", tags=["finance"])
+
+
+def _validate_period(month: int, year: int):
+    if month < 1 or month > 12:
+        raise HTTPException(status_code=400, detail="Mês inválido. Use valores entre 1 e 12.")
+    if year < 2000 or year > 2100:
+        raise HTTPException(status_code=400, detail="Ano inválido.")
+
+
+def _period_bounds(month: int, year: int) -> tuple[datetime, datetime]:
+    _, last_day = calendar.monthrange(year, month)
+    start_date = datetime(year, month, 1)
+    end_date = datetime(year, month, last_day, 23, 59, 59)
+    return start_date, end_date
+
+
+def _coerce_datetime(value: object) -> Optional[datetime]:
+    if isinstance(value, datetime):
+        if value.tzinfo is not None:
+            return value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is not None:
+                return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+            return parsed
+        except Exception:
+            return None
+    return None
+
+
+def _sanitize_description(record: FinancialRecord) -> str:
+    text = (record.description or "").strip()
+    if not text:
+        return "Lançamento financeiro"
+
+    if record.type == FinancialRecordType.REVENUE and record.patient_id:
+        return "Receita de atendimento"
+
+    # Avoid leaking patient names from free-text descriptions.
+    lowered = text.lower()
+    if "paciente" in lowered or "sessão" in lowered or "sessao" in lowered:
+        return "Lançamento de atendimento"
+    return text[:120]
+
+
+def _build_accountant_entries(records: List[FinancialRecord]) -> List[Dict]:
+    alias_map: Dict[str, str] = {}
+    entries: List[Dict] = []
+
+    for record in sorted(records, key=lambda r: _coerce_datetime(r.date) or datetime.min, reverse=True):
+        record_date = _coerce_datetime(record.date)
+        if not record_date:
+            continue
+
+        counterparty_ref: Optional[str] = None
+        if record.patient_id:
+            if record.patient_id not in alias_map:
+                alias_map[record.patient_id] = f"PAC-{len(alias_map) + 1:04d}"
+            counterparty_ref = alias_map[record.patient_id]
+
+        entries.append({
+            "id": record.id,
+            "date": record_date.date().isoformat(),
+            "type": record.type,
+            "amount": float(record.amount or 0.0),
+            "description": _sanitize_description(record),
+            "counterparty_ref": counterparty_ref,
+        })
+
+    return entries
+
+
+def _list_fiscal_documents(psychologist_id: str, start_date: datetime, end_date: datetime) -> List[Dict]:
+    docs = firebase_service.db.collection("fiscal_documents").where(
+        filter=FieldFilter("psychologist_id", "==", psychologist_id)
+    ).stream()
+
+    results: List[Dict] = []
+    for doc in docs:
+        data = doc.to_dict() or {}
+        issued_at = _coerce_datetime(data.get("issued_at") or data.get("created_at") or data.get("updated_at"))
+        if issued_at and not (start_date <= issued_at <= end_date):
+            continue
+
+        results.append({
+            "id": data.get("id") or doc.id,
+            "type": data.get("type") or "nf",
+            "number": data.get("number"),
+            "issued_at": issued_at.isoformat() if issued_at else None,
+            "status": data.get("status") or "available",
+            "amount": float(data.get("amount") or 0.0),
+            "url": data.get("url"),
+        })
+
+    return sorted(results, key=lambda d: d.get("issued_at") or "", reverse=True)
+
+
+def _calculate_pending_receivables(psychologist_id: str, start_date: datetime, end_date: datetime) -> Dict:
+    app_filters = [
+        ("psychologist_id", "==", psychologist_id),
+        ("start_time", ">=", start_date),
+        ("start_time", "<=", end_date),
+    ]
+    appointments = firebase_service.list("appointments", Appointment, filters=app_filters)
+
+    pending = []
+    for app in appointments:
+        status = (app.status or "").lower()
+        if status in {AppointmentStatus.PAID, AppointmentStatus.CANCELED}:
+            continue
+        pending.append(app)
+
+    return {
+        "count": len(pending),
+        "amount": sum(float(app.amount or 0.0) for app in pending),
+    }
+
+
+def _build_accountant_payload(psychologist_id: str, month: int, year: int) -> Dict:
+    start_date, end_date = _period_bounds(month, year)
+    filters = [
+        ("psychologist_id", "==", psychologist_id),
+        ("date", ">=", start_date),
+        ("date", "<=", end_date),
+    ]
+    records = firebase_service.list("financial_records", FinancialRecord, filters=filters)
+    entries = _build_accountant_entries(records)
+    total_revenue = sum(r.amount for r in records if r.type == FinancialRecordType.REVENUE)
+    total_expense = sum(r.amount for r in records if r.type == FinancialRecordType.EXPENSE)
+    pending_receivables = _calculate_pending_receivables(psychologist_id, start_date, end_date)
+    documents = _list_fiscal_documents(psychologist_id, start_date, end_date)
+    counterparties = len({entry["counterparty_ref"] for entry in entries if entry["counterparty_ref"]})
+
+    closure_id = f"{psychologist_id}_{year}_{month:02d}"
+    closure_doc = firebase_service.db.collection("finance_month_closures").document(closure_id).get()
+    closure_data = closure_doc.to_dict() if closure_doc.exists else None
+    closed_at_value = _coerce_datetime(closure_data.get("closed_at")) if closure_data else None
+
+    return {
+        "scope": {
+            "psychologist_id": psychologist_id,
+            "month": month,
+            "year": year,
+        },
+        "totals": {
+            "revenue": float(total_revenue),
+            "expense": float(total_expense),
+            "balance": float(total_revenue - total_expense),
+        },
+        "kpis": {
+            "entries": len(entries),
+            "documents": len(documents),
+            "counterparties": counterparties,
+        },
+        "pending_receivables": pending_receivables,
+        "entries": entries,
+        "documents": documents,
+        "month_close": {
+            "is_closed": bool(closure_data),
+            "closed_at": closed_at_value.isoformat() if closed_at_value else None,
+            "closed_by": closure_data.get("closed_by") if closure_data else None,
+        },
+    }
+
+
+class AccountantMonthClosePayload(BaseModel):
+    month: int
+    year: int
+    psychologist_id: Optional[str] = None
 
 @router.get("/dashboard")
 async def get_dashboard(psychologist_id: str = Depends(get_psychologist_id)):
@@ -149,7 +322,7 @@ async def create_record(record_in: FinancialRecordCreate, psychologist_id: str =
     if record_in.appointment_id:
         appointment = firebase_service.get("appointments", record_in.appointment_id, Appointment)
         if appointment and appointment.psychologist_id == psychologist_id:
-            appointment.status = "pago"
+            appointment.status = AppointmentStatus.PAID
             appointment.payment_confirmed = True
             firebase_service.update("appointments", record_in.appointment_id, appointment, user_id=psychologist_id)
             
@@ -205,6 +378,105 @@ async def export_accountant(month: int, year: int, psychologist_id: str = Depend
     }
     
     return summary
+
+
+@router.get("/accountant/dashboard")
+async def get_accountant_dashboard(
+    month: Optional[int] = None,
+    year: Optional[int] = None,
+    psychologist_id: Optional[str] = None,
+    user: Dict = Security(get_current_user),
+):
+    roles = get_roles_for_user(user)
+    if "accountant" not in roles and "owner" not in roles:
+        raise HTTPException(status_code=403, detail="Acesso permitido apenas para contador ou admin.")
+
+    now = datetime.utcnow()
+    selected_month = month or now.month
+    selected_year = year or now.year
+    _validate_period(selected_month, selected_year)
+
+    scope_psychologist_id = resolve_finance_scope_for_user(user, psychologist_id)
+    data = _build_accountant_payload(scope_psychologist_id, selected_month, selected_year)
+    return data
+
+
+@router.get("/accountant/export")
+async def export_accountant_report(
+    month: Optional[int] = None,
+    year: Optional[int] = None,
+    psychologist_id: Optional[str] = None,
+    user: Dict = Security(get_current_user),
+):
+    roles = get_roles_for_user(user)
+    if "accountant" not in roles and "owner" not in roles:
+        raise HTTPException(status_code=403, detail="Acesso permitido apenas para contador ou admin.")
+
+    now = datetime.utcnow()
+    selected_month = month or now.month
+    selected_year = year or now.year
+    _validate_period(selected_month, selected_year)
+
+    scope_psychologist_id = resolve_finance_scope_for_user(user, psychologist_id)
+    report = _build_accountant_payload(scope_psychologist_id, selected_month, selected_year)
+    report["generated_at"] = datetime.utcnow().isoformat()
+    report["report_type"] = "monthly_accountant_report"
+    return report
+
+
+@router.post("/accountant/routines/close-month")
+async def run_accountant_close_month(
+    payload: AccountantMonthClosePayload,
+    user: Dict = Security(get_current_user),
+):
+    roles = get_roles_for_user(user)
+    if "accountant" not in roles and "owner" not in roles:
+        raise HTTPException(status_code=403, detail="Acesso permitido apenas para contador ou admin.")
+
+    _validate_period(payload.month, payload.year)
+    scope_psychologist_id = resolve_finance_scope_for_user(user, payload.psychologist_id)
+    report = _build_accountant_payload(scope_psychologist_id, payload.month, payload.year)
+
+    closure_id = f"{scope_psychologist_id}_{payload.year}_{payload.month:02d}"
+    closure_data = {
+        "id": closure_id,
+        "psychologist_id": scope_psychologist_id,
+        "month": payload.month,
+        "year": payload.year,
+        "closed_at": datetime.utcnow(),
+        "closed_by": user.get("uid"),
+        "totals": report["totals"],
+        "pending_receivables": report["pending_receivables"],
+        "created_at": datetime.utcnow(),
+        "updated_at": datetime.utcnow(),
+    }
+    firebase_service.db.collection("finance_month_closures").document(closure_id).set(closure_data, merge=True)
+
+    return {
+        "message": "Fechamento mensal executado com sucesso.",
+        "closure_id": closure_id,
+        "checklist": [
+            {
+                "id": "reconcile_entries",
+                "label": "Conferir lançamentos do período",
+                "done": report["kpis"]["entries"] > 0,
+            },
+            {
+                "id": "review_pending_receivables",
+                "label": "Revisar pendências de recebimento",
+                "done": report["pending_receivables"]["count"] == 0,
+            },
+            {
+                "id": "issue_fiscal_documents",
+                "label": "Validar documentos fiscais do mês",
+                "done": report["kpis"]["documents"] > 0,
+            },
+        ],
+        "summary": {
+            "totals": report["totals"],
+            "pending_receivables": report["pending_receivables"],
+        },
+    }
 
 @router.get("/patient-statement/{patient_id}")
 async def get_patient_statement(patient_id: str, psychologist_id: str = Depends(get_psychologist_id)):

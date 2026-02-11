@@ -35,7 +35,7 @@ class MemoryTools:
             texts = [p.get("text") if isinstance(p, dict) else p for p in preferences]
             if preference not in texts:
                 preferences.append(pref_obj)
-                self.doc_ref.set({"preferences": preferences}, merge=True)
+                firebase_service.update("tenant_preferences", self.tenant_id, {"preferences": preferences}, user_id=self.tenant_id)
                 return f"Entendido! Salvei em minha memória (aguardando sua curadoria): '{preference}'"
             else:
                 return "Eu já me lembrava disso, mas obrigado por reforçar!"
@@ -53,7 +53,9 @@ class MemoryTools:
                 prefs = doc.to_dict().get("preferences", [])
                 if not prefs:
                     return "Não tenho preferências salvas para este consultório ainda."
-                return "Aqui estão as preferências que você me pediu para lembrar:\n- " + "\n- ".join(prefs)
+                # Normalize stored preferences to strings
+                texts = [p.get("text") if isinstance(p, dict) else str(p) for p in prefs]
+                return "Aqui estão as preferências que você me pediu para lembrar:\n- " + "\n- ".join(texts)
             return "Não tenho preferências salvas para este consultório ainda."
         except Exception as e:
             return f"Erro ao recuperar preferências: {str(e)}"
@@ -72,7 +74,7 @@ class MemoryTools:
                 preferences = doc.to_dict().get("preferences", [])
                 if 0 <= preference_index < len(preferences):
                     removed = preferences.pop(preference_index)
-                    self.doc_ref.set({"preferences": preferences}, merge=True)
+                    firebase_service.update("tenant_preferences", self.tenant_id, {"preferences": preferences}, user_id=self.tenant_id)
                     return f"Removi '{removed}' da minha memória."
                 return "Índice inválido."
             return "Nenhuma preferência encontrada."
@@ -93,7 +95,7 @@ class MemoryTools:
                 if 0 <= preference_index < len(preferences):
                     old_value = preferences[preference_index]
                     preferences[preference_index] = new_value
-                    self.doc_ref.set({"preferences": preferences}, merge=True)
+                    firebase_service.update("tenant_preferences", self.tenant_id, {"preferences": preferences}, user_id=self.tenant_id)
                     return f"Preferência atualizada de '{old_value}' para '{new_value}'."
                 return "Índice inválido."
             return "Nenhuma preferência encontrada."

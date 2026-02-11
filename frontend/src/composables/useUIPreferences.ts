@@ -2,37 +2,53 @@ import { ref, watch } from 'vue'
 import { api } from '../services/api'
 import { useDebounceFn } from '@vueuse/core'
 
+type UIDensity = 'compact' | 'comfortable' | 'spacious'
+
 interface UIPreferences {
-  enableParticles: boolean
-  enableDepthEffect: boolean
   themeMode: string
-  orbStyle: 'liquid' | 'rorschach' | 'ferrofluid'
+  orbStyle: 'liquid' | 'rorschach'
   orbPosition: 'navbar' | 'bottom-right'
+  density: UIDensity
   sidebarCollapsed: boolean
-  enableScreensaver: boolean
-  screensaverTimeout: number
   preferredPerspective?: string
 }
 
 const STORAGE_KEY = 'psicosecretary-settings-v5'
 
 const getDefaults = (): UIPreferences => ({
-  enableParticles: true,
-  enableDepthEffect: true,
   themeMode: 'soft-modern',
   orbStyle: 'liquid',
   orbPosition: 'navbar',
+  density: 'comfortable',
   sidebarCollapsed: false,
-  enableScreensaver: true,
-  screensaverTimeout: 60, // seconds
   preferredPerspective: 'psychologist'
 })
+
+const normalizeDensity = (value: any): UIDensity => {
+  if (value === 'compact') return 'compact'
+  if (value === 'spacious') return 'spacious'
+  return 'comfortable'
+}
+
+const normalizePreferences = (prefs: any): UIPreferences => {
+  const defaults = getDefaults()
+  const orbStyle = prefs?.orbStyle === 'rorschach' ? 'rorschach' : 'liquid'
+  const orbPosition = prefs?.orbPosition === 'bottom-right' ? 'bottom-right' : 'navbar'
+  return {
+    themeMode: prefs?.themeMode || defaults.themeMode,
+    orbStyle,
+    orbPosition,
+    density: normalizeDensity(prefs?.density),
+    sidebarCollapsed: Boolean(prefs?.sidebarCollapsed),
+    preferredPerspective: prefs?.preferredPerspective || defaults.preferredPerspective
+  }
+}
 
 const loadFromStorage = (): UIPreferences => {
   try {
     const stored = localStorage.getItem(STORAGE_KEY)
     if (stored) {
-      return { ...getDefaults(), ...JSON.parse(stored) }
+      return normalizePreferences({ ...getDefaults(), ...JSON.parse(stored) })
     }
   } catch (e) {
     console.error('Failed to load preferences:', e)
@@ -48,8 +64,14 @@ const saveToStorage = (prefs: UIPreferences) => {
   }
 }
 
+const applyDensityToDocument = (density: UIDensity) => {
+  if (typeof document === 'undefined') return
+  document.documentElement.setAttribute('data-ui-density', density)
+}
+
 // Singleton reactive state - initialized once
 const state = ref<UIPreferences>(loadFromStorage())
+applyDensityToDocument(state.value.density)
 // Flag to prevent looping
 const isFetching = ref(false)
 
@@ -60,9 +82,10 @@ const fetchPreferences = async () => {
     const response: any = await api.get('/psychologists/settings')
     if (response?.ui) {
       // Merge with defaults to ensure all fields exist
-      const merged = { ...getDefaults(), ...response.ui }
+      const merged = normalizePreferences({ ...getDefaults(), ...response.ui })
       state.value = merged 
       saveToStorage(merged)
+      applyDensityToDocument(merged.density)
       console.log('[useUIPreferences] Loaded from backend:', merged)
     }
   } catch (error) {
@@ -85,6 +108,7 @@ const saveToBackend = useDebounceFn(async (prefs: UIPreferences) => {
 
 // Auto-save on any change
 watch(state, (newVal) => {
+  applyDensityToDocument(newVal.density)
   saveToStorage(newVal)
   if (!isFetching.value) {
     saveToBackend(newVal)
@@ -92,30 +116,7 @@ watch(state, (newVal) => {
 }, { deep: true })
 
 export const useUIPreferences = () => {
-  // Toggle functions for explicit control
-  const toggleParticles = () => {
-    state.value.enableParticles = !state.value.enableParticles
-    console.log('[useUIPreferences] Particles toggled to:', state.value.enableParticles)
-  }
-
-  const toggleDepthEffect = () => {
-    state.value.enableDepthEffect = !state.value.enableDepthEffect
-    console.log('[useUIPreferences] Depth toggled to:', state.value.enableDepthEffect)
-  }
-
-
-  const setParticles = (val: boolean) => {
-    state.value.enableParticles = val
-    console.log('[useUIPreferences] Particles set to:', val)
-  }
-
-  const setDepthEffect = (val: boolean) => {
-    state.value.enableDepthEffect = val
-    console.log('[useUIPreferences] Depth set to:', val)
-  }
-
-
-  const setOrbStyle = (val: 'liquid' | 'rorschach' | 'ferrofluid') => {
+  const setOrbStyle = (val: 'liquid' | 'rorschach') => {
     state.value.orbStyle = val
     console.log('[useUIPreferences] Orb style set to:', val)
   }
@@ -125,24 +126,16 @@ export const useUIPreferences = () => {
     console.log('[useUIPreferences] Orb position set to:', val)
   }
 
-  const setScreensaverEnabled = (val: boolean) => {
-    state.value.enableScreensaver = val
-  }
-
-  const setScreensaverTimeout = (val: number) => {
-    state.value.screensaverTimeout = val
+  const setDensity = (val: UIDensity) => {
+    state.value.density = val
+    console.log('[useUIPreferences] Density set to:', val)
   }
 
   return {
     preferences: state,
-    toggleParticles,
-    toggleDepthEffect,
-    setParticles,
-    setDepthEffect,
     setOrbStyle,
     setOrbPosition,
-    setScreensaverEnabled,
-    setScreensaverTimeout,
+    setDensity,
     fetchPreferences
   }
 }

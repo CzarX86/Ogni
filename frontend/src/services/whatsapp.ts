@@ -5,6 +5,7 @@ export interface WhatsappStatus {
         instanceName: string;
         state: string;
     };
+    exists?: boolean;
 }
 
 export interface ConnectResponse {
@@ -12,6 +13,8 @@ export interface ConnectResponse {
     message?: string;
     base64?: string;
     code?: string;
+    pairingCode?: string;
+    raw?: unknown;
 }
 
 export const whatsappService = {

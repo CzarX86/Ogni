@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
-import { api } from '@/services/api'
-import { useUIPreferences } from '@/composables/useUIPreferences'
-import { usePerspective } from '@/composables/usePerspective'
+import { api } from '../services/api'
+import { useUIPreferences } from '../composables/useUIPreferences'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { 
   Plus, 
   Trash2, 
@@ -25,18 +25,15 @@ import {
   Settings as SettingsIcon,
   ShieldCheck,
   MessageSquare,
-  ArrowRight,
-  MousePointer2,
-  FileEdit,
-  Brain
+  User
 } from 'lucide-vue-next'
 import AvailabilityManager from '@/components/agenda/AvailabilityManager.vue'
 import WhatsappSettings from '@/components/integrations/WhatsappSettings.vue'
 import { toast } from '@/components/ui/sonner'
+import { resolveAvatarUrl, avatarInitials, imageFileToAvatarDataUrl } from '@/lib/avatar'
 
 
-const { preferences, setParticles, setDepthEffect, setOrbStyle, setOrbPosition, setScreensaverEnabled, setScreensaverTimeout } = useUIPreferences()
-const { perspective } = usePerspective()
+const { preferences, setOrbStyle, setOrbPosition, setDensity } = useUIPreferences()
 
 // Active tab state
 const activeCategory = ref('atendimento')
@@ -55,30 +52,14 @@ const orbStyle = computed({
   set: (val: any) => setOrbStyle(val)
 })
 
-// Computed properties to safely access the ref values
-const particlesEnabled = computed({
-  get: () => preferences.value.enableParticles,
-  set: (val) => setParticles(val)
-})
-
-const depthEnabled = computed({
-  get: () => preferences.value.enableDepthEffect,
-  set: (val) => setDepthEffect(val)
-})
-
-const screensaverEnabled = computed({
-  get: () => preferences.value.enableScreensaver,
-  set: (val) => setScreensaverEnabled(val)
-})
-
-const screensaverTimeout = computed({
-  get: () => preferences.value.screensaverTimeout,
-  set: (val) => setScreensaverTimeout(val)
-})
-
 const orbPosition = computed({
   get: () => preferences.value.orbPosition,
   set: (val: any) => setOrbPosition(val)
+})
+
+const uiDensity = computed({
+  get: () => preferences.value.density,
+  set: (val: any) => setDensity(val)
 })
 
 
@@ -92,32 +73,37 @@ const settings = ref({
     start: '07:00',
     end: '20:00'
   },
-  cancellation_policy: 'Padrão: 24h de antecedência para cancelamento gratuito.',
-  reminder_rules: [
-    { type: 'whatsapp', timing: 24, unit: 'hours' },
-    { type: 'whatsapp', timing: 1, unit: 'hours' }
-  ],
-  availability: {},
-  ai_ui_permissions: {
-    navigate: false,
-    click: false,
-    fill_form: false
-  }
+  availability: {}
 })
 const isLoading = ref(true)
 const isSaving = ref(false)
 const isDrafting = ref(false)
+const isUploadingAvatar = ref(false)
+const isRefreshingAvatar = ref(false)
+const avatarInput = ref<HTMLInputElement | null>(null)
+
+const profile = ref({
+  name: '',
+  phone: '',
+  crp: '',
+  bio: '',
+  avatar_url: '',
+  avatar_source: '',
+  avatar_custom_url: '',
+  avatar_whatsapp_url: '',
+  avatar_email_url: ''
+})
 
 const startHour = computed(() => {
   const start = settings.value.working_hours?.start
-  if (!start || typeof start !== 'string') return 7
+  if (!start) return 7
   const parts = start.split(':')
   return parseInt(parts[0] || '7')
 })
 
 const endHour = computed(() => {
   const end = settings.value.working_hours?.end
-  if (!end || typeof end !== 'string') return 22
+  if (!end) return 22
   const parts = end.split(':')
   return parseInt(parts[0] || '22')
 })
@@ -134,10 +120,29 @@ const fetchSettings = async () => {
   }
 }
 
+const fetchProfile = async () => {
+  try {
+    const data = await api.get('/psychologists/me')
+    if (data) {
+      profile.value = { ...profile.value, ...data }
+    }
+  } catch (error) {
+    console.error('Failed to fetch profile:', error)
+  }
+}
+
 const handleSave = async () => {
   try {
     isSaving.value = true
-    await api.post('/psychologists/settings', settings.value)
+    await Promise.all([
+      api.post('/psychologists/settings', settings.value),
+      api.post('/psychologists/profile', {
+        name: profile.value.name,
+        phone: profile.value.phone,
+        crp: profile.value.crp,
+        bio: profile.value.bio,
+      }),
+    ])
     toast.success('Configurações salvas com sucesso!')
   } catch (error) {
     console.error('Failed to save settings:', error)
@@ -171,29 +176,67 @@ const generateDraft = async () => {
   }
 }
 
-const resetOnboarding = async () => {
-  if (!confirm('Deseja realmente reiniciar o setup inicial? Você será redirecionado para o onboarding.')) return
+const profileAvatar = computed(() => resolveAvatarUrl(profile.value))
+const profileInitials = computed(() => avatarInitials(profile.value.name))
+
+const openAvatarPicker = () => {
+  avatarInput.value?.click()
+}
+
+const onAvatarSelected = async (event: Event) => {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0]
+  if (!file) return
 
   try {
-    await api.post('/psychologists/profile', { setup_completed: false })
-    toast.success('Reiniciando onboarding...')
-    // Force a hard reload to the onboarding page to ensure clean state
-    window.location.href = '/onboarding'
-  } catch (error) {
-    console.error('Failed to reset onboarding:', error)
-    toast.error('Erro ao resetar onboarding. Tente novamente.')
+    isUploadingAvatar.value = true
+    const dataUrl = await imageFileToAvatarDataUrl(file, { maxSize: 512, quality: 0.82 })
+    await api.post('/psychologists/profile', { avatar_custom_url: dataUrl })
+    profile.value.avatar_custom_url = dataUrl
+    profile.value.avatar_url = dataUrl
+    profile.value.avatar_source = 'manual'
+    toast.success('Foto de perfil atualizada.')
+  } catch (error: any) {
+    console.error('Failed to upload profile avatar:', error)
+    toast.error(error?.message || 'Não foi possível atualizar a foto de perfil.')
+  } finally {
+    isUploadingAvatar.value = false
+    if (target) target.value = ''
   }
 }
 
-const addReminder = () => {
-  settings.value.reminder_rules.push({ type: 'whatsapp', timing: 24, unit: 'hours' })
+const refreshAutomaticAvatar = async () => {
+  try {
+    isRefreshingAvatar.value = true
+    const refreshed = await api.post('/psychologists/me/avatar/refresh', {})
+    profile.value = { ...profile.value, ...refreshed }
+    toast.success('Avatar automático atualizado.')
+  } catch (error) {
+    console.error('Failed to refresh profile avatar:', error)
+    toast.error('Não foi possível atualizar o avatar automático.')
+  } finally {
+    isRefreshingAvatar.value = false
+  }
 }
 
-const removeReminder = (index: number) => {
-  settings.value.reminder_rules.splice(index, 1)
+const clearManualAvatar = async () => {
+  try {
+    isRefreshingAvatar.value = true
+    await api.post('/psychologists/profile', { avatar_custom_url: null })
+    const refreshed = await api.post('/psychologists/me/avatar/refresh', {})
+    profile.value = { ...profile.value, ...refreshed }
+    toast.success('Foto manual removida.')
+  } catch (error) {
+    console.error('Failed to clear profile custom avatar:', error)
+    toast.error('Não foi possível remover a foto manual.')
+  } finally {
+    isRefreshingAvatar.value = false
+  }
 }
 
-onMounted(fetchSettings)
+onMounted(async () => {
+  await Promise.all([fetchSettings(), fetchProfile()])
+})
 </script>
 
 <template>
@@ -251,6 +294,71 @@ onMounted(fetchSettings)
 
       <!-- Content Area -->
       <main class="flex-1 w-full min-h-[500px] animate-fade-in-up delay-100">
+        <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden mb-6">
+          <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-50/30">
+            <div class="flex items-center gap-4">
+              <div class="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center">
+                <User class="w-6 h-6" />
+              </div>
+              <div>
+                <CardTitle class="text-xl font-bold text-slate-800">Perfil do Psicólogo</CardTitle>
+                <CardDescription class="text-slate-500">Defina sua identificação e imagem de perfil.</CardDescription>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent class="p-8">
+            <div class="flex flex-col lg:flex-row gap-8">
+              <div class="flex items-center gap-4">
+                <Avatar class="w-20 h-20 rounded-[1.5rem] shadow-md">
+                  <AvatarImage :src="profileAvatar" />
+                  <AvatarFallback class="bg-slate-900 text-white text-xl font-bold">{{ profileInitials }}</AvatarFallback>
+                </Avatar>
+                <div>
+                  <p class="text-sm font-bold text-slate-800">{{ profile.name || 'Seu perfil' }}</p>
+                  <p class="text-[11px] text-slate-500">Origem do avatar: {{ profile.avatar_source || 'none' }}</p>
+                </div>
+              </div>
+              <div class="flex flex-wrap gap-2 lg:ml-auto">
+                <input ref="avatarInput" type="file" accept="image/*" class="hidden" @change="onAvatarSelected" />
+                <Button type="button" variant="outline" class="rounded-full" :disabled="isUploadingAvatar" @click="openAvatarPicker">
+                  {{ isUploadingAvatar ? 'Enviando...' : 'Enviar Foto Manual' }}
+                </Button>
+                <Button type="button" variant="outline" class="rounded-full" :disabled="isRefreshingAvatar" @click="refreshAutomaticAvatar">
+                  {{ isRefreshingAvatar ? 'Atualizando...' : 'Reprocessar Automático' }}
+                </Button>
+                <Button
+                  v-if="profile.avatar_custom_url"
+                  type="button"
+                  variant="outline"
+                  class="rounded-full text-rose-600 border-rose-200 hover:bg-rose-50"
+                  :disabled="isRefreshingAvatar"
+                  @click="clearManualAvatar"
+                >
+                  Remover Manual
+                </Button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-8">
+              <div class="grid gap-2">
+                <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Nome Completo</Label>
+                <Input v-model="profile.name" class="rounded-2xl bg-white/60 border border-slate-100 h-12 shadow-sm" />
+              </div>
+              <div class="grid gap-2">
+                <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">WhatsApp</Label>
+                <Input v-model="profile.phone" placeholder="(11) 99999-9999" class="rounded-2xl bg-white/60 border border-slate-100 h-12 shadow-sm" />
+              </div>
+              <div class="grid gap-2">
+                <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">CRP</Label>
+                <Input v-model="profile.crp" class="rounded-2xl bg-white/60 border border-slate-100 h-12 shadow-sm" />
+              </div>
+              <div class="grid gap-2 md:col-span-2">
+                <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Bio</Label>
+                <Textarea v-model="profile.bio" class="rounded-2xl bg-white/60 border border-slate-100 min-h-[80px] shadow-sm" />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
         
         <!-- ATENDIMENTO -->
         <div v-if="activeCategory === 'atendimento'" class="space-y-6">
@@ -309,156 +417,17 @@ onMounted(fetchSettings)
               </div>
             </CardContent>
           </Card>
-
-          <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden flex flex-col hover:shadow-md transition-all duration-500">
-            <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-50/30">
-              <div class="flex items-center gap-4">
-                <div class="w-12 h-12 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center">
-                  <ShieldCheck class="w-6 h-6" />
-                </div>
-                <div>
-                  <CardTitle class="text-xl font-bold text-slate-800">Política de Cancelamento</CardTitle>
-                  <CardDescription class="text-slate-500">Defina as regras para cancelamentos e faltas.</CardDescription>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent class="p-8">
-              <div class="grid gap-3">
-                <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Texto da Política</Label>
-                <Textarea v-model="settings.cancellation_policy" class="min-h-[100px] rounded-2xl bg-white/60 border border-slate-100 p-4 focus:ring-slate-400" placeholder="Ex: Cancelamentos com menos de 24h serão cobrados..." />
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden flex flex-col hover:shadow-md transition-all duration-500">
-            <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-50/30">
-              <div class="flex items-center gap-4">
-                <div class="w-12 h-12 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center">
-                  <Bot class="w-6 h-6" />
-                </div>
-                <div>
-                  <CardTitle class="text-xl font-bold text-slate-800">Lembretes Automáticos</CardTitle>
-                  <CardDescription class="text-slate-500">Configure quando enviar avisos aos pacientes.</CardDescription>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent class="p-8 space-y-4">
-              <div v-for="(rule, idx) in settings.reminder_rules" :key="idx" class="flex items-center gap-4 animate-fade-in-up">
-                <div class="flex-1 grid grid-cols-2 gap-3">
-                  <div class="flex items-center gap-2 bg-white/60 border border-slate-100 rounded-2xl px-4 h-12">
-                    <span class="text-xs font-bold text-slate-400">ENVIAR</span>
-                    <Input type="number" v-model.number="rule.timing" class="border-none bg-transparent h-8 w-16 text-center focus-visible:ring-0 font-bold" />
-                    <Select v-model="rule.unit">
-                      <SelectTrigger class="border-none bg-transparent h-8 w-24 focus:ring-0 font-bold text-xs uppercase">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="hours">Horas</SelectItem>
-                        <SelectItem value="days">Dias</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div class="flex items-center bg-slate-100/50 rounded-2xl px-4 h-12 text-[10px] font-bold text-slate-500 uppercase tracking-widest">
-                    Via WhatsApp
-                  </div>
-                </div>
-                <Button variant="ghost" size="icon" class="text-slate-300 hover:text-red-500" @click="removeReminder(idx)">
-                  <Trash2 class="w-4 h-4" />
-                </Button>
-              </div>
-              <Button variant="outline" class="w-full rounded-2xl border-dashed border-slate-200 text-slate-400 hover:text-slate-600 hover:border-slate-400 h-12" @click="addReminder">
-                <Plus class="w-4 h-4 mr-2" />
-                Adicionar Lembrete
-              </Button>
-            </CardContent>
-          </Card>
         </div>
 
         <!-- INTERFACE -->
-        <div v-if="activeCategory === 'interface'" class="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden flex flex-col hover:shadow-md transition-all duration-500">
-            <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-50/30">
-              <div class="w-12 h-12 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center mb-4">
-                <Palette class="w-6 h-6" />
-              </div>
-              <CardTitle class="text-xl font-bold text-slate-800">Efeitos Visuais & Screensaver</CardTitle>
-              <CardDescription class="text-slate-500">Personalize a fidelidade e comportamento.</CardDescription>
-            </CardHeader>
-            <CardContent class="flex flex-col gap-4 pt-8 h-full">
-              <label class="group flex items-center justify-between p-5 rounded-[2rem] bg-white/60 border border-slate-100 shadow-sm cursor-pointer hover:bg-white transition-all">
-                <div class="flex flex-col gap-1">
-                  <span class="font-bold text-slate-700 text-sm group-hover:text-slate-900 transition-colors">Magnetic Ferrofluid</span>
-                  <span class="text-xs text-slate-400 leading-none">Efeito de partículas ao fundo</span>
-                </div>
-                <div class="relative">
-                  <input type="checkbox" v-model="particlesEnabled" class="sr-only peer" />
-                  <div class="w-12 h-7 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[4px] after:start-[4px] after:bg-white after:rounded-full after:h-[20px] after:w-[20px] after:transition-all peer-checked:bg-slate-900"></div>
-                </div>
-              </label>
-
-              <label class="group flex items-center justify-between p-5 rounded-[2rem] bg-white/60 border border-slate-100 shadow-sm cursor-pointer hover:bg-white transition-all">
-                <div class="flex flex-col gap-1">
-                  <span class="font-bold text-slate-700 text-sm group-hover:text-slate-900 transition-colors">Profundidade Interativa</span>
-                  <span class="text-xs text-slate-400 leading-none">Blur e profundidade ao focar</span>
-                </div>
-                <div class="relative">
-                  <input type="checkbox" v-model="depthEnabled" class="sr-only peer" />
-                  <div class="w-12 h-7 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[4px] after:start-[4px] after:bg-white after:rounded-full after:h-[20px] after:w-[20px] after:transition-all peer-checked:bg-slate-900"></div>
-                </div>
-              </label>
-
-              <label class="group flex items-center justify-between p-5 rounded-[2rem] bg-white/60 border border-slate-100 shadow-sm cursor-pointer hover:bg-white transition-all">
-                <div class="flex flex-col gap-1">
-                  <span class="font-bold text-slate-700 text-sm group-hover:text-slate-900 transition-colors">Protetor de Tela (Screensaver)</span>
-                  <span class="text-xs text-slate-400 leading-none">Ativar quando estiver inativo</span>
-                </div>
-                <div class="relative">
-                  <input type="checkbox" v-model="screensaverEnabled" class="sr-only peer" />
-                  <div class="w-12 h-7 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[4px] after:start-[4px] after:bg-white after:rounded-full after:h-[20px] after:w-[20px] after:transition-all peer-checked:bg-slate-900"></div>
-                </div>
-              </label>
-
-              <div v-if="screensaverEnabled" class="flex flex-col gap-3 p-5 rounded-[2rem] bg-slate-50/50 border border-slate-100">
-                <div class="flex justify-between items-center">
-                  <Label class="text-slate-500 font-bold uppercase tracking-widest text-[10px]">Tempo de Espera (segundos)</Label>
-                  <span class="text-xs font-bold text-slate-900 font-ios">{{ screensaverTimeout }}s</span>
-                </div>
-                <div class="flex gap-4 items-center">
-                  <input 
-                    type="range" 
-                    v-model.number="screensaverTimeout" 
-                    min="10" 
-                    max="300" 
-                    step="10" 
-                    class="flex-1 accent-slate-900"
-                  />
-                </div>
-              </div>
-              
-              <div class="mt-auto p-4 rounded-3xl bg-amber-50 border border-amber-100/50 flex gap-3 items-center">
-                <Zap class="w-4 h-4 text-amber-600" />
-                <p class="text-[10px] text-amber-700 font-bold uppercase tracking-wider">Desative em dispositivos mais lentos</p>
-              </div>
-
-              <div class="mt-4 p-4 rounded-3xl bg-slate-900 border border-slate-800 flex flex-col gap-3">
-                <div class="flex items-center gap-2">
-                  <Zap class="w-4 h-4 text-amber-400" />
-                  <span class="text-[10px] text-white font-bold uppercase tracking-wider">Opções de Desenvolvedor</span>
-                </div>
-                <Button @click="resetOnboarding" size="sm" variant="outline" class="w-full rounded-2xl border-slate-700 text-slate-300 hover:bg-white/10 hover:text-white transition-all text-xs h-10">
-                  Reiniciar Setup Inicial (Onboarding)
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-
+        <div v-if="activeCategory === 'interface'" class="grid grid-cols-1 gap-6">
           <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden flex flex-col hover:shadow-md transition-all duration-500">
             <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-100/30">
               <div class="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center mb-4 shadow-lg shadow-slate-900/20">
                 <Bot class="w-6 h-6" />
               </div>
-              <CardTitle class="text-xl font-bold text-slate-800">Assistente Físico</CardTitle>
-              <CardDescription class="text-slate-500">Presença visual da IA.</CardDescription>
+              <CardTitle class="text-xl font-bold text-slate-800">Assistente Visual</CardTitle>
+              <CardDescription class="text-slate-500">Aparência e posição da IA na interface.</CardDescription>
             </CardHeader>
             <CardContent class="flex flex-col gap-6 pt-8">
               <div class="grid gap-3">
@@ -470,7 +439,6 @@ onMounted(fetchSettings)
                   <SelectContent class="rounded-2xl border-slate-200 shadow-xl">
                     <SelectItem value="liquid">Liquid Ink (Orgânico)</SelectItem>
                     <SelectItem value="rorschach">Symmetric Rorschach (Simétrico)</SelectItem>
-                    <SelectItem value="ferrofluid">Inkblot + Ferrofluid (Vibrante)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -486,6 +454,23 @@ onMounted(fetchSettings)
                     <SelectItem value="bottom-right">Canto Inferior Direito</SelectItem>
                   </SelectContent>
                 </Select>
+              </div>
+
+              <div class="grid gap-3">
+                <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Densidade da Interface</Label>
+                <Select v-model="uiDensity">
+                  <SelectTrigger class="rounded-2xl bg-white border-slate-100 h-14 shadow-sm focus:ring-slate-200">
+                    <SelectValue placeholder="Escolha o nível de respiro" />
+                  </SelectTrigger>
+                  <SelectContent class="rounded-2xl border-slate-200 shadow-xl">
+                    <SelectItem value="compact">Compacto (mais informação)</SelectItem>
+                    <SelectItem value="comfortable">Confortável (equilibrado)</SelectItem>
+                    <SelectItem value="spacious">Arejado (mais respiro)</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p class="text-xs text-slate-500 leading-relaxed">
+                  Ajusta globalmente o espaçamento entre elementos, altura dos controles e ritmo visual das telas.
+                </p>
               </div>
             </CardContent>
           </Card>
@@ -533,69 +518,6 @@ onMounted(fetchSettings)
                       </div>
                     </div>
                   </button>
-                </div>
-              </div>
-
-              <!-- AI UI Permissions Section -->
-              <div class="pt-8 border-t border-slate-100">
-                <div class="flex items-center gap-3 mb-6">
-                  <ShieldCheck class="w-6 h-6 text-emerald-600" />
-                  <div>
-                    <h4 class="text-lg font-bold text-slate-800">Privacidade & Autonomia</h4>
-                    <p class="text-sm text-slate-500">Controle o que a IA pode fazer na sua interface (LGPD).</p>
-                  </div>
-                </div>
-
-                <div class="grid gap-4">
-                  <label v-for="perm in [
-                    { id: 'navigate', label: 'Navegação Assistida', desc: 'Permitir que a IA mude de página por você.', icon: ArrowRight },
-                    { id: 'click', label: 'Cliques Automáticos', desc: 'Permitir que a IA clique em botões e filtros.', icon: MousePointer2 },
-                    { id: 'fill_form', label: 'Preenchimento de Formulários', desc: 'Permitir que a IA preencha cadastros e evoluções.', icon: FileEdit }
-                  ]" :key="perm.id" 
-                  class="group flex items-center justify-between p-5 rounded-[2rem] bg-white/60 border border-slate-100 shadow-sm cursor-pointer hover:bg-white transition-all">
-                    <div class="flex items-center gap-4">
-                      <div class="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center text-slate-400 group-hover:text-slate-900 transition-colors">
-                        <component :is="perm.icon" class="w-5 h-5" />
-                      </div>
-                      <div class="flex flex-col">
-                        <span class="font-bold text-slate-700 text-sm group-hover:text-slate-900 transition-colors">{{ perm.label }}</span>
-                        <span class="text-[10px] text-slate-400 leading-none">{{ perm.desc }}</span>
-                      </div>
-                    </div>
-                    <div class="relative">
-                      <input type="checkbox" v-model="settings.ai_ui_permissions[perm.id as keyof typeof settings.ai_ui_permissions]" class="sr-only peer" />
-                      <div class="w-12 h-7 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[4px] after:start-[4px] after:bg-white after:rounded-full after:h-[20px] after:w-[20px] after:transition-all peer-checked:bg-emerald-500"></div>
-                    </div>
-                  </label>
-                </div>
-
-                <div class="mt-6 p-4 rounded-3xl bg-blue-50 border border-blue-100/50 flex gap-3 items-center">
-                  <ShieldCheck class="w-4 h-4 text-blue-600 shrink-0" />
-                  <p class="text-[10px] text-blue-700 font-medium">
-                    Suas preferências de privacidade são salvas criptografadas e nunca compartilhadas para treinamento de modelos públicos.
-                  </p>
-                </div>
-
-                <div class="mt-8 pt-8 border-t border-slate-100" v-if="perspective === 'owner'">
-                  <div class="bg-gradient-to-br from-slate-900 to-indigo-900 rounded-[2.5rem] p-8 text-white relative overflow-hidden group">
-                    <div class="absolute -top-10 -right-10 w-40 h-40 bg-white/5 blur-3xl rounded-full group-hover:bg-white/10 transition-all duration-700"></div>
-                    <div class="relative z-10">
-                      <div class="flex items-center gap-3 mb-4">
-                        <Brain class="w-6 h-6 text-indigo-400" />
-                        <h4 class="text-xl font-bold">Curadoria de Inteligência</h4>
-                      </div>
-                      <p class="text-slate-300 text-sm mb-6 leading-relaxed">
-                        Como dono do sistema, você pode visualizar todos os feedbacks dos usuários e refinar pessoalmente o que a IA aprendeu de forma autônoma.
-                      </p>
-                      <Button 
-                        @click="$router.push('/curator')"
-                        class="bg-white text-slate-900 hover:bg-indigo-50 border-none rounded-2xl h-12 px-8 font-bold gap-2 shadow-xl shadow-indigo-500/20 active:scale-95 transition-all"
-                      >
-                        Abri Painel de Curadoria
-                        <ArrowRight class="w-4 h-4" />
-                      </Button>
-                    </div>
-                  </div>
                 </div>
               </div>
             </CardContent>

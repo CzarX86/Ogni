@@ -13,6 +13,12 @@
   background-color: var(--color-paper) !important;
   font-family: var(--font-ios);
   color: #1c1c1e; /* iOS Dark Text */
+  -webkit-text-size-adjust: 100%;
+  /* Global UI density (Tailwind v4 spacing scale) */
+  --density-spacing-compact: 0.21rem;
+  --density-spacing-comfortable: 0.235rem;
+  --density-spacing-spacious: 0.265rem;
+  --spacing: var(--density-spacing-comfortable);
   --radius: 1.25rem;
   --background: #fdf6e3;
   --foreground: oklch(0.145 0 0);
@@ -45,6 +51,18 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+}
+
+:root[data-ui-density='compact'] {
+  --spacing: var(--density-spacing-compact);
+}
+
+:root[data-ui-density='comfortable'] {
+  --spacing: var(--density-spacing-comfortable);
+}
+
+:root[data-ui-density='spacious'] {
+  --spacing: var(--density-spacing-spacious);
 }
 
 @theme inline {
@@ -125,6 +143,33 @@
   }
   body {
     @apply bg-background text-foreground;
+    overflow-x: hidden;
+    width: 100%;
+    max-width: 100%;
+    overscroll-behavior-x: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+  html {
+    overflow-x: hidden;
+    width: 100%;
+    max-width: 100%;
+  }
+  #app {
+    min-height: 100dvh;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+  img, video, canvas, svg {
+    max-width: 100%;
+    height: auto;
+  }
+}
+
+@media (max-width: 768px) {
+  input, select, textarea, button {
+    font-size: 16px;
   }
 }
 
@@ -132,7 +177,7 @@
 @layer utilities {
   /* --- Neumorphic Guidelines: Moderate & Standardized --- */
   .neu-card {
-    background: #ecfeff;
+    background: var(--color-paper);
     border-radius: 1.5rem;
     box-shadow:
       8px 8px 16px rgba(0, 0, 0, 0.04),
@@ -141,7 +186,7 @@
   }
 
   .neu-card-sm {
-    background: #ecfeff;
+    background: var(--color-paper);
     border-radius: 1rem;
     box-shadow:
       4px 4px 8px rgba(0, 0, 0, 0.03),
@@ -150,7 +195,7 @@
   }
 
   .neu-input {
-    background: #ecfeff;
+    background: var(--color-paper-darker);
     border-radius: 0.75rem;
     box-shadow:
       inset 3px 3px 6px rgba(0, 0, 0, 0.03),
@@ -163,12 +208,12 @@
     box-shadow:
       inset 1px 1px 2px rgba(0, 0, 0, 0.05),
       inset -1px -1px 2px rgba(255, 255, 255, 0.8),
-      0 0 0 2px rgba(8, 145, 178, 0.1);
+      0 0 0 2px rgba(5, 150, 105, 0.12);
     outline: none;
   }
 
   .neu-button {
-    background: #ecfeff;
+    background: var(--color-paper);
     border-radius: 0.75rem;
     box-shadow:
       5px 5px 10px rgba(0, 0, 0, 0.04),

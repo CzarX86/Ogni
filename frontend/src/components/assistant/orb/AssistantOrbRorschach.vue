@@ -3,6 +3,7 @@ import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { InkblotRenderer, type InkblotParams } from '@/components/assistant/orb/inkblotRenderer'
 import { useAudioReactive, type AudioSourceType as ReactiveAudioSourceType } from '@/composables/useAudioReactive'
 import type { AssistantState } from '@/components/assistant/orb/AssistantOrb.vue'
+import type { OrbFineTuningState, OrbStateTuning } from '@/composables/useOrbBranding'
 
 import fabricTexture from '@/assets/rorschach_fabric_v2.png'
 
@@ -14,12 +15,22 @@ const props = withDefaults(defineProps<{
   audioReactive?: boolean
   audioSource?: AudioSourceProp
   seed?: number
+  motionSpeed?: number
+  flowDirection?: number
+  responseIntensity?: number
+  reactionSpeed?: number
+  stateTuning?: Partial<Record<OrbFineTuningState, OrbStateTuning>> | null
 }>(), {
   state: 'idle',
   size: 64,
   audioReactive: true,
   audioSource: 'auto',
-  seed: 42 // Rorschach seed
+  seed: 42, // Rorschach seed
+  motionSpeed: 1,
+  flowDirection: 1,
+  responseIntensity: 1,
+  reactionSpeed: 1,
+  stateTuning: null,
 })
 
 const emit = defineEmits<{
@@ -53,6 +64,17 @@ const stateConfig = {
   alert:     { speed: 0.10, warp: 0.70, threshold: 0.50, color: [0, 0.15, 0.1] as [number, number, number], radialSpeed: 0.3 },
 }
 
+const configurableStates = new Set<OrbFineTuningState>(['idle', 'listening', 'thinking', 'speaking', 'success', 'error'])
+
+const hexToRgbUnit = (hexColor: string): [number, number, number] => {
+  const normalized = String(hexColor || '').trim()
+  if (!/^#[0-9a-fA-F]{6}$/.test(normalized)) return [0, 0, 0]
+  const red = parseInt(normalized.slice(1, 3), 16) / 255
+  const green = parseInt(normalized.slice(3, 5), 16) / 255
+  const blue = parseInt(normalized.slice(5, 7), 16) / 255
+  return [red, green, blue]
+}
+
 const currentParams = ref<InkblotParams>({
   time: 0,
   speed: 0.03,
@@ -66,8 +88,11 @@ const currentParams = ref<InkblotParams>({
   aspectRatio: 1.0,
   color: [...stateConfig.idle.color],
   symmetry: true, // Rorschach é sempre simétrico
-  ferrofluid: false,
-  radialSpeed: 0.0
+  radialSpeed: 0.0,
+  focusCount: 1,
+  focusPointA: [0.5, 0.5],
+  focusPointB: [0.5, 0.5],
+  focusStrength: 1,
 })
 
 // --- Lifecycle ---
@@ -118,7 +143,18 @@ function handleResize() {
 
 function startRenderLoop() {
   let previousTime = performance.now()
+  let lastFrameTime = 0
+  const frameInterval = 1000 / 30
   const loop = (timestamp: number) => {
+    if (document.hidden) {
+      animationFrameId.value = requestAnimationFrame(loop)
+      return
+    }
+    if (timestamp - lastFrameTime < frameInterval) {
+      animationFrameId.value = requestAnimationFrame(loop)
+      return
+    }
+    lastFrameTime = timestamp
     const dt = Math.min(0.1, (timestamp - previousTime) / 1000)
     previousTime = timestamp
     updatePhysics(dt)
@@ -133,6 +169,27 @@ function startRenderLoop() {
 function updatePhysics(dt: number) {
   const baseTarget = (stateConfig as Record<string, any>)[props.state] || stateConfig.idle
   const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+  const editableState = configurableStates.has(props.state as OrbFineTuningState)
+    ? (props.state as OrbFineTuningState)
+    : null
+  const stateOverride = editableState ? props.stateTuning?.[editableState] : null
+  const stateColor = stateOverride ? hexToRgbUnit(stateOverride.color_hex) : baseTarget.color
+  const stateFocusPoints = stateOverride?.focus_points?.length ? stateOverride.focus_points : [{ x: 0.5, y: 0.5 }]
+  const primaryFocus = stateFocusPoints[0] || { x: 0.5, y: 0.5 }
+  const secondaryFocus = stateFocusPoints[1] || primaryFocus
+
+  const stateMotionSpeed = stateOverride?.motion_speed ?? Math.abs(baseTarget.speed)
+  const stateFlowDirection = stateOverride?.flow_direction ?? (baseTarget.speed >= 0 ? 1 : -1)
+  const stateResponseIntensity = stateOverride?.response_intensity ?? 1
+  const stateReactionSpeed = stateOverride?.reaction_speed ?? 1
+  const stateRadialSpeed = stateOverride?.radial_speed ?? baseTarget.radialSpeed
+  const targetWarpBase = stateOverride?.warp ?? baseTarget.warp
+  const targetThresholdBase = stateOverride?.threshold ?? baseTarget.threshold
+
+  const motionSpeed = Math.max(0.2, props.motionSpeed)
+  const responseIntensity = props.responseIntensity * stateResponseIntensity
+  const reactionSpeed = Math.max(0.4, props.reactionSpeed * stateReactionSpeed)
+  const flowDirection = props.flowDirection * stateFlowDirection
 
   // Pulse Logic (Vitality)
   pulseTime.value += dt
@@ -143,29 +200,42 @@ function updatePhysics(dt: number) {
   let audioSpeedMod = 0
   if (props.audioReactive && (isListening.value || props.state === 'speaking')) {
      const m = metrics.value
-     audioWarpMod = (m.bass * 0.5) + (m.onset * 0.4)
-     audioSpeedMod = m.mid * 0.5
+     audioWarpMod = ((m.bass * 0.5) + (m.onset * 0.4)) * responseIntensity
+     audioSpeedMod = (m.mid * 0.5) * responseIntensity
   }
 
-  const smoothFactor = 4.0 * dt
-  const actualSpeed = (baseTarget.speed + audioSpeedMod)
+  const smoothFactor = Math.max(0.5, 4.0 * dt * reactionSpeed)
+  const actualSpeed = ((stateMotionSpeed * motionSpeed) + audioSpeedMod) * flowDirection
   currentParams.value.time += actualSpeed * dt
   
   // Magnetic effect: shift seed slightly based on mouse pos
-  const targetSeed = props.seed + (mousePos.value.x * 0.1) + (mousePos.value.y * 0.1)
+  const targetSeed = props.seed + (mousePos.value.x * 0.1 * responseIntensity) + (mousePos.value.y * 0.1 * responseIntensity)
   currentParams.value.seed = lerp(currentParams.value.seed || props.seed, targetSeed, smoothFactor)
 
   currentParams.value.speed = lerp(currentParams.value.speed, actualSpeed, smoothFactor)
-  currentParams.value.warpStrength = lerp(currentParams.value.warpStrength, baseTarget.warp + audioWarpMod, smoothFactor)
-  currentParams.value.threshold = lerp(currentParams.value.threshold, baseTarget.threshold, smoothFactor)
-  currentParams.value.radialSpeed = lerp(currentParams.value.radialSpeed || 0.0, baseTarget.radialSpeed, smoothFactor)
+  currentParams.value.warpStrength = lerp(currentParams.value.warpStrength, targetWarpBase + audioWarpMod, smoothFactor)
+  currentParams.value.threshold = lerp(currentParams.value.threshold, targetThresholdBase, smoothFactor)
+  currentParams.value.radialSpeed = lerp(
+    currentParams.value.radialSpeed || 0.0,
+    stateRadialSpeed * motionSpeed * flowDirection,
+    smoothFactor,
+  )
+  currentParams.value.edgeSoftness = lerp(
+    currentParams.value.edgeSoftness,
+    stateOverride?.edge_softness ?? 0.08,
+    smoothFactor,
+  )
+  currentParams.value.focusCount = stateFocusPoints.length > 1 ? 2 : 1
+  currentParams.value.focusPointA = [primaryFocus.x, primaryFocus.y]
+  currentParams.value.focusPointB = [secondaryFocus.x, secondaryFocus.y]
+  currentParams.value.focusStrength = responseIntensity
   
   // Interpolate Color
-  currentParams.value.color[0] = lerp(currentParams.value.color[0], baseTarget.color[0], smoothFactor)
-  currentParams.value.color[1] = lerp(currentParams.value.color[1], baseTarget.color[1], smoothFactor)
-  currentParams.value.color[2] = lerp(currentParams.value.color[2], baseTarget.color[2], smoothFactor)
+  currentParams.value.color[0] = lerp(currentParams.value.color[0], stateColor[0], smoothFactor)
+  currentParams.value.color[1] = lerp(currentParams.value.color[1], stateColor[1], smoothFactor)
+  currentParams.value.color[2] = lerp(currentParams.value.color[2], stateColor[2], smoothFactor)
 
-  const targetScale = (isHovered.value ? 1.1 : 1.0) * pulseScale
+  const targetScale = (isHovered.value ? 1.0 + (0.1 * responseIntensity) : 1.0) * pulseScale
   sphereScale.value = lerp(sphereScale.value, targetScale, smoothFactor * 2)
 }
 

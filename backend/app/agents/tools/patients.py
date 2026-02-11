@@ -59,7 +59,7 @@ class PatientTools:
                  payment_modality="por_sessao",
                  contract_status="Pendente"
              )
-             doc_id = firebase_service.create("patients", patient)
+             doc_id = firebase_service.create("patients", patient, user_id=self.tenant_id)
              return f"Patient created successfully with ID: {doc_id}. Name: {name}."
         except Exception as e:
             return f"Error creating patient: {str(e)}"
@@ -114,7 +114,7 @@ class PatientTools:
                 psychologist_id=self.tenant_id,
                 content=content
             )
-            firebase_service.create("evolution_notes", note)
+            firebase_service.create("evolution_notes", note, user_id=self.tenant_id)
             return f"Evolution note added successfully for patient {patient_id}."
         except Exception as e:
             return f"Error adding evolution note: {str(e)}"

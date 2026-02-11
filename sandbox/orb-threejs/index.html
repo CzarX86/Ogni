@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Orb Three.js Sandbox</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="app">
+      <section class="hud">
+        <h1>Orb Three.js Sandbox</h1>
+        <p>Versao de testes isolada. Nao altera o frontend principal.</p>
+        <div class="state-buttons" role="group" aria-label="Estados da Orb">
+          <button data-state="idle" class="active">idle</button>
+          <button data-state="listening">listening</button>
+          <button data-state="thinking">thinking</button>
+          <button data-state="speaking">speaking</button>
+          <button data-state="success">success</button>
+          <button data-state="error">error</button>
+        </div>
+        <small>Scroll: zoom in/out. Movimento frontal e contido.</small>
+      </section>
+
+      <section class="viewport-wrap">
+        <div id="viewport"></div>
+      </section>
+    </main>
+
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

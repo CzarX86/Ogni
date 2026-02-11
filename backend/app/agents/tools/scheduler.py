@@ -1,11 +1,21 @@
 from datetime import datetime, timedelta
+from typing import Optional
 from app.services.firebase import firebase_service
-from app.models.schemas import Appointment
+from app.models.schemas import Appointment, Psychologist
 import json
 
 class SchedulerTools:
     def __init__(self, tenant_id: str):
         self.tenant_id = tenant_id
+
+    def _get_psychologist(self) -> Optional[Psychologist]:
+        return firebase_service.get("psychologists", self.tenant_id, Psychologist)
+
+    def _get_duration_minutes(self) -> int:
+        psychologist = self._get_psychologist()
+        if not psychologist or not psychologist.settings:
+            return 50
+        return int(getattr(psychologist.settings, "consultation_duration_minutes", 50) or 50)
 
     def list_appointments(self, date: str) -> str:
         """
@@ -38,6 +48,8 @@ class SchedulerTools:
             for app in appointments:
                 result.append({
                     "time": app.start_time.strftime("%H:%M"),
+                    "start_time": app.start_time.isoformat(),
+                    "end_time": app.end_time.isoformat() if getattr(app, "end_time", None) else None,
                     "patient_id": app.patient_id,
                     "patient_name": getattr(app, 'patient_name', 'Unknown'),
                     "type": app.type,
@@ -48,25 +60,60 @@ class SchedulerTools:
         except Exception as e:
             return f"Error listing appointments: {str(e)}"
 
-    def check_availability(self, date: str, time: str) -> str:
+    def check_availability(self, date: str, time: str, duration_minutes: Optional[int] = None) -> str:
         """
         Check if a specific slot is available.
         Args:
              date (str): YYYY-MM-DD
              time (str): HH:MM
         """
-        # For simplicity MVP, just check if there is an appointment safely overlapping or exact match
-        # Ideally would check working hours too.
-        current_apps_json = self.list_appointments(date)
-        if "No appointments found" in current_apps_json:
+        try:
+            target_date = datetime.fromisoformat(date)
+            hour, minute = map(int, time.split(":"))
+            requested_start = target_date.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            duration = int(duration_minutes or self._get_duration_minutes())
+            requested_end = requested_start + timedelta(minutes=duration)
+
+            psychologist = self._get_psychologist()
+            if psychologist and psychologist.settings and psychologist.settings.working_hours:
+                start_label = str(psychologist.settings.working_hours.get("start") or "08:00")
+                end_label = str(psychologist.settings.working_hours.get("end") or "18:00")
+                try:
+                    start_h, start_m = map(int, start_label.split(":"))
+                    end_h, end_m = map(int, end_label.split(":"))
+                    work_start = requested_start.replace(hour=start_h, minute=start_m)
+                    work_end = requested_start.replace(hour=end_h, minute=end_m)
+                    if requested_start < work_start or requested_end > work_end:
+                        return "Unavailable: slot outside configured working hours."
+                except Exception:
+                    pass
+
+            start_of_day = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
+            end_of_day = target_date.replace(hour=23, minute=59, second=59, microsecond=999999)
+            filters = [
+                ("psychologist_id", "==", self.tenant_id),
+                ("start_time", ">=", start_of_day),
+                ("start_time", "<=", end_of_day),
+            ]
+            appointments = firebase_service.list("appointments", Appointment, filters=filters)
+
+            ignored_statuses = {"canceled", "noshow"}
+            for app in appointments:
+                status = str(getattr(app, "status", "")).lower()
+                if status in ignored_statuses:
+                    continue
+
+                app_start = app.start_time
+                app_end = app.end_time if getattr(app, "end_time", None) else app_start + timedelta(minutes=duration)
+                if requested_start < app_end and requested_end > app_start:
+                    return (
+                        f"Busy ({app_start.strftime('%H:%M')}-{app_end.strftime('%H:%M')}). "
+                        f"Appointment with {app.patient_name or app.patient_id}."
+                    )
+
             return "Available"
-        
-        apps = json.loads(current_apps_json)
-        for app in apps:
-            if app['time'] == time:
-                return f"Busy. Appointment with {app.get('patient_name')}."
-        
-        return "Available"
+        except Exception as e:
+            return f"Error checking availability: {str(e)}"
     def cancel_mass_appointments(self, date: str, start_time: Optional[str] = None, end_time: Optional[str] = None) -> str:
         """
         Cancels all appointments within a given range for a specific day.

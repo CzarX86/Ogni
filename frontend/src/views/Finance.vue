@@ -24,6 +24,11 @@ const isExporting = ref(false)
 const deletingId = ref<string | null>(null)
 const markingPaidId = ref<string | null>(null)
 
+const STATUS = {
+  PAID: 'pago',
+  CANCELED: 'canceled'
+} as const
+
 const exportDate = ref({
   month: new Date().getMonth() + 1,
   year: new Date().getFullYear()
@@ -55,7 +60,8 @@ const fetchDashboard = async () => {
     const now = new Date()
     pendingSessions.value = allAppointments.filter((a: any) => {
       const isPast = new Date(a.start_time) < now
-      return isPast && a.status.toLowerCase() !== 'pago' && a.status.toLowerCase() !== 'cancelado'
+      const status = (a.status || '').toLowerCase()
+      return isPast && status !== STATUS.PAID && status !== STATUS.CANCELED
     })
 
     // Fetch patients to show balances
@@ -157,7 +163,7 @@ const markAsPaid = async (appointmentId: string) => {
   if (!confirm('Deseja marcar esta sessão como paga?')) return
   try {
     markingPaidId.value = appointmentId
-    await api.patch(`/appointments/${appointmentId}`, null, { params: { status: 'Pago' } })
+    await api.patch(`/appointments/${appointmentId}`, null, { params: { status: STATUS.PAID } })
     await fetchDashboard()
   } catch (error) {
     console.error('Failed to mark as paid:', error)
@@ -184,7 +190,7 @@ const formatCurrency = (value: number) => {
 
     <div v-else>
       <Tabs v-model="activeTab" class="w-full">
-        <TabsList class="bg-paper neu-input p-1 rounded-2xl mb-8 flex flex-wrap gap-1 border-none shadow-none">
+        <TabsList class="bg-paper neu-input p-1 rounded-2xl mb-8 flex flex-wrap gap-1 border-none shadow-none overflow-x-auto">
           <TabsTrigger value="overview" class="rounded-xl px-4 md:px-8 transition-all duration-300 data-[state=active]:bg-paper data-[state=active]:neu-card-sm data-[state=active]:shadow-none border-none">Visão Geral</TabsTrigger>
           <TabsTrigger value="pending" class="rounded-xl px-4 md:px-8 transition-all duration-300 data-[state=active]:bg-paper data-[state=active]:neu-card-sm data-[state=active]:shadow-none border-none flex gap-2">
               Pendente 
@@ -221,18 +227,18 @@ const formatCurrency = (value: number) => {
               </CardContent>
             </Card>
 
-            <Card class="rounded-[2.5rem] border-none shadow-none neu-card bg-indigo-50/40 overflow-hidden hover:shadow-2xl transition-all duration-700">
+            <Card class="rounded-[2.5rem] border-none shadow-none neu-card bg-emerald-50/40 overflow-hidden hover:shadow-2xl transition-all duration-700">
               <CardHeader class="pb-2">
-                <CardTitle class="text-indigo-900 text-xl font-bold">Previsto</CardTitle>
-                <CardDescription class="text-indigo-700/60 font-medium">Projeção baseada em recorrência</CardDescription>
+                <CardTitle class="text-emerald-900 text-xl font-bold">Previsto</CardTitle>
+                <CardDescription class="text-emerald-700/60 font-medium">Projeção baseada em recorrência</CardDescription>
               </CardHeader>
               <CardContent class="pt-4">
                 <div class="flex flex-col gap-6">
                   <div>
-                    <p class="text-[10px] font-black text-indigo-600 uppercase tracking-widest mb-1">Faturamento Estimado</p>
-                    <p class="text-4xl font-black text-indigo-900 tracking-tight">{{ formatCurrency(dashboardData.forecast.revenue) }}</p>
+                    <p class="text-[10px] font-black text-emerald-600 uppercase tracking-widest mb-1">Faturamento Estimado</p>
+                    <p class="text-4xl font-black text-emerald-900 tracking-tight">{{ formatCurrency(dashboardData.forecast.revenue) }}</p>
                   </div>
-                  <div class="flex justify-between items-end border-t border-indigo-900/10 pt-6">
+                  <div class="flex justify-between items-end border-t border-emerald-900/10 pt-6">
                     <div>
                       <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">Despesas Previstas</p>
                       <p class="text-xl font-bold text-red-600">{{ formatCurrency(dashboardData.forecast.expense) }}</p>
@@ -300,7 +306,7 @@ const formatCurrency = (value: number) => {
               <Separator class="opacity-20 my-8" />
 
               <div class="flex flex-col gap-3">
-                <div v-for="expense in recurringExpenses" :key="expense.id" class="flex justify-between items-center p-5 rounded-3xl bg-paper neu-card-sm border-none hover:bg-white/80 transition-all group">
+                <div v-for="expense in recurringExpenses" :key="expense.id" class="flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center p-5 rounded-3xl bg-paper neu-card-sm border-none hover:bg-white/80 transition-all group">
                   <div class="flex items-center gap-4">
                     <div class="w-10 h-10 rounded-2xl bg-slate-100 flex items-center justify-center text-slate-400 group-hover:bg-slate-900 group-hover:text-white transition-all">
                       <Settings class="w-4 h-4" />
@@ -310,12 +316,12 @@ const formatCurrency = (value: number) => {
                       <p class="text-[10px] text-slate-400 font-black uppercase tracking-widest">{{ expense.type }}</p>
                     </div>
                   </div>
-                  <div class="flex items-center gap-6">
+                  <div class="flex items-center gap-4 sm:gap-6 w-full sm:w-auto justify-between sm:justify-end">
                     <p class="font-black text-slate-900 text-lg">
                       {{ expense.type === 'fixo' ? formatCurrency(expense.amount) : `${expense.percentage}%` }}
                     </p>
                     <div v-if="deletingId === expense.id" class="p-2"><Spinner class="w-4 h-4 text-slate-400" /></div>
-                    <Button v-else variant="ghost" size="icon" @click="deleteExpense(expense.id)" class="text-slate-300 hover:text-red-500 rounded-full opacity-0 group-hover:opacity-100 transition-all">
+                    <Button v-else variant="ghost" size="icon" @click="deleteExpense(expense.id)" class="text-slate-300 hover:text-red-500 rounded-full opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-all">
                       <Trash2 class="w-4 h-4" />
                     </Button>
                   </div>
@@ -370,7 +376,7 @@ const formatCurrency = (value: number) => {
             </CardHeader>
             <CardContent class="pt-6">
               <div class="flex flex-col gap-2">
-                <div v-for="record in dashboardData.records" :key="record.id" class="flex justify-between items-center p-4 rounded-2xl bg-paper neu-card-sm border-none hover:bg-white/40 transition-all group">
+                <div v-for="record in dashboardData.records" :key="record.id" class="flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center p-4 rounded-2xl bg-paper neu-card-sm border-none hover:bg-white/40 transition-all group">
                   <div class="flex items-center gap-4">
                     <div :class="['w-10 h-10 rounded-2xl flex items-center justify-center font-bold text-lg shadow-sm', record.type === 'receita' ? 'bg-emerald-100 text-emerald-600' : 'bg-red-100 text-red-600']">
                       {{ record.type === 'receita' ? '+' : '-' }}
@@ -380,12 +386,12 @@ const formatCurrency = (value: number) => {
                         <p class="text-[10px] text-slate-400 font-black uppercase tracking-widest">{{ new Date(record.date).toLocaleDateString('pt-BR') }}</p>
                     </div>
                   </div>
-                  <div class="flex items-center gap-6">
+                  <div class="flex items-center gap-4 sm:gap-6 w-full sm:w-auto justify-between sm:justify-end">
                     <p :class="['text-lg font-black', record.type === 'receita' ? 'text-emerald-600' : 'text-red-600']">
                       {{ formatCurrency(record.amount) }}
                     </p>
                     <div v-if="deletingId === record.id" class="p-2"><Spinner class="w-4 h-4 text-slate-400" /></div>
-                    <Button v-else variant="ghost" size="icon" @click="deleteRecord(record.id)" class="text-slate-300 hover:text-red-500 rounded-full opacity-0 group-hover:opacity-100 transition-all">
+                    <Button v-else variant="ghost" size="icon" @click="deleteRecord(record.id)" class="text-slate-300 hover:text-red-500 rounded-full opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-all">
                       <Trash2 class="w-4 h-4" />
                     </Button>
                   </div>
@@ -404,8 +410,8 @@ const formatCurrency = (value: number) => {
             </CardHeader>
             <CardContent>
               <div class="grid gap-3">
-                 <div v-for="app in pendingSessions" :key="app.id" class="flex justify-between items-center p-6 rounded-3xl bg-paper neu-card-sm border-none hover:bg-white/80 transition-all group">
-                   <div class="flex items-center gap-4">
+                 <div v-for="app in pendingSessions" :key="app.id" class="flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center p-6 rounded-3xl bg-paper neu-card-sm border-none hover:bg-white/80 transition-all group">
+	                   <div class="flex items-center gap-4 w-full sm:w-auto justify-between sm:justify-end">
                      <div class="w-12 h-12 rounded-2xl bg-amber-100 flex items-center justify-center text-amber-600 shadow-sm">
                         <AlertCircle class="w-6 h-6" />
                      </div>
@@ -416,7 +422,7 @@ const formatCurrency = (value: number) => {
                    </div>
                    <div class="flex items-center gap-4">
                       <p class="font-black text-slate-900 text-xl">{{ formatCurrency(app.amount || 0) }}</p>
-                      <Button :disabled="markingPaidId === app.id" variant="neu" class="rounded-full bg-slate-900 text-white hover:scale-105 transition-all text-xs h-9 px-4 min-w-[120px]" @click="markAsPaid(app.id)">
+	                      <Button :disabled="markingPaidId === app.id" variant="neu" class="rounded-full bg-slate-900 text-white hover:scale-105 transition-all text-xs h-9 px-4 min-w-[110px] sm:min-w-[120px]" @click="markAsPaid(app.id)">
                         <Spinner v-if="markingPaidId === app.id" class="w-3 h-3 mr-2" />
                         Receber Agora
                       </Button>
@@ -439,9 +445,9 @@ const formatCurrency = (value: number) => {
                 </CardHeader>
                 <CardContent>
                     <div class="grid gap-4">
-                        <div v-for="pb in patientBalances" :key="pb.id" class="flex justify-between items-center p-6 rounded-3xl bg-paper neu-card-sm border-none hover:bg-white/80 transition-all group">
+                        <div v-for="pb in patientBalances" :key="pb.id" class="flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center p-6 rounded-3xl bg-paper neu-card-sm border-none hover:bg-white/80 transition-all group">
                             <div class="flex items-center gap-4">
-                                <div class="w-12 h-12 rounded-2xl bg-blue-100 flex items-center justify-center text-blue-600 shadow-sm">
+                                <div class="w-12 h-12 rounded-2xl bg-emerald-100 flex items-center justify-center text-emerald-600 shadow-sm">
                                     <User class="w-6 h-6" />
                                 </div>
                                 <div>
@@ -449,7 +455,7 @@ const formatCurrency = (value: number) => {
                                     <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">{{ pb.payment_modality === 'pacote_mensal' ? 'Pacote Mensal' : 'Por Sessão' }}</p>
                                 </div>
                             </div>
-                            <div class="flex items-center gap-8">
+                            <div class="flex flex-wrap items-center gap-4 sm:gap-8 w-full sm:w-auto justify-between sm:justify-end">
                                 <div class="text-center">
                                     <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">Sessões Usadas</p>
                                     <p class="font-black text-slate-900 text-xl">{{ pb.balance?.sessions_used || 0 }} / {{ pb.balance?.sessions_allowed || 0 }}</p>
@@ -506,8 +512,8 @@ const formatCurrency = (value: number) => {
                     </div>
 
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-                        <div class="p-6 rounded-3xl bg-blue-50/50 neu-card-sm border-none shadow-none">
-                            <Briefcase class="w-8 h-8 text-blue-500 mb-4" />
+                        <div class="p-6 rounded-3xl bg-emerald-50/50 neu-card-sm border-none shadow-none">
+                            <Briefcase class="w-8 h-8 text-emerald-500 mb-4" />
                             <h4 class="font-bold text-slate-800 mb-1">Upload de NFs</h4>
                             <p class="text-xs text-slate-500">Em breve: Seu contador poderá subir as notas diretamente aqui.</p>
                         </div>

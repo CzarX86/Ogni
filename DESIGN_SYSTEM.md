@@ -36,6 +36,18 @@ Apply the `.glass` utility to floating or overlay elements.
 - **Border**: `1px solid rgba(255, 255, 255, 0.3)`
 - **Targets**: Navbar, Chat Sheet, Dialogs, Floating Action Buttons.
 
+### 3. UI Density (Global Breathing)
+
+The system now supports three global spacing presets. The app default is **Confortável** (medium breathing).
+
+- **Compacto**: Higher information density, less whitespace.
+- **Confortável** (default): Balanced breathing and readability.
+- **Arejado**: More whitespace and softer pacing.
+
+Technical note:
+- Density is controlled globally through the Tailwind spacing scale (`--spacing`) and applied from user preferences (`settings.ui.density`).
+- Because this is global, spacing, gaps, margins, paddings, and control heights adjust together across the app.
+
 ---
 
 ## ✨ Interaction & Effects

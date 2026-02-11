@@ -12,11 +12,6 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == psychologistId;
     }
 
-    // Helper function to check if a document belongs to the authenticated psychologist
-    function belongsToUser() {
-      return isAuthenticated() && request.resource.data.psychologist_id == request.auth.uid;
-    }
-
     // Psychologists can only read/write their own profiles
     match /psychologists/{psychologistId} {
       allow read, write: if isOwner(psychologistId);
@@ -32,13 +27,16 @@ service cloud.firestore {
     }
 
     match /invitations/{document} {
-      // Patients need to read invitation by ID/Token without auth (initial check)
-      // but let's restrict write to psychologists
-      allow read: if true; 
+      // Invitations are read via backend; restrict Firestore access to owners
+      allow read: if isAuthenticated() && resource.data.psychologist_id == request.auth.uid;
       allow write: if isAuthenticated() && (resource == null || resource.data.psychologist_id == request.auth.uid) && (request.method == 'DELETE' || request.resource.data.psychologist_id == request.auth.uid);
     }
 
     match /evolution_notes/{document} {
+      allow read, write: if isAuthenticated() && (resource == null || resource.data.psychologist_id == request.auth.uid) && (request.method == 'DELETE' || request.resource.data.psychologist_id == request.auth.uid);
+    }
+
+    match /patient_followups/{document} {
       allow read, write: if isAuthenticated() && (resource == null || resource.data.psychologist_id == request.auth.uid) && (request.method == 'DELETE' || request.resource.data.psychologist_id == request.auth.uid);
     }
 
@@ -51,8 +49,69 @@ service cloud.firestore {
     }
 
     match /ai_usage_logs/{document} {
-      allow read: if isAuthenticated() && resource.data.tenant_id == request.auth.uid;
+      allow read: if isAuthenticated() && resource.data.user_id == request.auth.uid;
       allow write: if false; // Only backend should write logs
+    }
+
+    match /ai_status/{tenantId} {
+      allow read: if isOwner(tenantId);
+      allow write: if false;
+    }
+
+    match /tenant_preferences/{tenantId} {
+      allow read, write: if isOwner(tenantId);
+    }
+
+    match /tenant_configs/{tenantId} {
+      allow read, write: if isOwner(tenantId);
+    }
+
+    match /ai_sessions/{document} {
+      allow read, write: if false;
+    }
+
+    match /patient_balances/{document} {
+      allow read, write: if isAuthenticated() && (resource == null || resource.data.psychologist_id == request.auth.uid) && (request.method == 'DELETE' || request.resource.data.psychologist_id == request.auth.uid);
+    }
+
+    match /chat_feedback/{document} {
+      allow read: if isAuthenticated() && resource.data.tenant_id == request.auth.uid;
+      allow write: if isAuthenticated() && request.resource.data.tenant_id == request.auth.uid;
+    }
+
+    match /audit_logs/{document} {
+      allow read: if isAuthenticated() && resource.data.tenant_id == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /ai_drafts/{document} {
+      allow read: if isAuthenticated() && resource.data.tenant_id == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /ai_pre_reports/{document} {
+      allow read: if isAuthenticated() && resource.data.tenant_id == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /ai_followup_batches/{document} {
+      allow read: if isAuthenticated() && resource.data.tenant_id == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /ai_daily_pre_report_runs/{document} {
+      allow read: if isAuthenticated() && resource.data.tenant_id == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /clinic_notifications/{document} {
+      allow read: if isAuthenticated() && resource.data.tenant_id == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /ai_safety_events/{document} {
+      allow read: if isAuthenticated() && resource.data.tenant_id == request.auth.uid;
+      allow write: if false;
     }
   }
 }

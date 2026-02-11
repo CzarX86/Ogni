@@ -42,12 +42,12 @@ onMounted(fetchRecords)
 
 <template>
   <div class="flex flex-col gap-8 w-full max-w-5xl mx-auto pb-12">
-    <header class="flex justify-between items-center animate-fade-in-up">
+    <header class="flex flex-col gap-4 sm:flex-row sm:justify-between sm:items-center animate-fade-in-up">
       <div>
         <h2 class="text-3xl font-bold text-slate-800 tracking-tight">Prontuário</h2>
         <p class="text-slate-500 text-sm mt-1">Busque e gerencie históricos clínicos globais.</p>
       </div>
-      <Button variant="neu" class="rounded-full px-6 bg-slate-900 text-white hover:scale-105 active:scale-95 transition-all duration-300 shadow-lg" @click="() => {}">Exportar Todos</Button>
+      <Button variant="neu" class="rounded-full px-6 w-full sm:w-auto bg-slate-900 text-white hover:scale-105 active:scale-95 transition-all duration-300 shadow-lg" @click="() => {}">Exportar Todos</Button>
     </header>
 
     <Card class="rounded-[2rem] border-none shadow-none neu-card bg-paper overflow-hidden animate-fade-in-up delay-75">

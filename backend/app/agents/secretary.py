@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Optional, List, Dict, Any
 from agno.agent import Agent
 from agno.models.openai import OpenAIChat
 from agno.models.deepseek import DeepSeek
@@ -10,17 +10,23 @@ from app.agents.tools.financial import FinancialTools
 from app.agents.tools.bridge import BridgeTools
 from app.agents.tools.whatsapp import WhatsAppTools
 from app.agents.tools.invitations import InvitationTools
-from app.agents.prompts import get_secretary_system_prompt, SECRETARY_DESCRIPTION, SECRETARY_ADDITIONAL_INSTRUCTIONS
+from app.agents.prompts import (
+    get_secretary_system_prompt,
+    get_secretary_description,
+    get_secretary_additional_instructions,
+)
 from app.agents.tools.memory import MemoryTools
 from app.agents.tools.knowledge import ClinicalKnowledgeTools
 from app.services.firebase import firebase_service
 from agno.db.firestore import FirestoreDb
 from datetime import datetime
 import os
+import json
 
 class RorschSecretary:
-    def __init__(self, tenant_id: str, model_id: Optional[str] = None):
+    def __init__(self, tenant_id: str, model_id: Optional[str] = None, user_id: Optional[str] = None):
         self.tenant_id = tenant_id
+        self.user_id = user_id or tenant_id
         self.agent_manager = get_agent_manager(tenant_id)
         self.actions = []  # List to collect UI actions during a run
         
@@ -140,17 +146,55 @@ class RorschSecretary:
             session_id=self.tenant_id,
             add_history_to_context=True,
             num_history_messages=20,
-            description=SECRETARY_DESCRIPTION,
-            instructions=[system_prompt] + SECRETARY_ADDITIONAL_INSTRUCTIONS,
+            description=get_secretary_description(),
+            instructions=[system_prompt] + get_secretary_additional_instructions(),
             tools=selected_tools,
             markdown=True
         )
 
-    async def get_response(self, user_message: str, images: Optional[List[str]] = None):
+    def _build_context_block(self, context: Optional[Dict[str, Any]]) -> Optional[str]:
+        if not context:
+            return None
+
+        page = str(context.get("page") or "").strip()
+        path = str(context.get("path") or "").strip()
+        dom_context = context.get("dom_context")
+
+        dom_serialized = ""
+        if isinstance(dom_context, (dict, list)):
+            dom_serialized = json.dumps(dom_context, ensure_ascii=False)
+        elif isinstance(dom_context, str):
+            dom_serialized = dom_context
+
+        if len(dom_serialized) > 1800:
+            dom_serialized = dom_serialized[:1800] + "..."
+
+        parts = []
+        if page:
+            parts.append(f"page={page}")
+        if path:
+            parts.append(f"path={path}")
+        if dom_serialized:
+            parts.append(f"dom_context={dom_serialized}")
+
+        if not parts:
+            return None
+
+        return "<ui_context>\n" + "\n".join(parts) + "\n</ui_context>"
+
+    async def get_response(
+        self,
+        user_message: str,
+        images: Optional[List[str]] = None,
+        context: Optional[Dict[str, Any]] = None,
+    ):
+        context_block = self._build_context_block(context)
+        run_input = user_message if not context_block else f"{user_message}\n\n{context_block}"
+
         # Tracking AI activity
         with self.agent_manager.track("VirtualSecretary"):
-            # Run the agent
-            response = self.agent.run(user_message, images=images)
+            # This agent uses async tools (e.g. WhatsApp), so execution must be async.
+            response = await self.agent.arun(run_input, images=images)
         
         # Logging usage
         usage = getattr(response, 'usage', None)
@@ -163,14 +207,24 @@ class RorschSecretary:
             input_tokens = getattr(usage, 'prompt_tokens', 0)
             output_tokens = getattr(usage, 'completion_tokens', 0)
             
-        usage_tracker.log_usage(
+        usage_log = usage_tracker.log_usage(
             tenant_id=self.tenant_id,
+            user_id=self.user_id,
             agent_name="VirtualSecretary",
             function_name="get_response",
             model=self.agent.model.id,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
-            provider=self.provider
+            provider=self.provider,
+            call_type="chat",
+            context_type="chat",
+            input_text=run_input,
+            output_text=response.content,
+            metadata={
+                "actions_count": len(self.actions),
+                "context_page": context.get("page") if isinstance(context, dict) else None,
+                "context_path": context.get("path") if isinstance(context, dict) else None,
+            },
         )
         
-        return response.content, self.actions
+        return response.content, self.actions, usage_log.id

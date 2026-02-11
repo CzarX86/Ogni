@@ -4,17 +4,13 @@ import { useRoute } from 'vue-router'
 import { Toaster } from '@/components/ui/sonner'
 import Navbar from '@/components/layout/Navbar.vue'
 import ChatWidget from '@/components/assistant/ChatWidget.vue'
-import MagneticParticles from '@/components/assistant/visuals/MagneticParticles.vue'
-import AssistantScreenSaver from '@/components/assistant/visuals/AssistantScreenSaver.vue'
 import LogoutOverlay from '@/components/auth/LogoutOverlay.vue'
 import MagneticTooltip from '@/components/ui/MagneticTooltip.vue'
-import PerspectiveSwitcher from '@/components/layout/PerspectiveSwitcher.vue'
 import { useAuth } from '@/composables/useAuth'
 import { useUIPreferences } from '@/composables/useUIPreferences'
-import { useInactivity } from '@/composables/useInactivity'
 
 const { user } = useAuth()
-const { preferences, fetchPreferences } = useUIPreferences()
+const { fetchPreferences } = useUIPreferences()
 // const router = useRouter() // Removed as unused
 const route = useRoute()
 
@@ -25,17 +21,14 @@ watch(user, async (newUser) => {
   }
 }, { immediate: true })
 
-const isPublicPage = computed(() => ['/login', '/', '/orb-test', '/design-test'].includes(route.path))
+const isPublicPage = computed(() => {
+  if (route.path === '/login') return true
+  return route.matched.some((record) => record.meta.public === true)
+})
+const showChatWidget = computed(() => !route.path.startsWith('/accountant'))
 const isLoggingOut = ref(false)
 const logoutUserName = computed(() => user.value?.displayName || user.value?.email || '')
 // const tenantId = computed(() => user.value?.uid || "default-psy-1")
-
-// AI Assistant & Screensaver State
-const screensaverActive = ref(false)
-const inactivityTimeout = computed(() => (preferences.value.screensaverTimeout || 60) * 1000)
-const { isInactive, resetInactivity } = useInactivity(inactivityTimeout.value)
-
-const showParticles = computed(() => preferences.value.enableParticles)
 
 // Global Logout logic
 const handleGlobalLogout = async (logoutFn: () => Promise<void>) => {
@@ -47,17 +40,6 @@ const handleGlobalLogout = async (logoutFn: () => Promise<void>) => {
 
 provide('globalLogout', handleGlobalLogout)
 
-// Watchers
-watch([isInactive, () => preferences.value.enableScreensaver], ([inactive, enabled]) => {
-  if (inactive && enabled && !isPublicPage.value) {
-    screensaverActive.value = true
-  }
-})
-
-const dismissScreensaver = () => {
-  screensaverActive.value = false
-  resetInactivity()
-}
 </script>
 
 <template>
@@ -70,9 +52,6 @@ const dismissScreensaver = () => {
 
   <div v-else class="min-h-screen flex flex-col bg-slate-50/50 relative z-0">
     <Toaster position="top-right" richColors />
-    <AssistantScreenSaver :active="screensaverActive" @dismiss="dismissScreensaver" />
-    <MagneticParticles v-if="showParticles" />
-    
     <!-- Top Navigation -->
     <Navbar />
 
@@ -85,8 +64,7 @@ const dismissScreensaver = () => {
       </RouterView>
     </div>
 
-    <ChatWidget :screensaver-active="screensaverActive" />
-    <PerspectiveSwitcher />
+    <ChatWidget v-if="showChatWidget" />
   </div>
 </template>
 

@@ -25,6 +25,8 @@ const SMOOTHING_FACTOR = 0.3
 const FFT_SIZE = 1024
 const ONSET_THRESHOLD = 0.05
 const ONSET_COOLDOWN = 150 // ms
+const AUDIO_FPS = 30
+const AUDIO_FRAME_MS = 1000 / AUDIO_FPS
 
 export function useAudioReactive(): UseAudioReactiveReturn {
   const isListening = ref(false)
@@ -45,6 +47,8 @@ export function useAudioReactive(): UseAudioReactiveReturn {
   let sourceNode: MediaStreamAudioSourceNode | MediaElementAudioSourceNode | null = null
   let dataArray: Uint8Array | null = null
   let animationFrameId: number | null = null
+  let lastUpdate = 0
+  let micDenied = false
   
   // Smoothing state
   let smoothedLevel = 0
@@ -99,8 +103,17 @@ export function useAudioReactive(): UseAudioReactiveReturn {
     return (sum / count) / 255
   }
 
-  const updateLoop = () => {
+  const updateLoop = (timestamp: number) => {
     if (!analyser || !dataArray) return
+    if (document.hidden) {
+      animationFrameId = requestAnimationFrame(updateLoop)
+      return
+    }
+    if (timestamp - lastUpdate < AUDIO_FRAME_MS) {
+      animationFrameId = requestAnimationFrame(updateLoop)
+      return
+    }
+    lastUpdate = timestamp
 
     // Get time domain data for RMS/Level
     analyser.getByteTimeDomainData(dataArray as any)
@@ -166,9 +179,21 @@ export function useAudioReactive(): UseAudioReactiveReturn {
 
   const startListening = async () => {
     try {
+      if (micDenied && navigator.permissions?.query) {
+        try {
+          const status = await navigator.permissions.query({ name: 'microphone' as PermissionName })
+          if (status.state === 'granted') micDenied = false
+        } catch {
+          // ignore permission query errors
+        }
+      }
+      if (micDenied) return
       error.value = null
       initAudioContext()
-      
+      if (!navigator.mediaDevices?.getUserMedia) {
+        error.value = 'Microphone not supported in this browser.'
+        return
+      }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       
       setupAnalyser()
@@ -177,11 +202,23 @@ export function useAudioReactive(): UseAudioReactiveReturn {
           sourceNode.connect(analyser)
           
           isListening.value = true
-          updateLoop()
+          updateLoop(performance.now())
       }
       
-    } catch (e) {
-      console.error('Microphone access denied or error:', e)
+    } catch (e: any) {
+      const errName = e?.name || ''
+      if (errName === 'NotAllowedError' || errName === 'SecurityError') {
+        micDenied = true
+        error.value = 'Microphone permission denied.'
+        isListening.value = false
+        return
+      }
+      if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        error.value = 'No microphone device found.'
+        isListening.value = false
+        return
+      }
+      console.error('Microphone access error:', e)
       error.value = 'Microphone access needed for reactive mode.'
       isListening.value = false
     }
@@ -203,7 +240,7 @@ export function useAudioReactive(): UseAudioReactiveReturn {
              sourceNode.connect(audioContext.destination)
              
              isListening.value = true
-             updateLoop()
+             updateLoop(performance.now())
           }
       } catch (e) {
           console.error("Failed to connect media element", e)

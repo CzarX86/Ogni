@@ -1,0 +1,138 @@
+:root {
+  color-scheme: dark;
+  --bg-1: #05070f;
+  --bg-2: #121827;
+  --panel: rgba(5, 10, 22, 0.65);
+  --panel-border: rgba(186, 201, 255, 0.18);
+  --text-main: #e6edff;
+  --text-muted: #9faecb;
+  --btn: rgba(255, 255, 255, 0.08);
+  --btn-active: rgba(119, 216, 255, 0.25);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  font-family: "Avenir Next", "Nunito Sans", "Segoe UI", sans-serif;
+  color: var(--text-main);
+  background:
+    radial-gradient(circle at 20% 20%, #2a2d58 0%, transparent 40%),
+    radial-gradient(circle at 80% 10%, #2f5959 0%, transparent 45%),
+    linear-gradient(160deg, var(--bg-1), var(--bg-2));
+}
+
+.app {
+  min-height: 100%;
+  display: grid;
+  grid-template-columns: minmax(260px, 360px) 1fr;
+  gap: 20px;
+  padding: 20px;
+}
+
+.hud {
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--panel-border);
+  border-radius: 18px;
+  background: var(--panel);
+  backdrop-filter: blur(8px);
+}
+
+.hud h1 {
+  margin: 0;
+  font-size: 1.1rem;
+  letter-spacing: 0.02em;
+}
+
+.hud p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+
+.state-buttons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.state-buttons button {
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 10px;
+  background: var(--btn);
+  color: var(--text-main);
+  padding: 8px 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.state-buttons button:hover {
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.state-buttons button.active {
+  border-color: rgba(128, 224, 255, 0.7);
+  background: var(--btn-active);
+  box-shadow: 0 0 18px rgba(108, 218, 255, 0.28);
+}
+
+.hud small {
+  color: var(--text-muted);
+  font-size: 0.74rem;
+}
+
+.runtime-status {
+  display: block;
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.runtime-status.error {
+  color: #ffb6b6;
+  background: rgba(120, 10, 10, 0.32);
+  border-color: rgba(255, 120, 120, 0.42);
+}
+
+.viewport-wrap {
+  position: relative;
+  min-height: 65vh;
+  border: 1px solid var(--panel-border);
+  border-radius: 18px;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(137, 186, 255, 0.11), transparent 55%),
+    rgba(2, 6, 18, 0.55);
+}
+
+#viewport {
+  position: absolute;
+  inset: 0;
+}
+
+@media (max-width: 900px) {
+  .app {
+    grid-template-columns: 1fr;
+    padding: 14px;
+  }
+
+  .viewport-wrap {
+    min-height: 58vh;
+  }
+}

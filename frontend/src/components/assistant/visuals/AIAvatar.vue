@@ -15,6 +15,8 @@ const props = defineProps({
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 let ctx: CanvasRenderingContext2D | null = null
 let animationFrameId: number
+let lastFrameTime = 0
+const FRAME_INTERVAL = 1000 / 30
 
 // Physics State
 let particles: Particle[] = []
@@ -203,8 +205,17 @@ const init = (w: number, h: number) => {
     for(let i=0; i<PARTICLE_COUNT; i++) particles.push(new Particle(w, h))
 }
 
-const animate = () => {
+const animate = (timestamp: number) => {
    if(!ctx || !canvasRef.value) return
+   if (document.hidden) {
+     if (props.active) animationFrameId = requestAnimationFrame(animate)
+     return
+   }
+   if (timestamp - lastFrameTime < FRAME_INTERVAL) {
+     if (props.active) animationFrameId = requestAnimationFrame(animate)
+     return
+   }
+   lastFrameTime = timestamp
    const w = canvasRef.value.width, h = canvasRef.value.height
    ctx.clearRect(0, 0, w, h)
    
@@ -228,7 +239,7 @@ onMounted(() => {
         canvasRef.value.height = props.size
         ctx = canvasRef.value.getContext('2d')
         init(props.size, props.size)
-        animate()
+        animationFrameId = requestAnimationFrame(animate)
     }
 })
 
