@@ -2,6 +2,9 @@
   "name": "psicosecretary-root",
   "private": true,
   "scripts": {
+    "deploy": "./deploy-production.sh",
+    "deploy:frontend": "cd frontend && pnpm install && pnpm build && firebase deploy --only hosting",
+    "deploy:backend": "cd backend && docker build -t gcr.io/gestio-digital/psicosecretary-backend:latest . && gcloud auth configure-docker --quiet && docker push gcr.io/gestio-digital/psicosecretary-backend:latest && gcloud run deploy psicosecretary-backend --image gcr.io/gestio-digital/psicosecretary-backend:latest --platform managed --region us-central1 --allow-unauthenticated --port 8080 --memory 1Gi --cpu 1 --max-instances 10 --timeout 300 --concurrency 80",
     "dev": "NODE_OPTIONS='--max-old-space-size=2048' concurrently \"cd backend && source venv/bin/activate && export MOCK_AUTH=1 && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload\" \"cd frontend && pnpm dev\"",
     "dev:full": "NODE_OPTIONS='--max-old-space-size=2048' concurrently \"cd backend && source venv/bin/activate && unset MOCK_AUTH && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload\" \"cd frontend && VITE_ALLOW_DEV_LOGIN=false pnpm dev\"",
     "dev:emulator": "NODE_OPTIONS='--max-old-space-size=2048' concurrently \"export JAVA_OPTS='-Xms512m -Xmx1024m' && firebase emulators:start --import=./.firebase-data --export-on-exit=./.firebase-data\" \"cd backend && source venv/bin/activate && export FIRESTORE_EMULATOR_HOST='localhost:8080' && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload\" \"cd frontend && pnpm dev\"",

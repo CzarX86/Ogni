@@ -1,0 +1,36 @@
+# Evolution API Configuration
+# This folder contains Evolution API specific configurations
+
+# Environment files
+.env
+.env.local
+.env.production
+
+# Docker configurations (these are managed by the main project)
+# docker-compose.yml
+
+# Logs
+*.log
+logs/
+
+# Temporary files
+*.tmp
+*.temp
+.cache/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Instance data (if any)
+instances/
+instance_store.json
+
+# Database files (if using local SQLite)
+*.db
+*.sqlite
+*.sqlite3
+
+# Backup files
+*.bak
+*.backup

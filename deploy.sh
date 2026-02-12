@@ -26,6 +26,31 @@ warning() {
     echo -e "${YELLOW}[$(date +'%H:%M:%S')] AVISO: $1${NC}"
 }
 
+# ========================================
+# VALIDAÇÃO DE IMAGEM DOCKER (anti-regressão)
+# ========================================
+COMPOSE_FILE="/home/julio/docker-compose.yml"
+EVOLUTION_COMPOSE="${COMPOSE_FILE}"
+
+# Verificar se o docker-compose NÃO referencia o repo abandonado
+if [ -f "$EVOLUTION_COMPOSE" ]; then
+    if grep -q "atendai/evolution-api" "$EVOLUTION_COMPOSE"; then
+        error "⛔ DEPLOY BLOQUEADO!"
+        error "O docker-compose.yml referencia 'atendai/evolution-api' (repo abandonado)."
+        error "Use 'evoapicloud/evolution-api:vX.Y.Z' com versão pinada."
+        error "Veja .evolution-version para a versão correta."
+        exit 1
+    fi
+
+    if grep -q "evolution-api:latest" "$EVOLUTION_COMPOSE"; then
+        error "⛔ DEPLOY BLOQUEADO!"
+        error "O docker-compose.yml usa tag ':latest'. Use uma versão pinada (ex: v2.3.7)."
+        exit 1
+    fi
+
+    log "✅ Validação de imagem Docker passou"
+fi
+
 # Criar diretório de backup
 BACKUP_DIR="/home/julio/backup_$(date +%Y%m%d_%H%M%S)"
 log "Criando backup em: $BACKUP_DIR"

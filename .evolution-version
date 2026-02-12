@@ -1,0 +1,24 @@
+# Evolution API - Configuração de Versão
+# ==========================================
+# Este arquivo é a ÚNICA fonte de verdade para a versão da Evolution API.
+# Todos os docker-compose e scripts de deploy devem referenciar esta versão.
+#
+# IMPORTANTE:
+# - O repositório correto é: evoapicloud/evolution-api
+# - NÃO usar: atendai/evolution-api (abandonado desde v2.2.3, fev/2025)
+# - Sempre pinar uma versão específica (nunca usar :latest)
+#
+# Como atualizar:
+# 1. Verifique releases em: https://github.com/EvolutionAPI/evolution-api/releases
+# 2. Atualize EVOLUTION_VERSION abaixo
+# 3. Atualize todos os docker-compose*.yml (grep -r "evoapicloud" .)
+# 4. Teste localmente: ./test-local.sh
+# 5. Deploy: ./auto_deploy.sh
+#
+# Histórico:
+# v2.3.7 - 2025-06 - Upgrade de atendai/v2.2.3, fix Redis env vars (CACHE_REDIS_*)
+# v2.2.3 - 2025-02 - Última versão no repo atendai (DEPRECATED)
+
+EVOLUTION_IMAGE=evoapicloud/evolution-api
+EVOLUTION_VERSION=v2.3.7
+EVOLUTION_FULL_IMAGE=evoapicloud/evolution-api:v2.3.7

@@ -117,13 +117,15 @@ if [ $CPU_INT -gt 90 ] 2>/dev/null; then
     ((ALERTS++))
 fi
 
-# Enviar alertas críticos
+# Enviar alertas críticos (sempre, a qualquer hora)
 if [ $ALERTS -gt 0 ]; then
     send_whatsapp "${ALERT_MESSAGE}⏰ $(date)"
 fi
 
-# Status diário (sempre envia)
-if [ $ALERTS -eq 0 ]; then
+# Status diário OK — envia apenas 1x/dia (entre 5:30 e 6:29 da manhã)
+# Alertas de ERRO são enviados a qualquer momento pelo bloco acima
+CURRENT_HOUR=$(date +%H)
+if [ $ALERTS -eq 0 ] && [ "$CURRENT_HOUR" = "06" ]; then
     send_whatsapp "✅ Sistema OK\\nContainers: $CONTAINERS_OK/3\\nPostgreSQL: $POSTGRES_HEALTH ✅\\nRedis: $REDIS_HEALTH ✅\\nEvolution API: $EVOLUTION_HEALTH ✅\\nDisco: ${DISK_USAGE}%\\nMemória: ${MEM_PERCENT}%\\nCPU: ${CPU_USAGE}%\\n⏰ $(date)"
 fi
 

@@ -57,6 +57,20 @@ check_files() {
     done
 
     log "✅ Todos os arquivos necessários estão presentes"
+
+    # Validação anti-regressão: verificar imagem Docker
+    if [ -f "docker-compose.evolution.yml" ]; then
+        if grep -q "atendai/evolution-api" "docker-compose.evolution.yml"; then
+            error "⛔ DEPLOY BLOQUEADO! docker-compose.evolution.yml usa repo abandonado 'atendai'."
+            error "Use 'evoapicloud/evolution-api:vX.Y.Z'. Veja .evolution-version."
+            exit 1
+        fi
+        if grep -q "evolution-api:latest" "docker-compose.evolution.yml"; then
+            error "⛔ DEPLOY BLOQUEADO! Tag ':latest' detectada. Use versão pinada (ex: v2.3.7)."
+            exit 1
+        fi
+        log "✅ Validação de imagem Docker passou"
+    fi
 }
 
 # Testar conexão SSH
