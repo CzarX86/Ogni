@@ -2,7 +2,7 @@ import { computed, ref } from 'vue'
 import { api } from '@/services/api'
 import { APP_STORAGE_KEYS } from '@/services/clientStorage'
 
-export type AssistantTaskStatus = 'queued' | 'in_progress' | 'completed' | 'failed'
+export type AssistantTaskStatus = 'queued' | 'in_progress' | 'completed' | 'failed' | 'canceled'
 export type AssistantTaskType = 'reschedule_negotiation' | 'cancel_now_reschedule_later' | 'generic'
 export type AssistantTaskHistoryType = 'created' | 'status' | 'update' | 'summary' | 'title'
 
@@ -44,6 +44,7 @@ type UpdateAssistantTaskInput = Partial<Pick<AssistantTask, 'title' | 'status' |
 const MAX_TASKS = 40
 const MAX_TASK_HISTORY = 80
 const SYNC_DEBOUNCE_MS = 650
+const TASK_REQUEST_TIMEOUT_MS = 90_000
 
 const tasks = ref<AssistantTask[]>([])
 const hydrated = ref(false)
@@ -52,6 +53,8 @@ let syncTimer: ReturnType<typeof setTimeout> | null = null
 let syncInFlight = false
 let syncPending = false
 let localRevision = 0
+const inFlightRequests = new Map<string, AbortController>()
+const inFlightTimeouts = new Map<string, ReturnType<typeof setTimeout>>()
 
 const statusMeta = {
   queued: {
@@ -74,10 +77,15 @@ const statusMeta = {
     chipClass: 'border-[#f3a7a7] bg-[#452323] text-[#ffd0d0]',
     dotClass: 'border-[#f3aaaa] bg-[#d26464] shadow-[0_0_10px_rgba(210,100,100,0.45)]',
   },
+  canceled: {
+    label: 'Cancelada',
+    chipClass: 'border-[#b8bdcb] bg-[#2f3440] text-[#e4e8f4]',
+    dotClass: 'border-[#bec4d2] bg-[#6f7b95] shadow-[0_0_10px_rgba(111,123,149,0.45)]',
+  },
 } as const
 
 const isStatus = (value: string): value is AssistantTaskStatus => {
-  return value === 'queued' || value === 'in_progress' || value === 'completed' || value === 'failed'
+  return value === 'queued' || value === 'in_progress' || value === 'completed' || value === 'failed' || value === 'canceled'
 }
 
 const toTimestamp = (iso: string) => {
@@ -306,6 +314,32 @@ const markDirtyAndSync = () => {
   scheduleSync()
 }
 
+const clearTaskRequest = (taskId: string) => {
+  const timeout = inFlightTimeouts.get(taskId)
+  if (timeout) {
+    clearTimeout(timeout)
+    inFlightTimeouts.delete(taskId)
+  }
+  inFlightRequests.delete(taskId)
+}
+
+const registerTaskRequest = (taskId: string, controller: AbortController) => {
+  clearTaskRequest(taskId)
+  inFlightRequests.set(taskId, controller)
+  const timeout = setTimeout(() => {
+    const current = inFlightRequests.get(taskId)
+    if (current !== controller) return
+    current.abort('Task timeout')
+    clearTaskRequest(taskId)
+    updateTask(taskId, {
+      status: 'failed',
+      latestUpdate: 'Ação interrompida por tempo limite.',
+      summary: 'A requisição excedeu o tempo limite e foi interrompida automaticamente.',
+    })
+  }, TASK_REQUEST_TIMEOUT_MS)
+  inFlightTimeouts.set(taskId, timeout)
+}
+
 const ensureHydrated = () => {
   if (!hydrated.value && !hydratingPromise) {
     void hydrateFromBackend()
@@ -388,8 +422,39 @@ const updateTask = (taskId: string, patch: UpdateAssistantTaskInput) => {
 
 const clearAllTasks = () => {
   ensureHydrated()
+  for (const taskId of inFlightRequests.keys()) {
+    const controller = inFlightRequests.get(taskId)
+    controller?.abort('Tasks cleared')
+    clearTaskRequest(taskId)
+  }
   tasks.value = []
   markDirtyAndSync()
+}
+
+const canCancelTask = (taskId: string) => {
+  const task = tasks.value.find((entry) => entry.id === taskId)
+  if (!task) return false
+  return task.status === 'queued' || task.status === 'in_progress'
+}
+
+const cancelTask = (taskId: string, reason?: string) => {
+  ensureHydrated()
+  const task = tasks.value.find((entry) => entry.id === taskId)
+  if (!task) return false
+  if (task.status !== 'queued' && task.status !== 'in_progress') return false
+
+  const controller = inFlightRequests.get(taskId)
+  if (controller) {
+    controller.abort('Task canceled by user')
+    clearTaskRequest(taskId)
+  }
+
+  updateTask(taskId, {
+    status: 'canceled',
+    latestUpdate: reason || 'Ação cancelada manualmente.',
+    summary: reason || task.summary || 'A execução foi interrompida manualmente no painel da Orb.',
+  })
+  return true
 }
 
 const markTaskAsRead = (taskId: string) => {
@@ -413,6 +478,10 @@ export function useAIAssistantTasks() {
     updateTask,
     markTaskAsRead,
     clearAllTasks,
+    cancelTask,
+    canCancelTask,
+    registerTaskRequest,
+    clearTaskRequest,
     getStatusMeta,
     refreshFromBackend: () => hydrateFromBackend(true),
   }

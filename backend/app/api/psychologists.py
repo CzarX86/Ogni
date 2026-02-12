@@ -10,11 +10,83 @@ from app.services.auth import (
     get_current_user,
     get_roles_for_user,
     get_accountant_psychologist_ids,
+    resolve_finance_scope_for_user,
 )
 from app.services.avatar_resolver import build_psychologist_avatar_fields
 from app.models.schemas import Psychologist
 
 router = APIRouter(prefix="/psychologists", tags=["psychologists"])
+SUPPORTED_UI_PERSPECTIVES = {"owner", "psychologist", "patient", "accountant"}
+
+
+def _default_ui_preferences() -> Dict[str, Any]:
+    return {
+        "themeMode": "soft-modern",
+        "orbStyle": "liquid",
+        "orbPosition": "navbar",
+        "orbFloatingDesktop": None,
+        "density": "comfortable",
+        "sidebarCollapsed": False,
+        "preferredPerspective": "psychologist",
+    }
+
+
+def _normalize_ui_preferences(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    defaults = _default_ui_preferences()
+    source = raw if isinstance(raw, dict) else {}
+
+    orb_style = "rorschach" if str(source.get("orbStyle") or "").strip().lower() == "rorschach" else "liquid"
+    orb_position = "bottom-right" if str(source.get("orbPosition") or "").strip().lower() == "bottom-right" else "navbar"
+    density_raw = str(source.get("density") or "").strip().lower()
+    density = density_raw if density_raw in {"compact", "comfortable", "spacious"} else "comfortable"
+
+    preferred_raw = str(source.get("preferredPerspective") or "").strip().lower()
+    preferred = preferred_raw if preferred_raw in SUPPORTED_UI_PERSPECTIVES else defaults["preferredPerspective"]
+
+    floating_desktop: Optional[Dict[str, Any]] = None
+    floating_raw = source.get("orbFloatingDesktop")
+    if isinstance(floating_raw, dict):
+        edge = str(floating_raw.get("edge") or "").strip().lower()
+        try:
+            offset_y = float(floating_raw.get("offsetY"))
+        except Exception:
+            offset_y = None
+        if edge in {"left", "right"} and offset_y is not None and 0.0 <= offset_y <= 1.0:
+            floating_desktop = {"edge": edge, "offsetY": offset_y}
+
+    return {
+        "themeMode": str(source.get("themeMode") or defaults["themeMode"]),
+        "orbStyle": orb_style,
+        "orbPosition": orb_position,
+        "orbFloatingDesktop": floating_desktop,
+        "density": density,
+        "sidebarCollapsed": bool(source.get("sidebarCollapsed")),
+        "preferredPerspective": preferred,
+    }
+
+
+def _normalize_perspective(value: Optional[str], fallback: str = "psychologist") -> str:
+    normalized = str(value or fallback).strip().lower()
+    if normalized not in SUPPORTED_UI_PERSPECTIVES:
+        return fallback
+    return normalized
+
+
+def _resolve_allowed_perspective_for_user(user: Dict[str, Any], requested: Optional[str]) -> str:
+    normalized_requested = _normalize_perspective(requested)
+    roles = get_roles_for_user(user)
+    if "owner" in roles:
+        return normalized_requested
+    if "accountant" in roles:
+        return "accountant"
+    return "psychologist"
+
+
+def _get_psychologist_raw(psychologist_id: str) -> Dict[str, Any]:
+    doc = firebase_service.db.collection("psychologists").document(psychologist_id).get()
+    if not doc.exists:
+        return {}
+    return doc.to_dict() or {}
 
 
 class OnboardingTelemetryPayload(BaseModel):
@@ -34,7 +106,7 @@ ASSISTANT_TASKS_COLLECTION = "assistant_task_snapshots"
 MAX_ASSISTANT_TASKS = 40
 MAX_ASSISTANT_TASK_HISTORY = 80
 ALLOWED_ASSISTANT_TASK_TYPES = {"reschedule_negotiation", "cancel_now_reschedule_later", "generic"}
-ALLOWED_ASSISTANT_TASK_STATUSES = {"queued", "in_progress", "completed", "failed"}
+ALLOWED_ASSISTANT_TASK_STATUSES = {"queued", "in_progress", "completed", "failed", "canceled"}
 ALLOWED_ASSISTANT_TASK_HISTORY_TYPES = {"created", "status", "update", "summary", "title"}
 
 
@@ -374,6 +446,86 @@ async def get_settings(psychologist_id: str = Depends(get_psychologist_id)):
         }
     
     return psychologist.settings
+
+
+@router.get("/ui-preferences")
+async def get_ui_preferences(
+    perspective: str = Query(default="psychologist"),
+    psychologist_id: Optional[str] = Query(default=None),
+    user: Dict = Depends(get_current_user),
+):
+    normalized_perspective = _resolve_allowed_perspective_for_user(user, perspective)
+    scope_psychologist_id = resolve_finance_scope_for_user(user, psychologist_id)
+    raw_psychologist = _get_psychologist_raw(scope_psychologist_id)
+    settings = raw_psychologist.get("settings") if isinstance(raw_psychologist.get("settings"), dict) else {}
+
+    base_ui = _normalize_ui_preferences(settings.get("ui") if isinstance(settings, dict) else None)
+    ui_by_perspective = settings.get("ui_by_perspective") if isinstance(settings, dict) else {}
+    source_by_perspective = ui_by_perspective.get(normalized_perspective) if isinstance(ui_by_perspective, dict) else None
+
+    perspective_ui = _normalize_ui_preferences(source_by_perspective or base_ui)
+    # Always bind preferredPerspective to the requested bucket to avoid
+    # cross-perspective overwrite loops in the frontend.
+    perspective_ui["preferredPerspective"] = normalized_perspective
+
+    return {
+        "perspective": normalized_perspective,
+        "scope_psychologist_id": scope_psychologist_id,
+        "ui": perspective_ui,
+    }
+
+
+@router.post("/ui-preferences")
+async def update_ui_preferences(
+    payload: Dict[str, Any],
+    perspective: str = Query(default="psychologist"),
+    psychologist_id: Optional[str] = Query(default=None),
+    user: Dict = Depends(get_current_user),
+):
+    normalized_perspective = _resolve_allowed_perspective_for_user(user, perspective)
+    scope_psychologist_id = resolve_finance_scope_for_user(user, psychologist_id)
+    raw_psychologist = _get_psychologist_raw(scope_psychologist_id)
+
+    settings = raw_psychologist.get("settings") if isinstance(raw_psychologist.get("settings"), dict) else {}
+    base_ui = _normalize_ui_preferences(settings.get("ui") if isinstance(settings, dict) else None)
+    ui_by_perspective = settings.get("ui_by_perspective") if isinstance(settings.get("ui_by_perspective"), dict) else {}
+
+    incoming_ui = payload.get("ui") if isinstance(payload.get("ui"), dict) else payload
+    normalized_incoming_ui = _normalize_ui_preferences(incoming_ui if isinstance(incoming_ui, dict) else {})
+
+    # Persist this payload in the bucket requested by the caller.
+    preferred_perspective = normalized_perspective
+    normalized_incoming_ui["preferredPerspective"] = preferred_perspective
+
+    next_ui_by_perspective = dict(ui_by_perspective)
+    next_ui_by_perspective[normalized_perspective] = normalized_incoming_ui
+
+    # Keep `settings.ui` as the source for cross-app defaults + preferred perspective.
+    merged_base_ui = {
+        **base_ui,
+        "preferredPerspective": preferred_perspective,
+    }
+
+    next_settings = {
+        **settings,
+        "ui": merged_base_ui,
+        "ui_by_perspective": next_ui_by_perspective,
+    }
+
+    firebase_service.update(
+        "psychologists",
+        scope_psychologist_id,
+        {"settings": next_settings},
+        user_id=user.get("uid", scope_psychologist_id),
+    )
+
+    return {
+        "message": "UI preferences updated successfully",
+        "perspective": normalized_perspective,
+        "scope_psychologist_id": scope_psychologist_id,
+        "ui": normalized_incoming_ui,
+    }
+
 
 @router.get("/subscription")
 async def get_subscription(psychologist_id: str = Depends(get_psychologist_id)):

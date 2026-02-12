@@ -1,5 +1,6 @@
 from app.services.whatsapp_service import whatsapp_service
 from app.services.whatsapp_dispatcher import whatsapp_dispatcher
+import hashlib
 
 class WhatsAppTools:
     def __init__(self, tenant_id: str):
@@ -21,7 +22,7 @@ class WhatsAppTools:
                 instance_name=self.instance_name,
                 number=number,
                 text=message,
-                idempotency_key=f"agent:{self.tenant_id}:{number}:{hash(message)}",
+                idempotency_key=f"agent:{self.tenant_id}:{number}:{hashlib.sha256(message.encode('utf-8')).hexdigest()[:24]}",
                 context_type="agent_tool",
                 context_id=self.tenant_id,
             )

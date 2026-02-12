@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, inject, onMounted, watch } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
+import { useRouter, useRoute, type RouteLocationRaw } from 'vue-router'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet'
 import { Separator } from '@/components/ui/separator'
@@ -43,11 +43,16 @@ import { usePerspective, type Perspective } from '@/composables/usePerspective'
 import { useAuth } from '@/composables/useAuth'
 import { api } from '@/services/api'
 import { resolveAvatarUrl, avatarInitials } from '@/lib/avatar'
+import {
+  isRouteAllowedForPerspective,
+  resolveDefaultPathByPerspective,
+} from '@/config/perspectiveAccess'
 
 interface MenuItem {
   label: string
   icon: any
   path: string
+  query?: Record<string, string>
   external?: boolean
   activePrefixes?: string[]
 }
@@ -115,7 +120,7 @@ const isAccountantMode = computed(() => hasAccountantRole.value && !isActualOwne
 const isAccountantNavigation = computed(() => isAccountantMode.value || perspective.value === 'accountant')
 const showSubscriptionMenuItem = computed(() => perspective.value === 'psychologist' && !isAccountantMode.value)
 const showPerspectiveShortcuts = computed(() => isActualOwner.value)
-const showGeneralAccountActions = computed(() => !isAccountantNavigation.value)
+const showGeneralAccountActions = computed(() => true)
 const profile = ref<any>(null)
 
 const perspectiveOptions: PerspectiveOption[] = [
@@ -159,7 +164,10 @@ const menuGroups = computed<MenuGroup[]>(() => {
         id: 'accounting',
         label: 'Contábil',
         icon: ReceiptText,
-        items: [{ label: 'Portal do Contador', icon: ReceiptText, path: '/accountant' }],
+        items: [
+          { label: 'Financeiro', icon: Banknote, path: '/finance', activePrefixes: ['/finance'] },
+          { label: 'Portal do Contador', icon: ReceiptText, path: '/accountant' },
+        ],
       },
       {
         id: 'resources',
@@ -176,7 +184,10 @@ const menuGroups = computed<MenuGroup[]>(() => {
         id: 'patient',
         label: 'Paciente',
         icon: Users,
-        items: [{ label: 'Meus Documentos', icon: FileText, path: '/records' }],
+        items: [
+          { label: 'Financeiro', icon: Banknote, path: '/finance', activePrefixes: ['/finance'] },
+          { label: 'Meus Documentos', icon: FileText, path: '/records' },
+        ],
       },
       {
         id: 'resources',
@@ -194,19 +205,21 @@ const menuGroups = computed<MenuGroup[]>(() => {
         label: 'Administração',
         icon: Shield,
         items: [
-          { label: 'Dashboard SaaS', icon: LayoutDashboard, path: '/dashboard' },
+          { label: 'Visão Geral', icon: LayoutDashboard, path: '/dashboard', query: { tab: 'overview' } },
+          { label: 'Operação & Suporte', icon: Users, path: '/dashboard', query: { tab: 'operations' } },
+          { label: 'Integrações', icon: Sparkles, path: '/dashboard', query: { tab: 'integrations' } },
+          { label: 'Operação Contábil', icon: Banknote, path: '/dashboard', query: { tab: 'accounting' } },
+          { label: 'Onboarding FAQ', icon: FileText, path: '/dashboard', query: { tab: 'onboarding' } },
           { label: 'Curadoria IA', icon: BookOpen, path: '/curator' },
           { label: 'Orb Studio', icon: Palette, path: '/admin/orb', activePrefixes: ['/admin/orb'] },
         ],
       },
       {
-        id: 'operations',
-        label: 'Operação',
-        icon: Users,
+        id: 'business',
+        label: 'Financeiro SaaS',
+        icon: Banknote,
         items: [
-          { label: 'Pacientes', icon: Users, path: '/patients', activePrefixes: ['/patients'] },
-          { label: 'Prontuário', icon: FileText, path: '/records' },
-          { label: 'Financeiro', icon: Banknote, path: '/finance', activePrefixes: ['/finance'] },
+          { label: 'Painel Financeiro', icon: Banknote, path: '/finance', activePrefixes: ['/finance'] },
         ],
       },
       {
@@ -236,6 +249,7 @@ const menuGroups = computed<MenuGroup[]>(() => {
         { label: 'Agenda', icon: LayoutDashboard, path: '/dashboard' },
         { label: 'Pacientes', icon: Users, path: '/patients', activePrefixes: ['/patients'] },
         { label: 'Prontuário', icon: FileText, path: '/records' },
+        { label: 'Supervisão', icon: Sparkles, path: '/supervision', activePrefixes: ['/supervision'] },
       ],
     },
     {
@@ -256,9 +270,37 @@ const menuGroups = computed<MenuGroup[]>(() => {
   ]
 })
 
+const normalizeRouteQueryValue = (value: unknown) => {
+  if (Array.isArray(value)) return String(value[0] || '')
+  return String(value || '')
+}
+
+const menuItemQueryMatches = (item: MenuItem) => {
+  if (!item.query) return true
+  return Object.entries(item.query).every(([key, expected]) => {
+    return normalizeRouteQueryValue(route.query[key]) === String(expected)
+  })
+}
+
+const resolveMenuItemTo = (item: MenuItem): RouteLocationRaw => {
+  if (!item.query) return item.path
+  return {
+    path: item.path,
+    query: item.query,
+  }
+}
+
+const menuItemKey = (item: MenuItem) => {
+  if (!item.query) return `${item.path}:${item.label}`
+  const querySignature = Object.entries(item.query)
+    .map(([key, value]) => `${key}=${value}`)
+    .join('&')
+  return `${item.path}:${item.label}:${querySignature}`
+}
+
 const isMenuItemActive = (item: MenuItem) => {
   if (item.external) return false
-  if (route.path === item.path) return true
+  if (route.path === item.path && menuItemQueryMatches(item)) return true
   return item.activePrefixes?.some((prefix) => route.path.startsWith(prefix)) ?? false
 }
 
@@ -294,14 +336,11 @@ const openTaskDetailFromOrb = (taskId: string) => {
 
 const setPerspectiveAndNavigate = async (target: Perspective) => {
   perspective.value = target
-
-  if (target === 'patient') {
-    await router.push('/records')
-  } else if (target === 'accountant') {
-    await router.push('/accountant')
-  } else {
-    await router.push('/dashboard')
-  }
+  const fallbackPath = resolveDefaultPathByPerspective(target, {
+    isOwner: isActualOwner.value,
+    isAccountantMode: isAccountantMode.value,
+  })
+  await router.push(fallbackPath)
 
   isOpen.value = false
 }
@@ -369,6 +408,32 @@ watch(
   { immediate: true },
 )
 
+watch(
+  [perspective, () => route.path, isActualOwner, hasAccountantRole],
+  async () => {
+    if (!permissions.value) return
+
+    const requiresAuth = route.matched.some((record) => record.meta.requiresAuth)
+    if (!requiresAuth) return
+
+    const allowed = isRouteAllowedForPerspective({
+      perspective: perspective.value,
+      path: route.path,
+      isOwner: isActualOwner.value,
+      isAccountantMode: isAccountantMode.value,
+    })
+    if (allowed) return
+
+    const fallbackPath = resolveDefaultPathByPerspective(perspective.value, {
+      isOwner: isActualOwner.value,
+      isAccountantMode: isAccountantMode.value,
+    })
+    if (route.path === fallbackPath) return
+    await router.push(fallbackPath)
+  },
+  { immediate: true },
+)
+
 watch(recentTasks, (tasks) => {
   if (tasks.length === 0) {
     hoveredOrbTaskId.value = null
@@ -381,82 +446,11 @@ watch(recentTasks, (tasks) => {
 </script>
 
 <template>
-  <nav class="border-b border-slate-200/50 bg-white/90 backdrop-blur-md sticky top-0 z-50 shadow-sm transition-all duration-300">
+  <nav class="border-b border-slate-200/50 bg-white/90 backdrop-blur-md sticky top-0 z-50 shadow-sm transition-all duration-300 safe-top-padding">
     <div class="flex h-16 items-center px-4 md:px-8 max-w-7xl mx-auto justify-between">
       <div class="flex items-center gap-3">
-        <div v-if="showOrbInNavbar" class="group/orb relative">
-          <button
-            type="button"
-            class="relative rounded-full p-0.5 transition-transform duration-300 hover:scale-105 active:scale-95"
-            title="AI Assistant"
-            @click="openAssistantChat"
-          >
-            <AssistantOrb
-              :size="36"
-              :state="assistantState"
-              :audio-reactive="true"
-              class="transition-opacity ring-2 ring-transparent group-hover/orb:ring-slate-100 rounded-full"
-            />
-          </button>
-
-          <div class="absolute -inset-3 pointer-events-none">
-            <button
-              v-for="dot in orbTaskDots"
-              :key="dot.task.id"
-              type="button"
-              :style="dot.style"
-              :class="[
-                'absolute h-2.5 w-2.5 rounded-full border transition-all duration-300 pointer-events-auto',
-                getStatusMeta(dot.task.status).dotClass,
-                hoveredOrbTaskId === dot.task.id
-                  ? 'opacity-100 scale-110 ring-2 ring-emerald-200/70'
-                  : 'opacity-30 scale-90 group-hover/orb:opacity-95 group-hover/orb:scale-105'
-              ]"
-              @mouseenter="hoveredOrbTaskId = dot.task.id"
-              @mouseleave="hoveredOrbTaskId = null"
-              @click.stop="openTaskDetailFromOrb(dot.task.id)"
-            >
-              <span class="sr-only">{{ dot.task.title }}</span>
-            </button>
-
-            <div
-              v-if="hoveredOrbTask"
-              class="absolute top-full left-0 mt-3 w-[240px] rounded-2xl border border-slate-700/80 bg-slate-950/95 px-3 py-2.5 shadow-2xl pointer-events-none z-20"
-            >
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[10px] font-black uppercase tracking-[0.12em] text-slate-200">Tarefa IA</span>
-                <span :class="['rounded-full border px-2 py-0.5 text-[10px] font-bold', getStatusMeta(hoveredOrbTask.status).chipClass]">
-                  {{ getStatusMeta(hoveredOrbTask.status).label }}
-                </span>
-              </div>
-              <p class="mt-1 text-[11px] font-semibold text-slate-100 truncate">{{ hoveredOrbTask.title }}</p>
-              <p class="mt-1 text-[10px] text-slate-300 leading-tight">{{ compactTaskUpdate(hoveredOrbTask.latestUpdate) }}</p>
-              <p class="mt-1 text-[9px] text-slate-400">{{ formatTaskTimestamp(hoveredOrbTask.updatedAt) }}</p>
-            </div>
-          </div>
-
-          <div class="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 pointer-events-none">
-            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-            <span class="relative inline-flex rounded-full h-3.5 w-3.5 bg-emerald-500 border border-white/60"></span>
-          </div>
-
-          <div class="absolute top-full left-0 mt-2 opacity-0 group-hover/orb:opacity-100 translate-y-2 group-hover/orb:translate-y-0 transition-all duration-300 pointer-events-none">
-            <div class="px-2.5 py-1 rounded-xl border border-emerald-500/35 bg-slate-950/90 text-[9px] font-bold text-emerald-300 uppercase tracking-wider whitespace-nowrap shadow-2xl">
-              {{ unreadTasksCount > 0 ? `${unreadTasksCount} novidade(s)` : (activeTasksCount > 0 ? `${activeTasksCount} tarefa(s) ativa(s)` : 'Falar com Assistente') }}
-            </div>
-          </div>
-        </div>
-
-        <AssistantOrb v-else :size="36" variant="logo" state="idle" :audio-reactive="false" class="flex-shrink-0" />
-        <button
-          v-if="showOrbInNavbar"
-          type="button"
-          class="font-bold text-lg hidden md:block text-slate-900 text-left"
-          @click="openAssistantChat"
-        >
-          RorschApp
-        </button>
-        <span v-else class="font-bold text-lg hidden md:block text-slate-900">RorschApp</span>
+        <AssistantOrb :size="36" variant="logo" state="idle" :audio-reactive="false" class="flex-shrink-0" />
+        <span class="font-bold text-lg hidden md:block text-slate-900">RorschApp</span>
       </div>
 
       <div class="hidden md:flex items-center gap-2">
@@ -477,7 +471,7 @@ watch(recentTasks, (tasks) => {
               {{ group.label }}
             </p>
             <div class="space-y-1">
-              <template v-for="item in group.items" :key="item.path">
+              <template v-for="item in group.items" :key="menuItemKey(item)">
                 <a
                   v-if="item.external"
                   :href="item.path"
@@ -488,7 +482,7 @@ watch(recentTasks, (tasks) => {
                   <component :is="item.icon" class="w-4 h-4" />
                   {{ item.label }}
                 </a>
-                <router-link v-else :to="item.path" class="block">
+                <router-link v-else :to="resolveMenuItemTo(item)" class="block">
                   <span
                     class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors"
                     :class="isMenuItemActive(item) ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'"
@@ -502,8 +496,8 @@ watch(recentTasks, (tasks) => {
           </HoverCardContent>
         </HoverCard>
 
-        <DropdownMenu v-if="showPerspectiveShortcuts">
-          <DropdownMenuTrigger as-child>
+        <HoverCard v-if="showPerspectiveShortcuts" :open-delay="50" :close-delay="120">
+          <HoverCardTrigger as-child>
             <Button
               variant="ghost"
               class="ml-1 h-10 w-10 rounded-full border border-slate-200 bg-white p-0 shadow-sm hover:bg-slate-50 hover:shadow"
@@ -513,27 +507,99 @@ watch(recentTasks, (tasks) => {
                 <component :is="currentPerspectiveOption.icon" class="w-4 h-4" />
               </span>
             </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" class="w-60 rounded-2xl p-2 bg-white/95 backdrop-blur-xl border-slate-100 shadow-xl">
-            <DropdownMenuLabel class="font-bold text-slate-900">Alternar Visão</DropdownMenuLabel>
-            <DropdownMenuSeparator class="bg-slate-100" />
-            <DropdownMenuItem
-              v-for="option in perspectiveOptions"
-              :key="option.id"
-              class="rounded-xl cursor-pointer focus:bg-slate-50 text-slate-700"
-              @click="setPerspectiveAndNavigate(option.id)"
-            >
-              <span :class="['mr-2 h-6 w-6 rounded-full flex items-center justify-center', option.colorClass]">
-                <component :is="option.icon" class="w-3.5 h-3.5" />
-              </span>
-              <span class="flex-1">{{ option.label }}</span>
-              <Check v-if="perspective === option.id" class="w-4 h-4 text-emerald-600" />
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+          </HoverCardTrigger>
+          <HoverCardContent align="end" side="bottom" :side-offset="10" class="w-60 rounded-2xl p-2 bg-white/95 backdrop-blur-xl border-slate-100 shadow-xl">
+            <p class="px-2 pb-2 pt-1 text-xs font-bold text-slate-900">Alternar Visão</p>
+            <div class="space-y-1">
+              <button
+                v-for="option in perspectiveOptions"
+                :key="option.id"
+                type="button"
+                class="flex w-full items-center rounded-xl px-2.5 py-2 text-sm text-slate-700 transition-colors hover:bg-slate-50"
+                @click="setPerspectiveAndNavigate(option.id)"
+              >
+                <span :class="['mr-2 h-6 w-6 rounded-full flex items-center justify-center', option.colorClass]">
+                  <component :is="option.icon" class="w-3.5 h-3.5" />
+                </span>
+                <span class="flex-1 text-left">{{ option.label }}</span>
+                <Check v-if="perspective === option.id" class="w-4 h-4 text-emerald-600" />
+              </button>
+            </div>
+          </HoverCardContent>
+        </HoverCard>
       </div>
 
       <div class="flex items-center gap-4">
+        <div v-if="showOrbInNavbar" class="hidden md:flex items-center gap-2 mr-2">
+          <div class="group/orb relative">
+            <button
+              type="button"
+              class="relative rounded-full p-0.5 transition-transform duration-300 hover:scale-105 active:scale-95"
+              title="AI Assistant"
+              @click="openAssistantChat"
+            >
+              <AssistantOrb
+                :size="40"
+                :state="assistantState"
+                :audio-reactive="true"
+                class="transition-opacity ring-2 ring-transparent group-hover/orb:ring-slate-100 rounded-full"
+              />
+            </button>
+
+            <div class="absolute -inset-3 pointer-events-none">
+              <button
+                v-for="dot in orbTaskDots"
+                :key="dot.task.id"
+                type="button"
+                :style="dot.style"
+                :class="[
+                  'absolute h-2.5 w-2.5 rounded-full border transition-all duration-300 pointer-events-auto',
+                  getStatusMeta(dot.task.status).dotClass,
+                  hoveredOrbTaskId === dot.task.id
+                    ? 'opacity-100 scale-110 ring-2 ring-emerald-200/70'
+                    : 'opacity-30 scale-90 group-hover/orb:opacity-95 group-hover/orb:scale-105'
+                ]"
+                @mouseenter="hoveredOrbTaskId = dot.task.id"
+                @mouseleave="hoveredOrbTaskId = null"
+                @click.stop="openTaskDetailFromOrb(dot.task.id)"
+              >
+                <span class="sr-only">{{ dot.task.title }}</span>
+              </button>
+
+              <div
+                v-if="hoveredOrbTask"
+                class="absolute top-full right-0 mt-3 w-[240px] rounded-2xl border border-slate-700/80 bg-slate-950/95 px-3 py-2.5 shadow-2xl pointer-events-none z-20"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[10px] font-black uppercase tracking-[0.12em] text-slate-200">Tarefa IA</span>
+                  <span :class="['rounded-full border px-2 py-0.5 text-[10px] font-bold', getStatusMeta(hoveredOrbTask.status).chipClass]">
+                    {{ getStatusMeta(hoveredOrbTask.status).label }}
+                  </span>
+                </div>
+                <p class="mt-1 text-[11px] font-semibold text-slate-100 truncate">{{ hoveredOrbTask.title }}</p>
+                <p class="mt-1 text-[10px] text-slate-300 leading-tight">{{ compactTaskUpdate(hoveredOrbTask.latestUpdate) }}</p>
+                <p class="mt-1 text-[9px] text-slate-400">{{ formatTaskTimestamp(hoveredOrbTask.updatedAt) }}</p>
+              </div>
+            </div>
+
+            <div class="absolute -top-0.5 -right-0.5 flex h-3.5 w-3.5 pointer-events-none">
+              <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              <span class="relative inline-flex rounded-full h-3.5 w-3.5 bg-emerald-500 border border-white/60"></span>
+            </div>
+
+            <div class="absolute top-full right-0 mt-2 opacity-0 group-hover/orb:opacity-100 translate-y-2 group-hover/orb:translate-y-0 transition-all duration-300 pointer-events-none">
+              <div class="px-2.5 py-1 rounded-xl border border-emerald-500/35 bg-slate-950/90 text-[9px] font-bold text-emerald-300 uppercase tracking-wider whitespace-nowrap shadow-2xl">
+                {{ unreadTasksCount > 0 ? `${unreadTasksCount} novidade(s)` : (activeTasksCount > 0 ? `${activeTasksCount} tarefa(s) ativa(s)` : 'Falar com Assistente') }}
+              </div>
+            </div>
+          </div>
+
+          <button type="button" class="hidden lg:block text-right" @click="openAssistantChat">
+            <p class="text-xs font-semibold text-slate-700">AI Secretary</p>
+            <p class="text-[10px] text-emerald-600 animate-pulse">Online</p>
+          </button>
+        </div>
+
         <div class="hidden md:flex items-center gap-3 pl-4 border-l border-slate-200">
           <div class="text-right hidden lg:block">
             <p class="text-xs font-semibold text-slate-900">{{ profileName }}</p>
@@ -595,14 +661,14 @@ watch(recentTasks, (tasks) => {
             <nav class="flex flex-col gap-4">
               <div v-for="group in menuGroups" :key="`mobile-${group.id}`" class="space-y-1">
                 <p class="text-xs font-bold uppercase tracking-wider text-slate-400 px-2">{{ group.label }}</p>
-                <template v-for="item in group.items" :key="item.path">
+                <template v-for="item in group.items" :key="menuItemKey(item)">
                   <a v-if="item.external" :href="item.path" target="_blank" rel="noopener noreferrer" @click="isOpen = false">
                     <Button variant="ghost" class="w-full justify-start gap-3 h-11 text-sm rounded-xl text-slate-500">
                       <component :is="item.icon" class="w-4 h-4" />
                       {{ item.label }}
                     </Button>
                   </a>
-                  <router-link v-else :to="item.path" @click="isOpen = false">
+                  <router-link v-else :to="resolveMenuItemTo(item)" @click="isOpen = false">
                     <Button
                       :variant="isMenuItemActive(item) ? 'secondary' : 'ghost'"
                       class="w-full justify-start gap-3 h-11 text-sm rounded-xl"

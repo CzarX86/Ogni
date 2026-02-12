@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ref, nextTick, computed, watch } from 'vue'
+import { ref, nextTick, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '@/services/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Spinner } from '@/components/ui/spinner'
 import VoiceDictationInput from '@/components/ui/VoiceDictationInput.vue'
 import {
@@ -19,6 +19,9 @@ import {
   Loader2,
   ListTodo,
   ChevronDown,
+  Ban,
+  Trash2,
+  Pin,
 } from 'lucide-vue-next'
 import { useAssistant } from '@/composables/useAssistant'
 import { useUIPreferences } from '@/composables/useUIPreferences'
@@ -37,7 +40,7 @@ import AIAuthorizationModal from '@/components/assistant/AIAuthorizationModal.vu
 const { getSemanticContext } = useDOMScout()
 const { dispatchAction, showAuthModal, pendingAction, resolvePendingAction, initializePermissions } = useAIDispatcher()
 
-const { preferences } = useUIPreferences()
+const { preferences, setOrbFloatingDesktopPinned, savePreferencesNow } = useUIPreferences()
 const { isOpen, activeChannel, focusedTaskId, open, clearFocusedTask } = useAssistantSheet()
 const { state: assistantState, setSpeaking, setSuccess, setError, setAnalyzing } = useAssistant()
 const route = useRoute()
@@ -178,7 +181,360 @@ const floatingOrbRef = ref<InstanceType<typeof AssistantOrb> | null>(null)
 const dictationInputRef = ref<InstanceType<typeof VoiceDictationInput> | null>(null)
 const expandedTaskId = ref<string | null>(null)
 const hoveredOrbTaskId = ref<string | null>(null)
-const { recentTasks, activeTasksCount, getStatusMeta, markTaskAsRead } = useAIAssistantTasks()
+const showAllTasks = ref(false)
+const TASK_PANEL_VISIBLE_LIMIT = 8
+const {
+  recentTasks,
+  activeTasksCount,
+  getStatusMeta,
+  markTaskAsRead,
+  clearAllTasks,
+  cancelTask,
+  canCancelTask,
+} = useAIAssistantTasks()
+
+type RectBox = { left: number; right: number; top: number; bottom: number }
+
+const ORB_TRIGGER_SIZE_PX = 72
+const DRAG_THRESHOLD_PX = 8
+const EXCLUSION_PADDING_PX = 24
+const PIN_VISIBLE_MS = 10_000
+const AUTO_RETURN_IDLE_MS = 15_000
+const AUTO_RETURN_OUTSIDE_INTERACTIONS = 2
+const AUTO_RETURN_SCROLL_DELTA_PX = 140
+const EXCLUSION_GRACE_MS = 10_000
+const SCROLL_IGNORE_AFTER_EXCLUSION_MS = 4_000
+
+const orbTriggerRootRef = ref<HTMLElement | null>(null)
+const orbPointerActive = ref(false)
+const orbIsDragging = ref(false)
+const orbSuppressClick = ref(false)
+const orbTempMoved = ref(false)
+const orbPinVisible = ref(false)
+const orbOutsideInteractions = ref(0)
+const orbScrollDelta = ref(0)
+const orbLastScrollY = ref(0)
+const orbLastExclusionInteractionAt = ref(0)
+const orbViewport = ref({ w: 0, h: 0 })
+const orbExclusionRect = ref<RectBox | null>(null)
+const orbDragBaselineRect = ref<DOMRect | null>(null)
+const orbDragStart = ref({ x: 0, y: 0 })
+const orbDragStartOffset = ref({ x: 0, y: 0 })
+const orbOffset = ref({ x: 0, y: 0 })
+
+let orbPinTimer: ReturnType<typeof setTimeout> | null = null
+let orbIdleTimer: ReturnType<typeof setTimeout> | null = null
+let orbAutoReturnListenersEnabled = false
+
+const isDragCapableDesktop = () => {
+  if (typeof window === 'undefined') return false
+  if (window.innerWidth < 768) return false
+  return window.matchMedia?.('(pointer:fine)').matches === true
+}
+
+const clamp = (value: number, min: number, max: number) => {
+  return Math.min(max, Math.max(min, value))
+}
+
+const inflateRect = (rect: DOMRect, pad: number): RectBox => {
+  return {
+    left: rect.left - pad,
+    right: rect.right + pad,
+    top: rect.top - pad,
+    bottom: rect.bottom + pad,
+  }
+}
+
+const pointInRect = (x: number, y: number, rect: RectBox) => {
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+}
+
+const isOrbPinned = computed(() => {
+  if (preferences.value.orbPosition !== 'bottom-right') return false
+  return Boolean(preferences.value.orbFloatingDesktop && isDragCapableDesktop())
+})
+
+const orbPinnedStyle = computed(() => {
+  if (!isOrbPinned.value) return null
+  const pinned = preferences.value.orbFloatingDesktop
+  if (!pinned) return null
+  const viewportH = orbViewport.value.h || (typeof window !== 'undefined' ? window.innerHeight : 0)
+  const viewportW = orbViewport.value.w || (typeof window !== 'undefined' ? window.innerWidth : 0)
+  if (!viewportH || !viewportW) return null
+
+  const topInset = 72
+  const bottomInset = 96
+  const centerY = clamp(pinned.offsetY, 0, 1) * viewportH
+  const minTop = topInset
+  const maxTop = Math.max(minTop, viewportH - ORB_TRIGGER_SIZE_PX - bottomInset)
+  const top = clamp(centerY - ORB_TRIGGER_SIZE_PX / 2, minTop, maxTop)
+
+  return {
+    top: `${top}px`,
+    left: pinned.edge === 'left' ? '1rem' : undefined,
+    right: pinned.edge === 'right' ? '1rem' : undefined,
+    bottom: undefined,
+  } as Record<string, string | undefined>
+})
+
+const orbTriggerWrapperClass = computed(() => {
+  const classes = [
+    'fixed z-[200] transition-all duration-700 cubic-bezier(0.16, 1, 0.3, 1)',
+    isOpen.value ? 'opacity-0 translate-y-20 pointer-events-none scale-0' : 'opacity-100 translate-y-0 pointer-events-auto scale-100',
+  ]
+  if (!isOrbPinned.value) {
+    classes.push('right-4 bottom-[max(5rem,calc(4rem+env(safe-area-inset-bottom)))]')
+  }
+  if (orbIsDragging.value) {
+    classes.push('!duration-0 !transition-none')
+  }
+  return classes
+})
+
+const orbTriggerWrapperStyle = computed(() => {
+  const style: Record<string, string> = {}
+  if (orbPinnedStyle.value) {
+    Object.assign(style, orbPinnedStyle.value)
+  }
+  if (orbOffset.value.x !== 0 || orbOffset.value.y !== 0) {
+    style.transform = `translate3d(${orbOffset.value.x}px, ${orbOffset.value.y}px, 0)`
+  }
+  return style
+})
+
+const clearOrbTimers = () => {
+  if (orbPinTimer) {
+    clearTimeout(orbPinTimer)
+    orbPinTimer = null
+  }
+  if (orbIdleTimer) {
+    clearTimeout(orbIdleTimer)
+    orbIdleTimer = null
+  }
+}
+
+const disableOrbAutoReturnListeners = () => {
+  if (!orbAutoReturnListenersEnabled || typeof window === 'undefined') return
+  window.removeEventListener('pointerdown', onWindowPointerDownCapture, true)
+  window.removeEventListener('scroll', onWindowScroll, true)
+  orbAutoReturnListenersEnabled = false
+}
+
+const returnOrbToBaseline = () => {
+  orbTempMoved.value = false
+  orbPinVisible.value = false
+  orbOutsideInteractions.value = 0
+  orbScrollDelta.value = 0
+  orbLastExclusionInteractionAt.value = 0
+  orbExclusionRect.value = null
+  orbDragBaselineRect.value = null
+  orbOffset.value = { x: 0, y: 0 }
+  clearOrbTimers()
+  disableOrbAutoReturnListeners()
+}
+
+const scheduleOrbIdleReturn = () => {
+  if (!orbTempMoved.value) return
+  if (orbIdleTimer) clearTimeout(orbIdleTimer)
+  orbIdleTimer = setTimeout(() => {
+    if (!orbTempMoved.value) return
+    const lastExclusion = orbLastExclusionInteractionAt.value
+    if (lastExclusion && Date.now() - lastExclusion < EXCLUSION_GRACE_MS) {
+      scheduleOrbIdleReturn()
+      return
+    }
+    returnOrbToBaseline()
+  }, AUTO_RETURN_IDLE_MS)
+}
+
+function onWindowPointerDownCapture(e: PointerEvent) {
+  if (!orbTempMoved.value) return
+  const root = orbTriggerRootRef.value
+  if (root && e.target instanceof Node && root.contains(e.target)) return
+
+  const rect = orbExclusionRect.value
+  if (rect && pointInRect(e.clientX, e.clientY, rect)) {
+    orbLastExclusionInteractionAt.value = Date.now()
+    scheduleOrbIdleReturn()
+    return
+  }
+
+  orbOutsideInteractions.value += 1
+  if (orbOutsideInteractions.value >= AUTO_RETURN_OUTSIDE_INTERACTIONS) {
+    returnOrbToBaseline()
+    return
+  }
+  scheduleOrbIdleReturn()
+}
+
+function onWindowScroll() {
+  if (!orbTempMoved.value) return
+  if (typeof window === 'undefined') return
+
+  const currentY = window.scrollY
+  const delta = Math.abs(currentY - orbLastScrollY.value)
+  orbLastScrollY.value = currentY
+  orbScrollDelta.value += delta
+
+  const lastExclusion = orbLastExclusionInteractionAt.value
+  if (lastExclusion && Date.now() - lastExclusion < SCROLL_IGNORE_AFTER_EXCLUSION_MS) {
+    scheduleOrbIdleReturn()
+    return
+  }
+
+  if (orbScrollDelta.value >= AUTO_RETURN_SCROLL_DELTA_PX) {
+    returnOrbToBaseline()
+    return
+  }
+  scheduleOrbIdleReturn()
+}
+
+const enableOrbAutoReturnListeners = () => {
+  if (orbAutoReturnListenersEnabled || typeof window === 'undefined') return
+  window.addEventListener('pointerdown', onWindowPointerDownCapture, true)
+  window.addEventListener('scroll', onWindowScroll, true)
+  orbAutoReturnListenersEnabled = true
+}
+
+const clampOrbOffset = (x: number, y: number) => {
+  const baseline = orbDragBaselineRect.value
+  if (!baseline || typeof window === 'undefined') return { x, y }
+  const viewportW = orbViewport.value.w || window.innerWidth
+  const viewportH = orbViewport.value.h || window.innerHeight
+  const margin = 8
+
+  const minX = margin - baseline.left
+  const maxX = (viewportW - margin) - baseline.right
+  const minY = margin - baseline.top
+  const maxY = (viewportH - margin) - baseline.bottom
+
+  return {
+    x: clamp(x, minX, maxX),
+    y: clamp(y, minY, maxY),
+  }
+}
+
+const armOrbTempMode = () => {
+  if (orbOffset.value.x === 0 && orbOffset.value.y === 0) return
+  orbTempMoved.value = true
+  orbPinVisible.value = true
+  orbOutsideInteractions.value = 0
+  orbScrollDelta.value = 0
+  orbLastScrollY.value = typeof window !== 'undefined' ? window.scrollY : 0
+  orbLastExclusionInteractionAt.value = 0
+  enableOrbAutoReturnListeners()
+  scheduleOrbIdleReturn()
+
+  if (orbPinTimer) clearTimeout(orbPinTimer)
+  orbPinTimer = setTimeout(() => {
+    orbPinVisible.value = false
+  }, PIN_VISIBLE_MS)
+}
+
+const onOrbPointerDown = (e: PointerEvent) => {
+  if (!showOrbTrigger.value) return
+  if (!isDragCapableDesktop()) return
+  if (e.button !== 0) return
+
+  const target = e.target as HTMLElement | null
+  if (target?.closest?.('[data-orb-dot="true"]')) return
+
+  const root = orbTriggerRootRef.value
+  if (!root) return
+
+  orbPointerActive.value = true
+  orbIsDragging.value = false
+  orbSuppressClick.value = false
+  orbDragStart.value = { x: e.clientX, y: e.clientY }
+  orbDragStartOffset.value = { x: orbOffset.value.x, y: orbOffset.value.y }
+
+  orbDragBaselineRect.value = root.getBoundingClientRect()
+  orbExclusionRect.value = inflateRect(orbDragBaselineRect.value, EXCLUSION_PADDING_PX)
+
+  try {
+    root.setPointerCapture(e.pointerId)
+  } catch {
+    // Ignore pointer-capture failures.
+  }
+}
+
+const onOrbPointerMove = (e: PointerEvent) => {
+  if (!orbPointerActive.value) return
+  if (!isDragCapableDesktop()) return
+
+  const dx = e.clientX - orbDragStart.value.x
+  const dy = e.clientY - orbDragStart.value.y
+  if (!orbIsDragging.value) {
+    if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return
+    orbIsDragging.value = true
+    orbSuppressClick.value = true
+    orbTempMoved.value = false
+    orbPinVisible.value = false
+    disableOrbAutoReturnListeners()
+    clearOrbTimers()
+  }
+
+  const next = clampOrbOffset(orbDragStartOffset.value.x + dx, orbDragStartOffset.value.y + dy)
+  orbOffset.value = next
+}
+
+const onOrbPointerUp = (e: PointerEvent) => {
+  if (!orbPointerActive.value) return
+  orbPointerActive.value = false
+
+  const root = orbTriggerRootRef.value
+  try {
+    root?.releasePointerCapture(e.pointerId)
+  } catch {
+    // Ignore.
+  }
+
+  if (!orbIsDragging.value) return
+  orbIsDragging.value = false
+  armOrbTempMode()
+
+  setTimeout(() => {
+    orbSuppressClick.value = false
+  }, 0)
+}
+
+const onOrbActivate = () => {
+  if (orbSuppressClick.value || orbIsDragging.value) return
+  open({ channel: 'chat' })
+}
+
+const onOrbPin = async () => {
+  if (!orbTempMoved.value) return
+  if (!isDragCapableDesktop()) return
+  if (preferences.value.orbPosition !== 'bottom-right') return
+
+  const root = orbTriggerRootRef.value
+  if (!root || typeof window === 'undefined') return
+  const rect = root.getBoundingClientRect()
+  const viewportW = orbViewport.value.w || window.innerWidth
+  const viewportH = orbViewport.value.h || window.innerHeight
+
+  const centerX = rect.left + rect.width / 2
+  const centerY = rect.top + rect.height / 2
+  const edge = centerX < viewportW / 2 ? 'left' : 'right'
+  const offsetY = clamp(centerY / viewportH, 0, 1)
+
+  setOrbFloatingDesktopPinned({ edge, offsetY })
+  try {
+    await savePreferencesNow()
+    toast.success('Posição da Orb fixada.')
+  } catch (error) {
+    console.error('Failed to persist orb floating position', error)
+    toast.error('Não foi possível fixar a posição agora.')
+  } finally {
+    returnOrbToBaseline()
+  }
+}
+
+const updateOrbViewport = () => {
+  if (typeof window === 'undefined') return
+  orbViewport.value = { w: window.innerWidth, h: window.innerHeight }
+}
 
 const orbDotOffsets: Array<Record<string, string>> = [
   { top: '2px', left: '2px' },
@@ -200,13 +556,23 @@ const orbTaskDots = computed(() => {
 
 const unreadTasksCount = computed(() => orbTaskDots.value.length)
 
-const taskCards = computed<AssistantTask[]>(() => {
+const allTaskCards = computed<AssistantTask[]>(() => {
   const seen = new Set<string>()
   return recentTasks.value.filter((task) => {
     if (seen.has(task.id)) return false
     seen.add(task.id)
     return true
   })
+})
+
+const hiddenTaskCount = computed(() => {
+  const count = allTaskCards.value.length - TASK_PANEL_VISIBLE_LIMIT
+  return count > 0 ? count : 0
+})
+
+const taskCards = computed<AssistantTask[]>(() => {
+  if (showAllTasks.value) return allTaskCards.value
+  return allTaskCards.value.slice(0, TASK_PANEL_VISIBLE_LIMIT)
 })
 
 const hoveredOrbTask = computed<AssistantTask | null>(() => {
@@ -239,6 +605,7 @@ const getTaskTypeLabel = (type: AssistantTask['type']) => {
 
 const getTaskStatusIcon = (status: AssistantTask['status']) => {
   if (status === 'completed') return CheckCircle2
+  if (status === 'canceled') return Ban
   if (status === 'failed') return AlertTriangle
   if (status === 'in_progress') return Loader2
   return Clock3
@@ -246,6 +613,7 @@ const getTaskStatusIcon = (status: AssistantTask['status']) => {
 
 const getTaskStatusIconClass = (status: AssistantTask['status']) => {
   if (status === 'completed') return 'text-emerald-300'
+  if (status === 'canceled') return 'text-slate-300'
   if (status === 'failed') return 'text-rose-300'
   if (status === 'in_progress') return 'text-sky-300 animate-spin'
   return 'text-amber-300'
@@ -257,6 +625,31 @@ const getHistoryLabel = (type: AssistantTaskHistoryEntry['type']) => {
   if (type === 'summary') return 'Resumo'
   if (type === 'title') return 'Título'
   return 'Atualização'
+}
+
+const clearChatMessages = () => {
+  messages.value = []
+  quickReplies.value = []
+  message.value = ''
+}
+
+const clearTaskPanel = () => {
+  const confirmed = window.confirm('Limpar todas as tarefas do painel da Orb?')
+  if (!confirmed) return
+  clearAllTasks()
+  expandedTaskId.value = null
+  hoveredOrbTaskId.value = null
+}
+
+const requestTaskCancel = (taskId: string) => {
+  const confirmed = window.confirm('Cancelar esta ação pendente?')
+  if (!confirmed) return
+  const canceled = cancelTask(taskId, 'Ação cancelada manualmente no painel da Orb.')
+  if (!canceled) {
+    toast.info('Essa tarefa não está mais pendente.')
+    return
+  }
+  toast.success('Ação pendente cancelada.')
 }
 
 const getTaskHistory = (task: AssistantTask): AssistantTaskHistoryEntry[] => {
@@ -518,6 +911,16 @@ const showOrbTrigger = computed(() => {
   return preferences.value.orbPosition === 'bottom-right'
 })
 
+watch(showOrbTrigger, (visible) => {
+  if (!visible) {
+    returnOrbToBaseline()
+  }
+}, { immediate: true })
+
+watch(() => preferences.value.orbPosition, () => {
+  returnOrbToBaseline()
+})
+
 watch([isOnboardingRoute, onboardingStep], ([isOnboarding, step]) => {
   if (!isOnboarding) return
   fetchOnboardingHelp(step)
@@ -567,19 +970,41 @@ watch(isOpen, async (val) => {
     }
   }
 })
+
+onMounted(() => {
+  updateOrbViewport()
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', updateOrbViewport)
+  }
+})
+
+onUnmounted(() => {
+  clearOrbTimers()
+  disableOrbAutoReturnListeners()
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', updateOrbViewport)
+  }
+})
 </script>
 
 <template>
   <Sheet v-model:open="isOpen">
     <div
       v-if="showOrbTrigger"
-      :class="[
-        'fixed right-4 bottom-[max(5rem,calc(4rem+env(safe-area-inset-bottom)))] z-[200] transition-all duration-700 cubic-bezier(0.16, 1, 0.3, 1)',
-        isOpen ? 'opacity-0 translate-y-20 pointer-events-none scale-0' : 'opacity-100 translate-y-0 pointer-events-auto scale-100'
-      ]"
+      ref="orbTriggerRootRef"
+      :class="orbTriggerWrapperClass"
+      :style="orbTriggerWrapperStyle"
+      @pointerdown="onOrbPointerDown"
+      @pointermove="onOrbPointerMove"
+      @pointerup="onOrbPointerUp"
+      @pointercancel="onOrbPointerUp"
     >
       <div class="group/orb relative pointer-events-auto">
-        <SheetTrigger asChild>
+        <button
+          type="button"
+          class="rounded-full bg-transparent border-none p-0 cursor-pointer select-none"
+          @click="onOrbActivate"
+        >
           <AssistantOrb
             ref="floatingOrbRef"
             :size="72"
@@ -587,12 +1012,24 @@ watch(isOpen, async (val) => {
             :audio-reactive="true"
             class="shadow-[0_0_50px_rgba(16,185,129,0.2)] border-none hover:shadow-[0_0_80px_rgba(16,185,129,0.4)] transition-shadow duration-500"
           />
-        </SheetTrigger>
+        </button>
+
+        <button
+          v-if="orbTempMoved && orbPinVisible"
+          type="button"
+          data-orb-dot="true"
+          class="absolute -top-2 -left-2 h-7 w-7 rounded-full border border-emerald-300/50 bg-slate-950/90 text-emerald-200 shadow-2xl flex items-center justify-center pointer-events-auto hover:bg-slate-900"
+          title="Fixar nova posição"
+          @click.stop="onOrbPin"
+        >
+          <Pin class="w-4 h-4" />
+        </button>
         <div class="absolute -inset-4 pointer-events-none">
           <button
             v-for="dot in orbTaskDots"
             :key="dot.task.id"
             type="button"
+            data-orb-dot="true"
             :style="dot.style"
             :class="[
               'absolute h-3 w-3 rounded-full border transition-all duration-300 pointer-events-auto',
@@ -696,7 +1133,19 @@ watch(isOpen, async (val) => {
           <div class="px-4 md:px-6 pt-2 shrink-0">
             <div class="px-1 flex items-center justify-between">
               <span class="text-[10px] font-bold text-slate-300 uppercase tracking-widest">{{ pageContext }}</span>
-              <span class="text-[10px] text-slate-400 italic">Contexto atual</span>
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] text-slate-400 italic">Contexto atual</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  class="h-7 rounded-lg px-2 text-[10px] text-slate-300 hover:text-white hover:bg-slate-800/80"
+                  @click="clearChatMessages"
+                >
+                  <Trash2 class="w-3 h-3 mr-1" />
+                  Limpar chat
+                </Button>
+              </div>
             </div>
           </div>
 
@@ -834,10 +1283,37 @@ watch(isOpen, async (val) => {
                 <p class="text-[10px] font-black uppercase tracking-[0.16em] text-emerald-300">Tarefas Delegadas</p>
                 <p class="mt-1 text-[11px] text-slate-300">Cada tarefa aparece em um único card com status, resumo e histórico.</p>
               </div>
-              <span class="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-1 text-[10px] font-bold text-emerald-200">
-                {{ activeTasksCount }} ativa(s)
-              </span>
+              <div class="flex items-center gap-2">
+                <span class="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-1 text-[10px] font-bold text-emerald-200">
+                  {{ activeTasksCount }} ativa(s)
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  class="h-7 rounded-lg px-2 text-[10px] text-slate-300 hover:text-white hover:bg-slate-800/80"
+                  @click="clearTaskPanel"
+                >
+                  <Trash2 class="w-3 h-3 mr-1" />
+                  Limpar
+                </Button>
+              </div>
             </div>
+          </div>
+
+          <div v-if="hiddenTaskCount > 0" class="rounded-xl border border-slate-700/70 bg-slate-900/55 px-3 py-2 text-[11px] text-slate-300 flex items-center justify-between gap-2">
+            <span>
+              Mostrando {{ taskCards.length }} de {{ allTaskCards.length }} tarefas.
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              class="h-7 rounded-lg px-2 text-[10px] text-slate-200 hover:bg-slate-800/80"
+              @click="showAllTasks = !showAllTasks"
+            >
+              {{ showAllTasks ? 'Ocultar histórico' : `Ver +${hiddenTaskCount}` }}
+            </Button>
           </div>
 
           <div v-if="taskCards.length === 0" class="rounded-xl border border-slate-700/70 bg-slate-900/50 px-3 py-3 text-[11px] text-slate-300">
@@ -864,6 +1340,17 @@ watch(isOpen, async (val) => {
                   <p class="mt-1 text-sm font-semibold text-slate-100 truncate">{{ task.title }}</p>
                 </div>
                 <div class="flex items-center gap-1.5">
+                  <Button
+                    v-if="canCancelTask(task.id)"
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    class="h-7 rounded-lg px-2 text-[10px] text-amber-200 hover:text-amber-100 hover:bg-amber-500/20"
+                    @click.stop="requestTaskCancel(task.id)"
+                  >
+                    <Ban class="w-3 h-3 mr-1" />
+                    Cancelar
+                  </Button>
                   <span v-if="task.isUnread" class="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></span>
                   <span :class="['rounded-full border px-2 py-0.5 text-[10px] font-bold', getStatusMeta(task.status).chipClass]">
                     {{ getStatusMeta(task.status).label }}

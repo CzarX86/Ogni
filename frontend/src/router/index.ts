@@ -2,7 +2,13 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { auth } from '../services/firebase'
 import { onAuthStateChanged } from 'firebase/auth'
 import { api } from '../services/api'
-import { clearClientPersistence } from '@/services/clientStorage'
+import { APP_STORAGE_KEYS, clearClientPersistence, getSessionValue, setSessionValue } from '@/services/clientStorage'
+import { useUIPreferences } from '@/composables/useUIPreferences'
+import type { Perspective } from '@/composables/usePerspective'
+import {
+  isRouteAllowedForPerspective,
+  resolveDefaultPathByPerspective,
+} from '@/config/perspectiveAccess'
 
 const LandingPage = () => import('../views/LandingPage.vue')
 const Dashboard = () => import('../views/Dashboard.vue')
@@ -24,6 +30,7 @@ const AdminOrbStudio = () => import('../views/AdminOrbStudio.vue')
 const OrbTest = () => import('../views/OrbTest.vue')
 const NeumorphicBento = () => import('../views/NeumorphicBento.vue')
 const AccountantAffiliateLanding = () => import('../views/AccountantAffiliateLanding.vue')
+const SupervisionHub = () => import('../views/SupervisionHub.vue')
 
 
 const routes = [
@@ -82,6 +89,12 @@ const routes = [
     path: '/settings',
     name: 'Settings',
     component: Settings,
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/supervision',
+    name: 'SupervisionHub',
+    component: SupervisionHub,
     meta: { requiresAuth: true }
   },
   {
@@ -244,6 +257,31 @@ const router = createRouter({
 })
 
 import { user as authUser } from '../composables/useAuth'
+const { preferences } = useUIPreferences()
+
+const resolveGuardPerspective = ({
+  isOwner,
+  isAccountant,
+}: {
+  isOwner: boolean
+  isAccountant: boolean
+}): Perspective => {
+  const sessionPreferred = String(getSessionValue(APP_STORAGE_KEYS.userPerspective) || '').trim().toLowerCase()
+  const statePreferred = String(preferences.value.preferredPerspective || '').trim().toLowerCase()
+  const preferredRaw = sessionPreferred || statePreferred
+  const preferred: Perspective | '' =
+    preferredRaw === 'owner' || preferredRaw === 'psychologist' || preferredRaw === 'patient' || preferredRaw === 'accountant'
+      ? preferredRaw
+      : ''
+
+  if (isAccountant && !isOwner) return 'accountant'
+  if (!preferred) return isOwner ? 'owner' : 'psychologist'
+
+  if (preferred === 'owner') return isOwner ? 'owner' : 'psychologist'
+  if (preferred === 'patient') return isOwner ? 'patient' : 'psychologist'
+  if (preferred === 'accountant') return isOwner || isAccountant ? 'accountant' : 'psychologist'
+  return preferred === 'psychologist' ? 'psychologist' : (isOwner ? 'owner' : 'psychologist')
+}
 
 // Navigation Guard
 router.beforeEach(async (to, _from, next) => {
@@ -284,20 +322,38 @@ router.beforeEach(async (to, _from, next) => {
     next('/login?verify=1')
   } else if (to.path === '/login' && currentUser && isVerifiedUser) {
     next('/dashboard')
-  } else if (requiresAuth && currentUser && isVerifiedUser && to.path !== '/onboarding') {
+  } else if (requiresAuth && currentUser && isVerifiedUser) {
     // Check if setup is completed
     try {
       const perms: any = await api.get('/psychologists/permissions')
       const isOwner = !!perms?.is_owner
       const roles: string[] = Array.isArray(perms?.roles) ? perms.roles : []
       const isAccountant = !isOwner && roles.includes('accountant')
+      const isAccountantMode = isAccountant && !isOwner
+      const activePerspective = resolveGuardPerspective({ isOwner, isAccountant })
+      const sessionPerspective = String(getSessionValue(APP_STORAGE_KEYS.userPerspective) || '').trim()
+      if (sessionPerspective !== activePerspective) {
+        setSessionValue(APP_STORAGE_KEYS.userPerspective, activePerspective)
+      }
+      if (preferences.value.preferredPerspective !== activePerspective) {
+        preferences.value.preferredPerspective = activePerspective
+      }
 
-      if (isAccountant) {
-        if (to.path !== '/accountant') {
-          return next('/accountant')
-        }
+      if (!isRouteAllowedForPerspective({
+        perspective: activePerspective,
+        path: to.path,
+        isOwner,
+        isAccountantMode,
+      })) {
+        const fallbackPath = resolveDefaultPathByPerspective(activePerspective, {
+          isOwner,
+          isAccountantMode,
+        })
+        if (to.path !== fallbackPath) return next(fallbackPath)
         return next()
       }
+
+      if (isAccountantMode) return next()
 
       if (to.path === '/curator' || to.path === '/admin/orb') {
         if (!isOwner) {
@@ -306,7 +362,7 @@ router.beforeEach(async (to, _from, next) => {
       }
 
       const profile: any = await api.get('/psychologists/me')
-      if (!isOwner && profile && !profile.setup_completed) {
+      if (!isOwner && profile && !profile.setup_completed && to.path !== '/onboarding') {
         return next('/onboarding')
       } else {
         return next()

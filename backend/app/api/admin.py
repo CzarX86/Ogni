@@ -51,6 +51,7 @@ ACCOUNTANT_LINK_COLLECTION = "psychologist_accountant_links"
 ACCOUNTANT_LEADS_COLLECTION = "accountant_leads"
 ONBOARDING_FAQ_COLLECTION = "onboarding_faq"
 ONBOARDING_FAQ_STATUS_VALUES = {"active", "draft", "suggestion", "archived"}
+AI_MODEL_PRICING_COLLECTION = "ai_model_pricing"
 
 ONBOARDING_STEP_META: Dict[int, Dict[str, str]] = {
     1: {
@@ -189,6 +190,21 @@ class AdminOnboardingFaqBrainstormPayload(BaseModel):
     model_id: Optional[str] = Field(default=None, max_length=80)
 
 
+class AdminAIModelPricingCreatePayload(BaseModel):
+    model_id: str = Field(..., min_length=2, max_length=120)
+    effective_from: str = Field(..., min_length=10, max_length=40)
+    input_usd_per_1k: float = Field(..., ge=0.0, le=1000.0)
+    output_usd_per_1k: float = Field(..., ge=0.0, le=1000.0)
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class AdminAIModelPricingUpdatePayload(BaseModel):
+    effective_from: Optional[str] = Field(default=None, min_length=10, max_length=40)
+    input_usd_per_1k: Optional[float] = Field(default=None, ge=0.0, le=1000.0)
+    output_usd_per_1k: Optional[float] = Field(default=None, ge=0.0, le=1000.0)
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
 def _ensure_owner(owner: bool) -> None:
     if not owner:
         raise HTTPException(status_code=403, detail="Acesso restrito.")
@@ -198,6 +214,57 @@ def _to_iso(value: Any) -> Any:
     if isinstance(value, datetime):
         return value.isoformat()
     return value
+
+
+def _coerce_datetime(value: Any) -> Optional[datetime]:
+    if isinstance(value, datetime):
+        if value.tzinfo is not None:
+            return value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except Exception:
+            return None
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+        return parsed
+    return None
+
+
+def _coerce_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except Exception:
+        return default
+
+
+def _monthly_subscription_amount(subscription: Dict[str, Any]) -> float:
+    amount = _coerce_float(subscription.get("amount"), 0.0)
+    cycle = str(subscription.get("billing_cycle") or "monthly").strip().lower()
+    if cycle == "yearly":
+        return amount / 12.0
+    return amount
+
+
+def _shift_month_start(base: datetime, delta_months: int) -> datetime:
+    month_index = (base.month - 1) + delta_months
+    year = base.year + (month_index // 12)
+    month = (month_index % 12) + 1
+    return datetime(year, month, 1)
+
+
+def _month_key(dt: datetime) -> str:
+    return f"{dt.year:04d}-{dt.month:02d}"
+
+
+def _month_label(month_key: str) -> str:
+    year = int(month_key[:4])
+    month = int(month_key[5:7])
+    return f"{month:02d}/{year}"
 
 
 def _get_psychologist_data(psychologist_id: str) -> Dict[str, Any]:
@@ -249,6 +316,65 @@ def _model_metadata() -> List[Dict[str, Any]]:
                 "availability_reason": None if is_available else f"Variável {api_key_env} não configurada.",
             }
         )
+    return items
+
+
+def _normalize_model_id_for_pricing(model_id: str) -> str:
+    normalized = str(model_id or "").strip().lower()
+    if "/" in normalized:
+        normalized = normalized.split("/")[-1].strip()
+    return normalized
+
+
+def _normalize_pricing_effective_from(raw: str) -> datetime:
+    parsed = _coerce_datetime(raw)
+    if parsed is None:
+        raise HTTPException(
+            status_code=400,
+            detail="effective_from inválido. Use data ISO (ex.: 2026-02-11 ou 2026-02-11T00:00:00Z).",
+        )
+    return parsed
+
+
+def _ai_pricing_doc_to_payload(doc: Any) -> Dict[str, Any]:
+    data = doc.to_dict() or {}
+    effective_from = _coerce_datetime(data.get("effective_from"))
+    if effective_from is None:
+        effective_from = datetime.utcnow()
+
+    return {
+        "id": data.get("id") or doc.id,
+        "model_id": _normalize_model_id_for_pricing(str(data.get("model_id") or data.get("model") or "")),
+        "effective_from": effective_from.isoformat(),
+        "input_usd_per_1k": _coerce_float(data.get("input_usd_per_1k"), 0.0),
+        "output_usd_per_1k": _coerce_float(data.get("output_usd_per_1k"), 0.0),
+        "note": str(data.get("note") or "").strip() or None,
+        "created_by": data.get("created_by"),
+        "updated_by": data.get("updated_by"),
+        "created_at": _to_iso(data.get("created_at")),
+        "updated_at": _to_iso(data.get("updated_at")),
+    }
+
+
+def _list_ai_pricing_rules(model_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    docs = firebase_service.db.collection(AI_MODEL_PRICING_COLLECTION).stream()
+    normalized_filter = _normalize_model_id_for_pricing(model_id) if model_id else ""
+    items: List[Dict[str, Any]] = []
+    for doc in docs:
+        payload = _ai_pricing_doc_to_payload(doc)
+        if not payload["model_id"] or not payload["effective_from"]:
+            continue
+        if normalized_filter and payload["model_id"] != normalized_filter:
+            continue
+        items.append(payload)
+    items.sort(
+        key=lambda item: (
+            item["model_id"],
+            _coerce_datetime(item.get("effective_from")) or datetime.min,
+            item.get("id") or "",
+        ),
+        reverse=True,
+    )
     return items
 
 
@@ -680,6 +806,188 @@ async def get_admin_overview(owner: bool = Depends(is_owner)):
         "feedback_pending": feedback_pending,
         "feedback_total": len(feedback_docs),
         "generated_at": datetime.utcnow().isoformat(),
+    }
+
+
+@router.get("/finance/dashboard")
+async def get_admin_finance_dashboard(
+    months: int = Query(default=6, ge=3, le=18),
+    owner: bool = Depends(is_owner),
+):
+    _ensure_owner(owner)
+
+    now = datetime.utcnow()
+    month_start = datetime(now.year, now.month, 1)
+    month_keys: List[str] = []
+    trend_by_month: Dict[str, Dict[str, Any]] = {}
+    for index in range(months):
+        bucket_start = _shift_month_start(month_start, -(months - 1 - index))
+        key = _month_key(bucket_start)
+        month_keys.append(key)
+        trend_by_month[key] = {
+            "month_key": key,
+            "month_label": _month_label(key),
+            "new_subscriptions": 0,
+            "new_mrr": 0.0,
+            "cumulative_mrr": 0.0,
+        }
+
+    status_keys = ["active", "trialing", "past_due", "canceled", "inactive"]
+    status_counts: Dict[str, int] = {key: 0 for key in status_keys}
+    plan_breakdown_map: Dict[str, Dict[str, Any]] = {}
+    upcoming_renewals: List[Dict[str, Any]] = []
+    trial_expirations: List[Dict[str, Any]] = []
+    attention_accounts: List[Dict[str, Any]] = []
+    total_mrr = 0.0
+
+    psychologists_docs = list(firebase_service.db.collection("psychologists").stream())
+    for doc in psychologists_docs:
+        raw = doc.to_dict() or {}
+        psychologist_id = raw.get("id") or doc.id
+        name = raw.get("name") or "Psicólogo"
+        email = raw.get("email") or ""
+        subscription = raw.get("subscription") or {}
+
+        status = str(subscription.get("status") or "inactive").strip().lower()
+        if status not in status_counts:
+            status = "inactive"
+        status_counts[status] += 1
+
+        plan_name = str(subscription.get("plan_name") or "Plano não definido").strip() or "Plano não definido"
+        monthly_amount = _monthly_subscription_amount(subscription)
+        started_at = _coerce_datetime(subscription.get("started_at"))
+        next_billing_date = _coerce_datetime(subscription.get("next_billing_date"))
+        trial_ends_at = _coerce_datetime(subscription.get("trial_ends_at"))
+        cancel_at_period_end = bool(subscription.get("cancel_at_period_end"))
+
+        if status in {"active", "trialing"}:
+            total_mrr += monthly_amount
+            plan_row = plan_breakdown_map.get(plan_name)
+            if not plan_row:
+                plan_row = {
+                    "plan_name": plan_name,
+                    "active": 0,
+                    "trialing": 0,
+                    "mrr": 0.0,
+                }
+                plan_breakdown_map[plan_name] = plan_row
+            if status == "active":
+                plan_row["active"] += 1
+            else:
+                plan_row["trialing"] += 1
+            plan_row["mrr"] += monthly_amount
+
+        if started_at:
+            started_key = _month_key(started_at)
+            if started_key in trend_by_month:
+                trend_by_month[started_key]["new_subscriptions"] += 1
+                trend_by_month[started_key]["new_mrr"] += monthly_amount
+
+        if next_billing_date and status in {"active", "trialing"}:
+            days_left = (next_billing_date.date() - now.date()).days
+            if 0 <= days_left <= 30:
+                upcoming_renewals.append(
+                    {
+                        "psychologist_id": psychologist_id,
+                        "name": name,
+                        "email": email,
+                        "plan_name": plan_name,
+                        "status": status,
+                        "date": _to_iso(next_billing_date),
+                        "days_left": days_left,
+                        "mrr": round(monthly_amount, 2),
+                    }
+                )
+
+        if trial_ends_at and status == "trialing":
+            days_left = (trial_ends_at.date() - now.date()).days
+            if 0 <= days_left <= 30:
+                trial_expirations.append(
+                    {
+                        "psychologist_id": psychologist_id,
+                        "name": name,
+                        "email": email,
+                        "plan_name": plan_name,
+                        "trial_ends_at": _to_iso(trial_ends_at),
+                        "days_left": days_left,
+                        "mrr": round(monthly_amount, 2),
+                    }
+                )
+
+        if status in {"past_due", "inactive", "canceled"} or cancel_at_period_end:
+            reason = "cancel_at_period_end" if cancel_at_period_end and status not in {"past_due", "inactive", "canceled"} else status
+            attention_accounts.append(
+                {
+                    "psychologist_id": psychologist_id,
+                    "name": name,
+                    "email": email,
+                    "plan_name": plan_name,
+                    "status": status,
+                    "reason": reason,
+                    "next_billing_date": _to_iso(next_billing_date),
+                    "trial_ends_at": _to_iso(trial_ends_at),
+                    "mrr": round(monthly_amount, 2),
+                }
+            )
+
+    cumulative_mrr = 0.0
+    monthly_trend: List[Dict[str, Any]] = []
+    for key in month_keys:
+        row = trend_by_month[key]
+        cumulative_mrr += row["new_mrr"]
+        monthly_trend.append(
+            {
+                **row,
+                "new_mrr": round(row["new_mrr"], 2),
+                "cumulative_mrr": round(cumulative_mrr, 2),
+            }
+        )
+
+    active_plus_trialing = status_counts["active"] + status_counts["trialing"]
+    plan_breakdown = sorted(
+        [
+            {
+                **item,
+                "mrr": round(item["mrr"], 2),
+                "accounts": int(item["active"] + item["trialing"]),
+            }
+            for item in plan_breakdown_map.values()
+        ],
+        key=lambda value: (value["mrr"], value["accounts"]),
+        reverse=True,
+    )
+    top_plan = plan_breakdown[0] if plan_breakdown else None
+
+    upcoming_renewals.sort(key=lambda value: (value["days_left"], value.get("name") or ""))
+    trial_expirations.sort(key=lambda value: (value["days_left"], value.get("name") or ""))
+    attention_accounts.sort(key=lambda value: (value.get("reason") != "past_due", value.get("name") or ""))
+
+    mrr = round(total_mrr, 2)
+    arr = round(mrr * 12, 2)
+    average_ticket = round((mrr / active_plus_trialing), 2) if active_plus_trialing > 0 else 0.0
+
+    return {
+        "kpis": {
+            "psychologists_total": len(psychologists_docs),
+            "subscriptions_active": status_counts["active"],
+            "subscriptions_trialing": status_counts["trialing"],
+            "subscriptions_past_due": status_counts["past_due"],
+            "subscriptions_canceled": status_counts["canceled"],
+            "subscriptions_inactive": status_counts["inactive"],
+            "pending_subscriptions": status_counts["inactive"] + status_counts["past_due"],
+            "monthly_run_rate_mrr": mrr,
+            "annual_run_rate_arr": arr,
+            "average_ticket_mrr": average_ticket,
+        },
+        "plan_breakdown": plan_breakdown,
+        "top_plan": top_plan,
+        "monthly_trend": monthly_trend,
+        "upcoming_renewals": upcoming_renewals[:20],
+        "trial_expirations": trial_expirations[:20],
+        "attention_accounts": attention_accounts[:40],
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "window_months": months,
+        "renewal_window_days": 30,
     }
 
 
@@ -1207,6 +1515,104 @@ async def update_ai_prompt_definition(
 async def list_ai_prompt_models(owner: bool = Depends(is_owner)):
     _ensure_owner(owner)
     return {"items": _model_metadata()}
+
+
+@router.get("/ai-pricing")
+async def list_ai_model_pricing(
+    model_id: Optional[str] = Query(default=None, max_length=120),
+    owner: bool = Depends(is_owner),
+):
+    _ensure_owner(owner)
+    items = _list_ai_pricing_rules(model_id=model_id)
+    return {
+        "items": items,
+        "models": _model_metadata(),
+        "count": len(items),
+    }
+
+
+@router.post("/ai-pricing")
+async def create_ai_model_pricing_rule(
+    payload: AdminAIModelPricingCreatePayload,
+    owner: bool = Depends(is_owner),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    _ensure_owner(owner)
+
+    model_id = _normalize_model_id_for_pricing(payload.model_id)
+    if not model_id:
+        raise HTTPException(status_code=400, detail="model_id inválido.")
+
+    effective_from = _normalize_pricing_effective_from(payload.effective_from)
+    now = datetime.utcnow()
+    doc_source = f"{model_id}|{effective_from.isoformat()}"
+    digest = hashlib.sha1(doc_source.encode("utf-8")).hexdigest()[:12]
+    doc_id = f"{model_id.replace('-', '_')}__{digest}"
+
+    data = {
+        "id": doc_id,
+        "model_id": model_id,
+        "effective_from": effective_from,
+        "input_usd_per_1k": max(0.0, float(payload.input_usd_per_1k)),
+        "output_usd_per_1k": max(0.0, float(payload.output_usd_per_1k)),
+        "note": (payload.note or "").strip() or None,
+        "created_by": user.get("uid", "owner"),
+        "updated_by": user.get("uid", "owner"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    firebase_service.db.collection(AI_MODEL_PRICING_COLLECTION).document(doc_id).set(data, merge=True)
+
+    doc = firebase_service.db.collection(AI_MODEL_PRICING_COLLECTION).document(doc_id).get()
+    item = _ai_pricing_doc_to_payload(doc)
+    return {"message": "Regra de preço salva com sucesso.", "item": item}
+
+
+@router.put("/ai-pricing/{rule_id}")
+async def update_ai_model_pricing_rule(
+    rule_id: str,
+    payload: AdminAIModelPricingUpdatePayload,
+    owner: bool = Depends(is_owner),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    _ensure_owner(owner)
+    doc_ref = firebase_service.db.collection(AI_MODEL_PRICING_COLLECTION).document(rule_id)
+    doc = doc_ref.get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail="Regra de preço não encontrada.")
+
+    updates = payload.model_dump(exclude_unset=True)
+    patch: Dict[str, Any] = {}
+    if "effective_from" in updates:
+        patch["effective_from"] = _normalize_pricing_effective_from(str(updates["effective_from"]))
+    if "input_usd_per_1k" in updates and updates["input_usd_per_1k"] is not None:
+        patch["input_usd_per_1k"] = max(0.0, float(updates["input_usd_per_1k"]))
+    if "output_usd_per_1k" in updates and updates["output_usd_per_1k"] is not None:
+        patch["output_usd_per_1k"] = max(0.0, float(updates["output_usd_per_1k"]))
+    if "note" in updates:
+        patch["note"] = str(updates["note"] or "").strip() or None
+
+    patch["updated_at"] = datetime.utcnow()
+    patch["updated_by"] = user.get("uid", "owner")
+    doc_ref.set(patch, merge=True)
+
+    updated = doc_ref.get()
+    item = _ai_pricing_doc_to_payload(updated)
+    return {"message": "Regra de preço atualizada.", "item": item}
+
+
+@router.delete("/ai-pricing/{rule_id}")
+async def delete_ai_model_pricing_rule(
+    rule_id: str,
+    owner: bool = Depends(is_owner),
+):
+    _ensure_owner(owner)
+    doc_ref = firebase_service.db.collection(AI_MODEL_PRICING_COLLECTION).document(rule_id)
+    doc = doc_ref.get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail="Regra de preço não encontrada.")
+    doc_ref.delete()
+    return {"message": "Regra removida com sucesso.", "id": rule_id}
 
 
 @router.get("/ai-prompts/{prompt_id}")

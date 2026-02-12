@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from app.services.alert_service import send_ops_alert
 from app.services.firebase import get_firestore_client
+from app.services.rate_limiter import enforce_rate_limit, RateLimitExceeded
 from app.services.whatsapp_service import whatsapp_service
 
 logger = logging.getLogger("psicosecretary")
@@ -74,6 +75,29 @@ class WhatsAppDispatcher:
     ) -> Dict[str, Any]:
         """Idempotent send with persistence and retry scheduling."""
         now = _utc_now()
+
+        try:
+            enforce_rate_limit(
+                "wa_send_instance",
+                instance_name,
+                int(os.getenv("WHATSAPP_SEND_MAX_PER_INSTANCE_PER_MIN", "180")),
+                60,
+            )
+            enforce_rate_limit(
+                "wa_send_number",
+                f"{instance_name}:{number}",
+                int(os.getenv("WHATSAPP_SEND_MAX_PER_NUMBER_PER_MIN", "20")),
+                60,
+            )
+        except RateLimitExceeded as exc:
+            return {
+                "ok": False,
+                "queued_retry": False,
+                "message_id": _idempotency_id(idempotency_key),
+                "status": "rate_limited",
+                "result": {"error": f"Rate limited. Retry in {exc.retry_after_seconds}s", "status_code": 429},
+            }
+
         message_id = _idempotency_id(idempotency_key)
         ref = self._message_ref(message_id)
         existing = ref.get()

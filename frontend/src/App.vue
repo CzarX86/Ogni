@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, provide } from 'vue'
+import { ref, computed, provide } from 'vue'
 import { useRoute } from 'vue-router'
 import { Toaster } from '@/components/ui/sonner'
 import Navbar from '@/components/layout/Navbar.vue'
@@ -7,19 +7,10 @@ import ChatWidget from '@/components/assistant/ChatWidget.vue'
 import LogoutOverlay from '@/components/auth/LogoutOverlay.vue'
 import MagneticTooltip from '@/components/ui/MagneticTooltip.vue'
 import { useAuth } from '@/composables/useAuth'
-import { useUIPreferences } from '@/composables/useUIPreferences'
 
 const { user } = useAuth()
-const { fetchPreferences } = useUIPreferences()
 // const router = useRouter() // Removed as unused
 const route = useRoute()
-
-// Fetch preferences when user is authenticated
-watch(user, async (newUser) => {
-  if (newUser) {
-    await fetchPreferences()
-  }
-}, { immediate: true })
 
 const isPublicPage = computed(() => {
   if (route.path === '/login') return true

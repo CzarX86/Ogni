@@ -1,24 +1,119 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { api } from '../services/api'
+import { usePerspective } from '@/composables/usePerspective'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
-import { Settings, Trash2, AlertCircle, TrendingUp, Download, Calculator, FileText, Briefcase, User } from 'lucide-vue-next'
+import { Trash2, AlertCircle, TrendingUp, Download, Calculator, FileText, Briefcase, User, Check, X, Plus } from 'lucide-vue-next'
 import { Spinner } from '@/components/ui/spinner'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import OwnerFinanceDashboard from '@/components/finance/OwnerFinanceDashboard.vue'
+import PatientFinanceDashboard from '@/components/finance/PatientFinanceDashboard.vue'
+import AccountantDashboard from '@/views/AccountantDashboard.vue'
+
+const { perspective, isActualOwner } = usePerspective()
+const isOwnerFinance = computed(() => perspective.value === 'owner' && isActualOwner.value)
+const isAccountantFinance = computed(() => perspective.value === 'accountant')
+const isPatientFinance = computed(() => perspective.value === 'patient')
+const isPsychologistFinance = computed(
+  () => !isOwnerFinance.value && !isAccountantFinance.value && !isPatientFinance.value
+)
 
 const dashboardData = ref<any>(null)
 const isLoading = ref(true)
-const recurringExpenses = ref<any[]>([])
+type ExpenseType = 'fixo' | 'percentual'
+type ExpenseRecurrence = 'mensal' | 'bimestral' | 'trimestral' | 'semestral' | 'anual'
+type PercentageBase = 'faturamento' | 'lucro_bruto' | 'lucro_liquido'
+
+type RecurringExpenseDTO = {
+  id?: string
+  preset_key?: string | null
+  description: string
+  recurrence: ExpenseRecurrence
+  due_day?: number
+  type: ExpenseType
+  amount: number
+  percentage: number
+  percentage_base: PercentageBase
+}
+
+type RecurringExpenseRow = {
+  key: string
+  serverId?: string
+  isNew: boolean
+  original: RecurringExpenseDTO
+  draft: RecurringExpenseDTO
+  valueValidFrom: string
+  originalValueValidFrom: string
+  isSaving: boolean
+}
+
+const DEFAULT_RECURRING_EXPENSE_TEMPLATES: RecurringExpenseDTO[] = [
+  {
+    preset_key: 'room_rent',
+    description: 'Aluguel da sala',
+    recurrence: 'mensal',
+    type: 'fixo',
+    amount: 0,
+    percentage: 0,
+    percentage_base: 'faturamento',
+  },
+  {
+    preset_key: 'accountant',
+    description: 'Contador',
+    recurrence: 'mensal',
+    type: 'fixo',
+    amount: 0,
+    percentage: 0,
+    percentage_base: 'faturamento',
+  },
+  {
+    preset_key: 'taxes',
+    description: 'Impostos',
+    recurrence: 'mensal',
+    type: 'percentual',
+    amount: 0,
+    percentage: 0,
+    percentage_base: 'faturamento',
+  },
+  {
+    preset_key: 'internet',
+    description: 'Internet',
+    recurrence: 'mensal',
+    type: 'fixo',
+    amount: 0,
+    percentage: 0,
+    percentage_base: 'faturamento',
+  },
+  {
+    preset_key: 'software',
+    description: 'Softwares/Plataformas',
+    recurrence: 'mensal',
+    type: 'fixo',
+    amount: 0,
+    percentage: 0,
+    percentage_base: 'faturamento',
+  },
+  {
+    preset_key: 'bank_fees',
+    description: 'Taxas bancárias / meios de pagamento',
+    recurrence: 'mensal',
+    type: 'percentual',
+    amount: 0,
+    percentage: 0,
+    percentage_base: 'faturamento',
+  },
+]
+
+const recurringExpenseRows = ref<RecurringExpenseRow[]>([])
 const pendingSessions = ref<any[]>([])
 const patientBalances = ref<any[]>([])
 const activeTab = ref('overview')
 
-const isSubmittingExpense = ref(false)
 const isSubmittingRecord = ref(false)
 const isExporting = ref(false)
 const deletingId = ref<string | null>(null)
@@ -34,13 +129,6 @@ const exportDate = ref({
   year: new Date().getFullYear()
 })
 
-const newExpense = ref({
-  description: '',
-  amount: 0,
-  type: 'fixo',
-  percentage: 0
-})
-
 const newRecord = ref({
   description: '',
   amount: 0,
@@ -48,11 +136,405 @@ const newRecord = ref({
   date: new Date().toISOString().split('T')[0]
 })
 
+const todayISO = () => new Date().toISOString().slice(0, 10)
+
+const toInputDate = (value: unknown): string => {
+  if (!value) return ''
+  const text = String(value)
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10)
+  const parsed = new Date(text)
+  if (Number.isNaN(parsed.getTime())) return ''
+  return parsed.toISOString().slice(0, 10)
+}
+
+type ResolvedHistoryPoint = {
+  inputDate: string
+  sortDate: number
+  value: number
+  index: number
+}
+
+const RECURRENCE_MONTHS: Record<string, number> = {
+  mensal: 1,
+  bimestral: 2,
+  trimestral: 3,
+  semestral: 6,
+  anual: 12,
+}
+
+const endOfMonthFromMonthsAgo = (monthsAgo: number): Date => {
+  const date = new Date()
+  date.setDate(1)
+  date.setMonth(date.getMonth() - monthsAgo + 1, 0)
+  date.setHours(23, 59, 59, 999)
+  return date
+}
+
+const effectiveHistoryValueAt = (history: any, fallback: number, asOf: Date): number => {
+  const points = Array.isArray(history) ? history : []
+  let hasAnyValidPoint = false
+  let selectedTime = Number.NEGATIVE_INFINITY
+  let selectedValue = 0
+
+  for (const point of points) {
+    const pointDate = toInputDate(point?.valid_from)
+    const pointValue = Number(point?.value)
+    if (!pointDate || Number.isNaN(pointValue)) continue
+
+    hasAnyValidPoint = true
+    const pointTime = new Date(`${pointDate}T00:00:00`).getTime()
+    if (Number.isNaN(pointTime) || pointTime > asOf.getTime()) continue
+    if (pointTime >= selectedTime) {
+      selectedTime = pointTime
+      selectedValue = pointValue
+    }
+  }
+
+  if (selectedTime !== Number.NEGATIVE_INFINITY) return selectedValue
+  if (hasAnyValidPoint) return 0
+  return Number(fallback || 0)
+}
+
+const estimateRecurringExpenseTotalAt = (expenses: any[], revenueMonthly: number, asOf: Date): number => {
+  let fixedMonthly = 0
+  let pctOnRevenue = 0
+  let pctOnGross = 0
+  let pctOnNet = 0
+
+  for (const expense of expenses || []) {
+    const type = String(expense?.type || 'fixo').toLowerCase()
+    if (type === 'fixo') {
+      const recurrenceKey = String(expense?.recurrence || 'mensal').toLowerCase()
+      const months = RECURRENCE_MONTHS[recurrenceKey] || 1
+      const amount = effectiveHistoryValueAt(expense?.amount_history, Number(expense?.amount ?? 0), asOf)
+      const monthlyValue = Number(amount) / (months > 0 ? months : 1)
+      if (monthlyValue > 0) fixedMonthly += monthlyValue
+      continue
+    }
+
+    if (type !== 'percentual') continue
+
+    const pct = effectiveHistoryValueAt(expense?.percentage_history, Number(expense?.percentage ?? 0), asOf) / 100
+    if (pct <= 0) continue
+
+    const base = String(expense?.percentage_base || 'faturamento').toLowerCase()
+    if (base === 'lucro_liquido') pctOnNet += pct
+    else if (base === 'lucro_bruto') pctOnGross += pct
+    else pctOnRevenue += pct
+  }
+
+  const grossProfit = Math.max(0, Number(revenueMonthly || 0) - fixedMonthly)
+  const expenseRevenue = Number(revenueMonthly || 0) * pctOnRevenue
+  const expenseGross = grossProfit * pctOnGross
+  const denominator = 1 + pctOnNet
+  const netProfit = Math.max(0, denominator > 0 ? (Number(revenueMonthly || 0) - fixedMonthly - expenseRevenue - expenseGross) / denominator : 0)
+  const expenseNet = netProfit * pctOnNet
+  return fixedMonthly + expenseRevenue + expenseGross + expenseNet
+}
+
+const applyDashboardRecurringFallback = (serverExpenses: any[]) => {
+  const currentDashboard = dashboardData.value
+  if (!currentDashboard || !Array.isArray(serverExpenses) || serverExpenses.length === 0) return
+
+  const forecastRevenue = Number(currentDashboard?.forecast?.revenue ?? 0)
+  const forecastExpense = Number(currentDashboard?.forecast?.expense ?? 0)
+  const localForecastRecurring = estimateRecurringExpenseTotalAt(serverExpenses, forecastRevenue, endOfMonthFromMonthsAgo(0))
+
+  if (currentDashboard?.forecast && forecastExpense <= 0 && localForecastRecurring > 0) {
+    currentDashboard.forecast.expense = localForecastRecurring
+    currentDashboard.forecast.balance = forecastRevenue - localForecastRecurring
+  }
+
+  const trend = Array.isArray(currentDashboard?.trend) ? currentDashboard.trend : []
+  if (trend.length === 0 && localForecastRecurring > 0) {
+    currentDashboard.trend = Array.from({ length: 6 }, (_, index) => {
+      const monthsAgo = 5 - index
+      const asOf = endOfMonthFromMonthsAgo(monthsAgo)
+      const recurringExpense = estimateRecurringExpenseTotalAt(serverExpenses, 0, asOf)
+      const monthLabel = asOf
+        .toLocaleDateString('pt-BR', { month: 'short' })
+        .replace('.', '')
+        .trim()
+        .slice(0, 3)
+      return {
+        month: monthLabel,
+        revenue: 0,
+        expense_records: 0,
+        expense_recurring_estimated: recurringExpense,
+        expense: recurringExpense,
+      }
+    })
+    return
+  }
+
+  if (trend.length > 0) {
+    currentDashboard.trend = trend.map((item: any, index: number) => {
+      const currentExpense = Number(item?.expense ?? 0)
+      if (currentExpense > 0) return item
+
+      const monthsAgo = trend.length - 1 - index
+      const asOf = endOfMonthFromMonthsAgo(monthsAgo)
+      const localRecurring = estimateRecurringExpenseTotalAt(serverExpenses, Number(item?.revenue ?? 0), asOf)
+      if (localRecurring <= 0) return item
+
+      const expenseRecordsRaw = Number(item?.expense_records ?? 0)
+      const expenseRecords = Number.isFinite(expenseRecordsRaw) ? Math.max(0, expenseRecordsRaw) : 0
+
+      return {
+        ...item,
+        expense_records: expenseRecords,
+        expense_recurring_estimated: localRecurring,
+        expense: expenseRecords + localRecurring,
+      }
+    })
+  }
+}
+
+const resolveLatestHistoryPoint = (raw: any, type: ExpenseType): ResolvedHistoryPoint | null => {
+  const history = type === 'fixo' ? raw?.amount_history : raw?.percentage_history
+  const points = Array.isArray(history) ? history : []
+  const normalized = points
+    .map((point: any, index: number) => {
+      const normalizedDate = toInputDate(point?.valid_from)
+      const rawValue = Number(point?.value)
+      return {
+        inputDate: normalizedDate,
+        sortDate: normalizedDate ? new Date(`${normalizedDate}T00:00:00`).getTime() : Number.NaN,
+        value: Number.isFinite(rawValue) ? rawValue : 0,
+        index,
+      }
+    })
+    .filter((point: ResolvedHistoryPoint) => point.inputDate && !Number.isNaN(point.sortDate))
+    .sort((a: ResolvedHistoryPoint, b: ResolvedHistoryPoint) => a.sortDate - b.sortDate || a.index - b.index)
+  if (normalized.length === 0) return null
+  const latest = normalized[normalized.length - 1]
+  return latest ?? null
+}
+
+const resolveCurrentValidFrom = (raw: any, type: ExpenseType): string => {
+  const latest = resolveLatestHistoryPoint(raw, type)
+  if (latest) return latest.inputDate
+  return toInputDate(raw?.created_at)
+}
+
+const resolveCurrentValue = (raw: any, type: ExpenseType): number => {
+  const latest = resolveLatestHistoryPoint(raw, type)
+  if (latest) return Number(latest.value || 0)
+  if (type === 'fixo') return Number(raw?.amount ?? 0)
+  return Number(raw?.percentage ?? 0)
+}
+
+const isFutureValidFrom = (inputDate: string): boolean => {
+  if (!inputDate) return false
+  return inputDate > todayISO()
+}
+
+const formatShortPtDate = (inputDate: string): string => {
+  const [, month, day] = (inputDate || '').split('-')
+  if (!month || !day) return ''
+  return `${day}/${month}`
+}
+
+const normalizeExpense = (e: any): RecurringExpenseDTO => {
+  const type = (e.type || 'fixo') as ExpenseType
+  const resolvedValue = resolveCurrentValue(e, type)
+  return {
+    id: e.id,
+    preset_key: e.preset_key ?? null,
+    description: e.description ?? '',
+    recurrence: ((e.recurrence ?? 'mensal') as ExpenseRecurrence) || 'mensal',
+    due_day: e.due_day === null || e.due_day === undefined ? undefined : Number(e.due_day),
+    type,
+    amount: type === 'fixo' ? resolvedValue : Number(e.amount ?? 0),
+    percentage: type === 'percentual' ? resolvedValue : Number(e.percentage ?? 0),
+    percentage_base: ((e.percentage_base ?? 'faturamento') as PercentageBase) || 'faturamento',
+  }
+}
+
+const cloneExpense = (e: RecurringExpenseDTO): RecurringExpenseDTO => structuredClone(e)
+
+const makeRow = (dto: RecurringExpenseDTO, opts: { isNew: boolean; key?: string }, currentValidFrom = ''): RecurringExpenseRow => {
+  const draft = cloneExpense(dto)
+  const original = cloneExpense(dto)
+  return {
+    key: opts.key ?? dto.id ?? `tmp-${Math.random().toString(16).slice(2)}`,
+    serverId: opts.isNew ? undefined : dto.id,
+    isNew: opts.isNew,
+    original,
+    draft,
+    valueValidFrom: currentValidFrom,
+    originalValueValidFrom: currentValidFrom,
+    isSaving: false,
+  }
+}
+
+const mergeDefaults = (rows: RecurringExpenseRow[]) => {
+  const normalizeKey = (s: string) => (s || '').trim().toLowerCase()
+  const existingDescriptions = new Set(rows.map(r => normalizeKey(r.draft.description)))
+  const existingPresetKeys = new Set(rows.map(r => r.draft.preset_key).filter(Boolean) as string[])
+
+  for (const t of DEFAULT_RECURRING_EXPENSE_TEMPLATES) {
+    const descKey = normalizeKey(t.description)
+    if (existingDescriptions.has(descKey)) continue
+    if (t.preset_key && existingPresetKeys.has(t.preset_key)) continue
+    rows.push(makeRow(t, { isNew: true, key: `tpl-${t.preset_key || descKey}` }))
+  }
+}
+
+const hasValueChange = (row: RecurringExpenseRow) => {
+  if (row.draft.type === 'fixo') return Number(row.draft.amount) !== Number(row.original.amount)
+  return Number(row.draft.percentage) !== Number(row.original.percentage)
+}
+
+const hasAnyChange = (row: RecurringExpenseRow) => {
+  if (row.isNew) return true
+  return (
+    row.draft.description !== row.original.description ||
+    row.draft.recurrence !== row.original.recurrence ||
+    Number(row.draft.due_day ?? 0) !== Number(row.original.due_day ?? 0) ||
+    row.draft.type !== row.original.type ||
+    row.draft.amount !== row.original.amount ||
+    Number(row.draft.percentage) !== Number(row.original.percentage) ||
+    row.draft.percentage_base !== row.original.percentage_base ||
+    row.valueValidFrom !== row.originalValueValidFrom
+  )
+}
+
+const ensureValidFromIfNeeded = (row: RecurringExpenseRow) => {
+  if (hasValueChange(row) && !row.valueValidFrom) row.valueValidFrom = todayISO()
+}
+
+const onExpenseTypeChange = (row: RecurringExpenseRow) => {
+  if (row.draft.type === 'fixo') {
+    row.draft.percentage = 0
+    row.draft.percentage_base = row.draft.percentage_base || 'faturamento'
+  } else {
+    row.draft.amount = 0
+    row.draft.percentage = Number(row.draft.percentage ?? 0)
+    row.draft.percentage_base = row.draft.percentage_base || 'faturamento'
+  }
+  ensureValidFromIfNeeded(row)
+}
+
+const addBlankExpenseRow = () => {
+  recurringExpenseRows.value.unshift(
+    makeRow(
+      {
+        description: '',
+        recurrence: 'mensal',
+        type: 'fixo',
+        amount: 0,
+        percentage: 0,
+        percentage_base: 'faturamento',
+      },
+      { isNew: true },
+    ),
+  )
+}
+
+const cancelExpenseRowEdits = (row: RecurringExpenseRow) => {
+  if (row.isNew && !row.serverId) {
+    recurringExpenseRows.value = recurringExpenseRows.value.filter(r => r.key !== row.key)
+    return
+  }
+  row.draft = cloneExpense(row.original)
+  row.valueValidFrom = row.originalValueValidFrom
+}
+
+const deleteExpenseRow = async (row: RecurringExpenseRow) => {
+  if (row.isNew && !row.serverId) {
+    recurringExpenseRows.value = recurringExpenseRows.value.filter(r => r.key !== row.key)
+    return
+  }
+  if (!row.serverId) return
+  if (!confirm('Deseja excluir esta despesa recorrente?')) return
+  try {
+    deletingId.value = row.serverId
+    await api.delete(`/finance/recurring-expenses/${row.serverId}`)
+    await fetchDashboard()
+  } catch (error) {
+    console.error('Failed to delete expense:', error)
+  } finally {
+    deletingId.value = null
+  }
+}
+
+const saveExpenseRow = async (row: RecurringExpenseRow) => {
+  if (!row.draft.description?.trim()) return
+  const valueChanged = hasValueChange(row)
+  const validFromChanged = row.valueValidFrom !== row.originalValueValidFrom
+  if ((valueChanged || validFromChanged) && !row.valueValidFrom) return
+
+  const payloadForCreate: any = {
+    description: row.draft.description,
+    preset_key: row.draft.preset_key,
+    recurrence: row.draft.recurrence,
+    due_day: row.draft.due_day === undefined ? null : Number(row.draft.due_day),
+    type: row.draft.type,
+    percentage_base: row.draft.percentage_base,
+    value_valid_from: row.valueValidFrom || undefined,
+  }
+
+  if (row.draft.type === 'fixo') {
+    payloadForCreate.amount = Number(row.draft.amount || 0)
+    payloadForCreate.percentage = 0
+  } else {
+    payloadForCreate.percentage = Number(row.draft.percentage ?? 0)
+    payloadForCreate.amount = 0
+  }
+
+  const payloadForUpdate: any = {}
+  if (row.draft.description !== row.original.description) payloadForUpdate.description = row.draft.description
+  if (row.draft.recurrence !== row.original.recurrence) payloadForUpdate.recurrence = row.draft.recurrence
+  if (Number(row.draft.due_day ?? 0) !== Number(row.original.due_day ?? 0)) payloadForUpdate.due_day = row.draft.due_day ?? null
+  if (row.draft.type !== row.original.type) payloadForUpdate.type = row.draft.type
+  if (row.draft.percentage_base !== row.original.percentage_base) payloadForUpdate.percentage_base = row.draft.percentage_base
+
+  if (row.draft.type === 'fixo') {
+    if (Number(row.draft.amount) !== Number(row.original.amount)) {
+      payloadForUpdate.amount = Number(row.draft.amount || 0)
+      payloadForUpdate.value_valid_from = row.valueValidFrom
+    }
+  } else {
+    if (Number(row.draft.percentage) !== Number(row.original.percentage)) {
+      payloadForUpdate.percentage = Number(row.draft.percentage)
+      payloadForUpdate.value_valid_from = row.valueValidFrom
+    }
+  }
+
+  if (!payloadForUpdate.value_valid_from && validFromChanged && row.valueValidFrom) {
+    payloadForUpdate.value_valid_from = row.valueValidFrom
+  }
+
+  if (!row.isNew && row.serverId && Object.keys(payloadForUpdate).length === 0) return
+
+  try {
+    row.isSaving = true
+    if (row.isNew && !row.serverId) {
+      await api.post('/finance/recurring-expenses', payloadForCreate)
+    } else if (row.serverId) {
+      await api.put(`/finance/recurring-expenses/${row.serverId}`, payloadForUpdate)
+    }
+    await fetchDashboard()
+  } catch (error) {
+    console.error('Failed to save expense:', error)
+  } finally {
+    row.isSaving = false
+  }
+}
+
 const fetchDashboard = async () => {
   try {
     isLoading.value = true
     dashboardData.value = await api.get('/finance/dashboard')
-    recurringExpenses.value = await api.get('/finance/recurring-expenses')
+    const serverExpenses = (await api.get('/finance/recurring-expenses')) as any[]
+    const rows = serverExpenses.map(e => {
+      const normalized = normalizeExpense(e)
+      return makeRow(normalized, { isNew: false }, resolveCurrentValidFrom(e, normalized.type))
+    })
+    mergeDefaults(rows)
+    recurringExpenseRows.value = rows.sort((a, b) => (a.draft.description || '').localeCompare(b.draft.description || ''))
+    applyDashboardRecurringFallback(serverExpenses)
     
     // Fetch pending sessions (Completed but not Paid)
     const allAppointments = await api.get('/appointments/')
@@ -100,22 +582,8 @@ const exportToAccountant = async () => {
         URL.revokeObjectURL(url)
     } catch (error) {
         console.error('Export failed:', error)
-    } finally {
-        isExporting.value = false
-    }
-}
-
-const addExpense = async () => {
-  if (!newExpense.value.description) return
-  try {
-    isSubmittingExpense.value = true
-    await api.post('/finance/recurring-expenses', newExpense.value)
-    newExpense.value = { description: '', amount: 0, type: 'fixo', percentage: 0 }
-    await fetchDashboard()
-  } catch (error) {
-     console.error('Failed to add expense:', error)
   } finally {
-    isSubmittingExpense.value = false
+    isExporting.value = false
   }
 }
 
@@ -131,25 +599,12 @@ const addRecord = async () => {
   } finally {
     isSubmittingRecord.value = false
   }
-}
-
-const deleteExpense = async (id: string) => {
-  if (!confirm('Deseja excluir esta despesa recorrente?')) return
-  try {
-    deletingId.value = id
-    await api.delete(`/finance/recurring-expenses/${id}`)
-    await fetchDashboard()
-  } catch (error) {
-    console.error('Failed to delete expense:', error)
-  } finally {
-    deletingId.value = null
-  }
-}
-
-const deleteRecord = async (id: string) => {
-  if (!confirm('Deseja excluir este lançamento?')) return
-  try {
-    deletingId.value = id
+	}
+	
+	const deleteRecord = async (id: string) => {
+	  if (!confirm('Deseja excluir este lançamento?')) return
+	  try {
+	    deletingId.value = id
     await api.delete(`/finance/records/${id}`)
     await fetchDashboard()
   } catch (error) {
@@ -172,7 +627,19 @@ const markAsPaid = async (appointmentId: string) => {
   }
 }
 
-onMounted(fetchDashboard)
+onMounted(() => {
+  if (isPsychologistFinance.value) {
+    fetchDashboard()
+  }
+})
+
+watch(
+  () => perspective.value,
+  () => {
+    if (!isPsychologistFinance.value) return
+    fetchDashboard()
+  },
+)
 
 const formatCurrency = (value: number) => {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value ?? 0)
@@ -180,7 +647,10 @@ const formatCurrency = (value: number) => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-6 w-full max-w-5xl mx-auto pb-12">
+  <OwnerFinanceDashboard v-if="isOwnerFinance" />
+  <AccountantDashboard v-else-if="isAccountantFinance" />
+  <PatientFinanceDashboard v-else-if="isPatientFinance" />
+  <div v-else class="flex flex-col gap-6 w-full max-w-5xl mx-auto pb-12">
     <header class="animate-fade-in-up">
       <h2 class="text-3xl font-bold text-slate-800 tracking-tight">Financeiro</h2>
       <p class="text-slate-500 text-sm mt-1">Visão geral de faturamento e despesas mensais.</p>
@@ -238,16 +708,31 @@ const formatCurrency = (value: number) => {
                     <p class="text-[10px] font-black text-emerald-600 uppercase tracking-widest mb-1">Faturamento Estimado</p>
                     <p class="text-4xl font-black text-emerald-900 tracking-tight">{{ formatCurrency(dashboardData.forecast.revenue) }}</p>
                   </div>
-                  <div class="flex justify-between items-end border-t border-emerald-900/10 pt-6">
-                    <div>
-                      <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">Despesas Previstas</p>
-                      <p class="text-xl font-bold text-red-600">{{ formatCurrency(dashboardData.forecast.expense) }}</p>
-                    </div>
-                    <div class="text-right">
-                      <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">Saldo Estimado</p>
-                      <p class="text-2xl font-black text-slate-900">{{ formatCurrency(dashboardData.forecast.balance) }}</p>
-                    </div>
-                  </div>
+	                  <div class="flex justify-between items-end border-t border-emerald-900/10 pt-6">
+	                    <div>
+	                      <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">Despesas Previstas</p>
+	                      <p class="text-xl font-bold text-red-600">{{ formatCurrency(dashboardData.forecast.expense) }}</p>
+	                      <p
+	                        v-if="dashboardData?.forecast?.recurring_expenses_breakdown?.counts"
+	                        class="text-[10px] text-slate-500 font-black uppercase tracking-widest mt-1"
+	                      >
+	                        Recorrentes aplicadas:
+	                        {{
+	                          (dashboardData.forecast.recurring_expenses_breakdown.counts.applied_fixed || 0) +
+	                          (dashboardData.forecast.recurring_expenses_breakdown.counts.applied_pct || 0)
+	                        }}
+	                        • Agendadas:
+	                        {{
+	                          (dashboardData.forecast.recurring_expenses_breakdown.counts.scheduled_fixed || 0) +
+	                          (dashboardData.forecast.recurring_expenses_breakdown.counts.scheduled_pct || 0)
+	                        }}
+	                      </p>
+	                    </div>
+	                    <div class="text-right">
+	                      <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">Saldo Estimado</p>
+	                      <p class="text-2xl font-black text-slate-900">{{ formatCurrency(dashboardData.forecast.balance) }}</p>
+	                    </div>
+	                  </div>
                 </div>
               </CardContent>
             </Card>
@@ -257,7 +742,7 @@ const formatCurrency = (value: number) => {
           <Card v-if="dashboardData && dashboardData.trend" class="rounded-[2.5rem] border-none shadow-none neu-card bg-paper overflow-hidden animate-fade-in-up delay-100 mt-8">
             <CardHeader class="pb-2">
               <CardTitle class="text-xl font-bold text-slate-800">Tendência Financeira</CardTitle>
-              <CardDescription class="text-slate-500">Histórico de receita e despesa nos últimos 6 meses.</CardDescription>
+              <CardDescription class="text-slate-500">Histórico de receita e despesa nos últimos 6 meses (despesa inclui recorrentes estimadas).</CardDescription>
             </CardHeader>
             <CardContent class="pt-8 pb-10">
               <div class="flex items-end justify-between h-48 gap-4 px-4 overflow-x-auto custom-scrollbar">
@@ -286,50 +771,176 @@ const formatCurrency = (value: number) => {
             </CardContent>
           </Card>
 
-          <!-- Recurring Expenses -->
-          <Card class="rounded-[2.5rem] border-none shadow-none neu-card bg-paper overflow-hidden animate-fade-in-up delay-150">
-            <CardHeader class="border-b border-slate-200/20 pb-6">
-              <CardTitle class="text-xl font-bold text-slate-800">Despesas Recorrentes</CardTitle>
-              <CardDescription class="text-slate-500">Configure custos operacionais fixos ou variáveis.</CardDescription>
-            </CardHeader>
-            <CardContent class="pt-8">
-              <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end mb-10">
-              <div class="space-y-2"><Label class="ml-1 text-slate-500">Descrição</Label><Input v-model="newExpense.description" placeholder="Ex: Aluguel da Sala" class="neu-input border-none" /></div>
-              <div class="space-y-2"><Label class="ml-1 text-slate-500">Tipo</Label><Select v-model="newExpense.type"><SelectTrigger class="bg-paper neu-input border-none"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="fixo">Valor Fixo</SelectItem><SelectItem value="percentual">Percentual (%)</SelectItem></SelectContent></Select></div>
-              <div class="space-y-2"><Label class="ml-1 text-slate-500">{{ newExpense.type === 'fixo' ? 'Valor (R$)' : 'Porcentagem (%)' }}</Label><Input v-if="newExpense.type === 'fixo'" type="number" v-model.number="newExpense.amount" class="neu-input border-none" /><Input v-else type="number" v-model.number="newExpense.percentage" class="neu-input border-none" /></div>
-                <Button @click="addExpense" :disabled="isSubmittingExpense" variant="neu" class="rounded-full bg-slate-900 text-white h-12 hover:scale-105 active:scale-95 transition-all duration-300 shadow-md">
-                   <Spinner v-if="isSubmittingExpense" class="w-4 h-4 mr-2" />
-                   Adicionar
-                </Button>
-              </div>
+	          <!-- Recurring Expenses -->
+		          <Card class="rounded-[2.5rem] border-none shadow-none neu-card bg-paper overflow-hidden animate-fade-in-up delay-150">
+		            <CardHeader class="border-b border-slate-200/20 pb-5">
+		              <CardTitle class="text-xl font-bold text-slate-800">Despesas Recorrentes</CardTitle>
+		              <CardDescription class="text-slate-500">Configure custos operacionais fixos ou variáveis.</CardDescription>
+		            </CardHeader>
+		            <CardContent class="pt-6 space-y-4">
+		              <div class="flex items-center justify-between gap-3">
+		                <p class="text-[11px] leading-relaxed text-slate-500 max-w-2xl">
+		                  Ajuste valores e recorrências. Ao mudar um valor, informe a partir de qual data ele entra em vigor.
+		                </p>
+		                <Button variant="neu" class="rounded-full bg-slate-900 text-white h-9 px-3.5 text-xs font-semibold hover:scale-105 active:scale-95 transition-all shadow-md flex items-center gap-1.5" @click="addBlankExpenseRow">
+		                  <Plus class="w-3.5 h-3.5" />
+		                  Nova linha
+		                </Button>
+		              </div>
 
-              <Separator class="opacity-20 my-8" />
+		              <Table class="text-[12px] leading-4" wrapperClass="rounded-xl border border-slate-200/80 bg-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]">
+		                <TableHeader class="bg-slate-50/80 sticky top-0 z-10 backdrop-blur supports-[backdrop-filter]:bg-slate-50/70">
+		                  <TableRow class="hover:bg-transparent">
+		                    <TableHead class="px-2.5">Despesa</TableHead>
+		                    <TableHead class="px-2.5">Recorrência</TableHead>
+		                    <TableHead class="px-2.5">Venc.</TableHead>
+		                    <TableHead class="px-2.5">Tipo</TableHead>
+		                    <TableHead class="px-2.5">Valor</TableHead>
+		                    <TableHead class="px-2.5">Base (%)</TableHead>
+		                    <TableHead class="px-2.5">Válido a partir</TableHead>
+		                    <TableHead class="px-2.5 text-right">Ações</TableHead>
+		                  </TableRow>
+		                </TableHeader>
+		                <TableBody>
+		                  <TableRow v-for="row in recurringExpenseRows" :key="row.key" class="odd:bg-white/70 even:bg-slate-50/20">
+		                    <TableCell class="py-1.5 px-2.5 min-w-[200px]">
+		                      <Input
+		                        v-model="row.draft.description"
+		                        placeholder="Ex: Aluguel da sala"
+		                        class="neu-input border-none h-8 rounded-lg px-2.5 text-[12px] font-medium placeholder:text-slate-400"
+		                      />
+		                    </TableCell>
+		                    <TableCell class="py-1.5 px-2.5 min-w-[132px]">
+		                      <Select v-model="row.draft.recurrence">
+		                        <SelectTrigger
+		                          size="sm"
+		                          class="bg-paper neu-input border-none rounded-lg h-8 px-2.5 text-[12px]"
+		                        >
+		                          <SelectValue />
+		                        </SelectTrigger>
+	                        <SelectContent>
+	                          <SelectItem value="mensal">Mensal</SelectItem>
+	                          <SelectItem value="bimestral">Bimestral</SelectItem>
+	                          <SelectItem value="trimestral">Trimestral</SelectItem>
+	                          <SelectItem value="semestral">Semestral</SelectItem>
+	                          <SelectItem value="anual">Anual</SelectItem>
+		                        </SelectContent>
+		                      </Select>
+		                    </TableCell>
+		                    <TableCell class="py-1.5 px-2.5 min-w-[76px]">
+		                      <Input
+		                        type="number"
+		                        v-model.number="row.draft.due_day"
+		                        class="neu-input border-none h-8 rounded-lg px-2.5 text-[12px]"
+		                        placeholder="Dia"
+		                        min="1"
+		                        max="31"
+		                      />
+		                    </TableCell>
+		                    <TableCell class="py-1.5 px-2.5 min-w-[120px]">
+		                      <Select v-model="row.draft.type" @update:modelValue="() => onExpenseTypeChange(row)">
+		                        <SelectTrigger size="sm" class="bg-paper neu-input border-none rounded-lg h-8 px-2.5 text-[12px]">
+		                          <SelectValue />
+		                        </SelectTrigger>
+	                        <SelectContent>
+	                          <SelectItem value="fixo">Fixo</SelectItem>
+	                          <SelectItem value="percentual">Percentual</SelectItem>
+		                        </SelectContent>
+		                      </Select>
+		                    </TableCell>
+		                    <TableCell class="py-1.5 px-2.5 min-w-[120px]">
+		                      <Input
+		                        v-if="row.draft.type === 'fixo'"
+		                        type="number"
+		                        v-model.number="row.draft.amount"
+		                        class="neu-input border-none h-8 rounded-lg px-2.5 text-[12px] font-medium placeholder:text-slate-400"
+		                        placeholder="R$ 0"
+		                        @input="ensureValidFromIfNeeded(row)"
+		                      />
+		                      <Input
+		                        v-else
+		                        type="number"
+		                        v-model.number="row.draft.percentage"
+		                        class="neu-input border-none h-8 rounded-lg px-2.5 text-[12px] font-medium placeholder:text-slate-400"
+		                        placeholder="% 0"
+		                        @input="ensureValidFromIfNeeded(row)"
+		                      />
+		                    </TableCell>
+		                    <TableCell class="py-1.5 px-2.5 min-w-[148px]">
+		                      <Select v-model="row.draft.percentage_base">
+		                        <SelectTrigger
+		                          size="sm"
+		                          class="bg-paper neu-input border-none rounded-lg h-8 px-2.5 text-[12px]"
+		                          :disabled="row.draft.type !== 'percentual'"
+		                        >
+		                          <SelectValue />
+	                        </SelectTrigger>
+	                        <SelectContent>
+	                          <SelectItem value="faturamento">Faturamento</SelectItem>
+	                          <SelectItem value="lucro_bruto">Lucro bruto</SelectItem>
+	                          <SelectItem value="lucro_liquido">Lucro líquido</SelectItem>
+		                        </SelectContent>
+		                      </Select>
+		                    </TableCell>
+                    <TableCell class="py-1.5 px-2.5 min-w-[132px]">
+                      <div class="space-y-1">
+                        <Input
+                          type="date"
+                          v-model="row.valueValidFrom"
+                          class="neu-input border-none h-8 rounded-lg px-2.5 text-[12px]"
+                        />
+                        <p
+                          v-if="isFutureValidFrom(row.valueValidFrom)"
+                          class="text-[10px] leading-none text-amber-600 font-medium"
+                        >
+                          Entra em vigor em {{ formatShortPtDate(row.valueValidFrom) }}
+                        </p>
+                      </div>
+                    </TableCell>
+		                    <TableCell class="py-1.5 px-2.5 text-right min-w-[124px]">
+		                      <div class="flex items-center justify-end gap-1">
+		                        <Button
+		                          variant="neu"
+		                          class="rounded-full bg-slate-900 text-white h-7 w-7 p-0 shadow-sm"
+		                          :disabled="row.isSaving || !hasAnyChange(row) || !row.draft.description?.trim() || ((hasValueChange(row) || row.valueValidFrom !== row.originalValueValidFrom) && !row.valueValidFrom)"
+		                          @click="saveExpenseRow(row)"
+		                          title="Salvar"
+		                        >
+		                          <Spinner v-if="row.isSaving" class="w-3 h-3" />
+		                          <Check v-else class="w-3.5 h-3.5" />
+		                        </Button>
+		                        <Button
+		                          variant="ghost"
+		                          size="icon"
+		                          class="rounded-full text-slate-400 hover:text-slate-900 h-7 w-7"
+		                          :disabled="row.isSaving"
+		                          @click="cancelExpenseRowEdits(row)"
+		                          title="Cancelar"
+		                        >
+		                          <X class="w-3.5 h-3.5" />
+		                        </Button>
+		                        <Button
+		                          variant="ghost"
+		                          size="icon"
+		                          class="rounded-full text-slate-300 hover:text-red-500 h-7 w-7"
+		                          :disabled="row.isSaving || deletingId === row.serverId"
+		                          @click="deleteExpenseRow(row)"
+		                          title="Excluir"
+		                        >
+		                          <Spinner v-if="deletingId === row.serverId" class="w-3.5 h-3.5 text-slate-400" />
+		                          <Trash2 v-else class="w-3.5 h-3.5" />
+		                        </Button>
+		                      </div>
+		                    </TableCell>
+	                  </TableRow>
+	                </TableBody>
+	              </Table>
 
-              <div class="flex flex-col gap-3">
-                <div v-for="expense in recurringExpenses" :key="expense.id" class="flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center p-5 rounded-3xl bg-paper neu-card-sm border-none hover:bg-white/80 transition-all group">
-                  <div class="flex items-center gap-4">
-                    <div class="w-10 h-10 rounded-2xl bg-slate-100 flex items-center justify-center text-slate-400 group-hover:bg-slate-900 group-hover:text-white transition-all">
-                      <Settings class="w-4 h-4" />
-                    </div>
-                    <div>
-                      <p class="font-bold text-slate-800">{{ expense.description }}</p>
-                      <p class="text-[10px] text-slate-400 font-black uppercase tracking-widest">{{ expense.type }}</p>
-                    </div>
-                  </div>
-                  <div class="flex items-center gap-4 sm:gap-6 w-full sm:w-auto justify-between sm:justify-end">
-                    <p class="font-black text-slate-900 text-lg">
-                      {{ expense.type === 'fixo' ? formatCurrency(expense.amount) : `${expense.percentage}%` }}
-                    </p>
-                    <div v-if="deletingId === expense.id" class="p-2"><Spinner class="w-4 h-4 text-slate-400" /></div>
-                    <Button v-else variant="ghost" size="icon" @click="deleteExpense(expense.id)" class="text-slate-300 hover:text-red-500 rounded-full opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-all">
-                      <Trash2 class="w-4 h-4" />
-                    </Button>
-                  </div>
-                </div>
-                <div v-if="recurringExpenses.length === 0" class="text-center py-10"><p class="text-slate-400 italic text-sm">Nenhuma despesa cadastrada.</p></div>
-              </div>
-            </CardContent>
-          </Card>
+	              <div v-if="recurringExpenseRows.length === 0" class="text-center py-10">
+	                <p class="text-slate-400 italic text-sm">Nenhuma despesa configurada.</p>
+	              </div>
+	            </CardContent>
+	          </Card>
 
           <!-- Manual Record Form -->
           <Card class="rounded-[2.5rem] border-none shadow-none neu-card bg-paper overflow-hidden animate-fade-in-up delay-175 mb-8">

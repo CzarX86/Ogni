@@ -98,10 +98,34 @@ async function throwApiError(response: Response): Promise<never> {
     } catch {
         data = { detail: response.statusText };
     }
-    if (Array.isArray(data?.detail)) {
-        data.detail = data.detail[0]?.msg || data.detail;
-    }
-    const message = data?.detail || data?.message || `${response.status} ${response.statusText}`;
+    const resolveErrorMessage = (payload: any): string => {
+        if (!payload || typeof payload !== "object") return "";
+
+        const detail = payload.detail;
+        if (typeof detail === "string" && detail.trim()) return detail.trim();
+
+        if (Array.isArray(detail) && detail.length > 0) {
+            const first = detail[0];
+            if (typeof first === "string" && first.trim()) return first.trim();
+            if (first && typeof first === "object") {
+                const fromMsg = String((first as any).msg || "").trim();
+                if (fromMsg) return fromMsg;
+                const loc = Array.isArray((first as any).loc) ? (first as any).loc.join(".") : "";
+                if (loc && fromMsg) return `${loc}: ${fromMsg}`;
+            }
+        }
+
+        if (detail && typeof detail === "object") {
+            const fromMessage = String((detail as any).message || "").trim();
+            if (fromMessage) return fromMessage;
+        }
+
+        const message = payload.message;
+        if (typeof message === "string" && message.trim()) return message.trim();
+        return "";
+    };
+
+    const message = resolveErrorMessage(data) || `${response.status} ${response.statusText}`;
     const error: any = new Error(message);
     error.response = { status: response.status, data };
     throw error;
@@ -139,12 +163,13 @@ export const api = {
         return parseApiResponse(response);
     },
 
-    async post(endpoint: string, data: any) {
+    async post(endpoint: string, data: any, config?: { signal?: AbortSignal }) {
         const headers = await getHeaders();
         const response = await fetch(buildApiUrl(endpoint), {
             method: "POST",
             headers,
             body: JSON.stringify(data),
+            signal: config?.signal,
         });
         if (!response.ok) await throwApiError(response);
         return parseApiResponse(response);

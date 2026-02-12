@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, EmailStr, field_validator
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone
 import uuid
 import re
@@ -81,6 +81,7 @@ class PsychologistSettings(BaseModel):
     ]
     availability: Dict = {}
     ui: UIPreferences = Field(default_factory=UIPreferences)
+    ui_by_perspective: Dict[str, UIPreferences] = Field(default_factory=dict)
 
     @field_validator("consultation_duration_minutes")
     @classmethod
@@ -408,19 +409,59 @@ class RecurringExpenseType(str):
     FIXED = "fixo"
     PERCENTAGE = "percentual"
 
+class RecurringExpensePercentageBase(str):
+    REVENUE = "faturamento"
+    GROSS_PROFIT = "lucro_bruto"
+    NET_PROFIT = "lucro_liquido"
+
+class RecurringExpenseRecurrence(str):
+    MONTHLY = "mensal"
+    BIMONTHLY = "bimestral"
+    QUARTERLY = "trimestral"
+    SEMIANNUAL = "semestral"
+    ANNUAL = "anual"
+
+class RecurringValuePoint(BaseModel):
+    value: float
+    valid_from: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
 class RecurringExpense(BaseIDModel):
     psychologist_id: Optional[str] = None
     description: str
+    preset_key: Optional[str] = None
+    enabled: bool = True
+    recurrence: str = RecurringExpenseRecurrence.MONTHLY
+    due_day: Optional[int] = None
     amount: float = 0.0
     type: str = RecurringExpenseType.FIXED
     percentage: Optional[float] = None # For percentage based on total revenue
+    percentage_base: str = RecurringExpensePercentageBase.REVENUE
+    amount_history: List[RecurringValuePoint] = Field(default_factory=list)
+    percentage_history: List[RecurringValuePoint] = Field(default_factory=list)
 
 class RecurringExpenseCreate(BaseModel):
     """Lightweight input model for creating recurring expenses from frontend."""
     description: str
+    preset_key: Optional[str] = None
+    enabled: bool = True
+    recurrence: str = RecurringExpenseRecurrence.MONTHLY
+    due_day: Optional[int] = None
     amount: float = 0.0
     type: str = RecurringExpenseType.FIXED
     percentage: Optional[float] = None
+    percentage_base: str = RecurringExpensePercentageBase.REVENUE
+    value_valid_from: Optional[datetime] = None
+
+class RecurringExpenseUpdate(BaseModel):
+    description: Optional[str] = None
+    enabled: Optional[bool] = None
+    recurrence: Optional[str] = None
+    due_day: Optional[int] = None
+    type: Optional[str] = None
+    percentage_base: Optional[str] = None
+    amount: Optional[float] = None
+    percentage: Optional[float] = None
+    value_valid_from: Optional[datetime] = None
 
 class FinancialRecordCreate(BaseModel):
     """Lightweight input model for creating financial records from frontend."""
@@ -543,3 +584,241 @@ class Invitation(BaseIDModel):
     model_config = {
         "use_enum_values": True
     }
+
+
+class SupervisionRequestStatus(str, Enum):
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    SCHEDULED = "scheduled"
+    COMPLETED = "completed"
+    CANCELED = "canceled"
+
+
+class SupervisionSessionStatus(str, Enum):
+    SCHEDULED = "scheduled"
+    COMPLETED = "completed"
+    CANCELED = "canceled"
+    NO_SHOW = "no_show"
+
+
+class SupervisionCaseBrief(BaseModel):
+    presenting_context: str = Field(..., min_length=10, max_length=3000)
+    supervision_goal: str = Field(..., min_length=10, max_length=1500)
+    hypotheses: List[str] = Field(default_factory=list)
+    questions: List[str] = Field(default_factory=list)
+    interventions_tried: List[str] = Field(default_factory=list)
+    urgency: str = Field(default="normal", max_length=40)
+
+    @field_validator("hypotheses", "questions", "interventions_tried", mode="before")
+    @classmethod
+    def normalize_string_list(cls, v: Any) -> List[str]:
+        if v is None:
+            return []
+        values = v if isinstance(v, list) else [v]
+        out: List[str] = []
+        for item in values:
+            if not isinstance(item, str):
+                continue
+            cleaned = item.strip()
+            if cleaned and cleaned not in out:
+                out.append(cleaned[:300])
+        return out
+
+
+class SupervisionProfile(BaseModel):
+    id: str
+    psychologist_id: str
+    display_name: str
+    crp: Optional[str] = None
+    specialties: List[str] = Field(default_factory=list)
+    approaches: List[str] = Field(default_factory=list)
+    audiences: List[str] = Field(default_factory=list)
+    languages: List[str] = Field(default_factory=lambda: ["pt-BR"])
+    education: List[str] = Field(default_factory=list)
+    experiences: List[str] = Field(default_factory=list)
+    experience_years: Optional[int] = None
+    supervision_years: Optional[int] = None
+    modalities: List[str] = Field(default_factory=lambda: ["online"])
+    timezone: str = "America/Sao_Paulo"
+    city: Optional[str] = None
+    bio_short: str = ""
+    response_sla_hours: int = 24
+    visibility_consent: bool = False
+    visibility_consent_at: Optional[datetime] = None
+    is_active: bool = False
+    profile_completion_score: int = 0
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    @field_validator(
+        "specialties",
+        "approaches",
+        "audiences",
+        "languages",
+        "education",
+        "experiences",
+        "modalities",
+        mode="before",
+    )
+    @classmethod
+    def normalize_profile_lists(cls, v: Any) -> List[str]:
+        if v is None:
+            return []
+        values = v if isinstance(v, list) else [v]
+        out: List[str] = []
+        for item in values:
+            if not isinstance(item, str):
+                continue
+            cleaned = item.strip()
+            if cleaned and cleaned not in out:
+                out.append(cleaned[:200])
+        return out
+
+    @field_validator("response_sla_hours", mode="before")
+    @classmethod
+    def normalize_response_sla(cls, v: Any) -> int:
+        try:
+            value = int(v)
+        except Exception:
+            return 24
+        if value < 1:
+            return 1
+        if value > 168:
+            return 168
+        return value
+
+
+class SupervisionProfileUpsert(BaseModel):
+    display_name: str = Field(..., min_length=3, max_length=140)
+    specialties: List[str] = Field(default_factory=list)
+    approaches: List[str] = Field(default_factory=list)
+    audiences: List[str] = Field(default_factory=list)
+    languages: List[str] = Field(default_factory=lambda: ["pt-BR"])
+    education: List[str] = Field(default_factory=list)
+    experiences: List[str] = Field(default_factory=list)
+    experience_years: Optional[int] = Field(default=None, ge=0, le=60)
+    supervision_years: Optional[int] = Field(default=None, ge=0, le=60)
+    modalities: List[str] = Field(default_factory=lambda: ["online"])
+    timezone: Optional[str] = Field(default="America/Sao_Paulo", max_length=80)
+    city: Optional[str] = Field(default=None, max_length=120)
+    bio_short: str = Field(default="", min_length=20, max_length=4000)
+    response_sla_hours: int = Field(default=24, ge=1, le=168)
+    visibility_consent: bool = False
+    is_active: bool = False
+
+    @field_validator(
+        "specialties",
+        "approaches",
+        "audiences",
+        "languages",
+        "education",
+        "experiences",
+        "modalities",
+        mode="before",
+    )
+    @classmethod
+    def normalize_upsert_lists(cls, v: Any) -> List[str]:
+        if v is None:
+            return []
+        values = v if isinstance(v, list) else [v]
+        out: List[str] = []
+        for item in values:
+            if not isinstance(item, str):
+                continue
+            cleaned = item.strip()
+            if cleaned and cleaned not in out:
+                out.append(cleaned[:200])
+        return out
+
+
+class SupervisionRequest(BaseModel):
+    id: str
+    requester_id: str
+    supervisor_id: str
+    status: SupervisionRequestStatus = SupervisionRequestStatus.PENDING
+    requested_modality: str = "online"
+    urgency: str = "normal"
+    tags: List[str] = Field(default_factory=list)
+    case_brief_structured: SupervisionCaseBrief
+    consent_confirmed: bool = False
+    pii_scan: Dict[str, Any] = Field(default_factory=dict)
+    proposed_slots: List[datetime] = Field(default_factory=list)
+    unlocked_blocked_slots: List[Dict[str, Any]] = Field(default_factory=list)
+    selected_slot: Optional[datetime] = None
+    session_id: Optional[str] = None
+    last_message_at: Optional[datetime] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    model_config = {
+        "use_enum_values": True
+    }
+
+
+class SupervisionRequestCreate(BaseModel):
+    supervisor_id: str = Field(..., min_length=3, max_length=180)
+    requested_modality: str = Field(default="online", max_length=40)
+    urgency: str = Field(default="normal", max_length=40)
+    tags: List[str] = Field(default_factory=list)
+    case_brief_structured: SupervisionCaseBrief
+    consent_confirmed: bool = False
+    proposed_slots: List[datetime] = Field(default_factory=list)
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def normalize_tags(cls, v: Any) -> List[str]:
+        if v is None:
+            return []
+        values = v if isinstance(v, list) else [v]
+        out: List[str] = []
+        for item in values:
+            if not isinstance(item, str):
+                continue
+            cleaned = item.strip()
+            if cleaned and cleaned not in out:
+                out.append(cleaned[:120])
+        return out
+
+
+class SupervisionMessage(BaseModel):
+    id: str
+    request_id: str
+    author_id: str
+    author_role: str
+    message: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class SupervisionMessageCreate(BaseModel):
+    message: str = Field(..., min_length=1, max_length=4000)
+
+
+class SupervisionSession(BaseModel):
+    id: str
+    request_id: str
+    requester_id: str
+    supervisor_id: str
+    start_time: datetime
+    end_time: datetime
+    modality: str = "online"
+    external_meeting_link: Optional[str] = None
+    status: SupervisionSessionStatus = SupervisionSessionStatus.SCHEDULED
+    reminders: Dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    model_config = {
+        "use_enum_values": True
+    }
+
+
+class SupervisionSlotUnlock(BaseModel):
+    id: str
+    request_id: str
+    supervisor_id: str
+    slot_time: datetime
+    reason: Optional[str] = None
+    expires_at: Optional[datetime] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

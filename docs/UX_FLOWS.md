@@ -34,3 +34,12 @@ graph TD
 
 1.  **Relatórios**: Entrar no Portal -> Selecionar Clínica -> Período -> Baixar Relatório (Substitui Excel).
 2.  **Upload**: Selecionar Paciente/Fatura -> Arrastar PDF da NF -> Disponibilizar (Notifica Paciente).
+
+## 4. Fluxo de Supervisão (Psicólogo)
+
+1. **Ativar perfil supervisor**: Supervisão -> Perfil -> Preencher formulário detalhado -> Confirmar consentimento -> Ativar no catálogo.
+2. **Buscar supervisor**: Supervisão -> Encontrar Supervisores -> Filtrar por especialidade/abordagem -> Selecionar supervisor.
+3. **Solicitar supervisão**: Preencher caso estruturado anonimizado -> Enviar solicitação.
+4. **Negociar horário**: Chat da solicitação -> Propor horários (`free`/`flexible`) -> Supervisor pode liberar slot `blocked` pontualmente.
+5. **Confirmar sessão**: Confirmar slot + link externo -> Sistema cria sessão e envia confirmação WhatsApp + link de calendário.
+6. **Lembretes automáticos**: D-1 e H-1 por WhatsApp; se falhar, fallback para notificação interna.

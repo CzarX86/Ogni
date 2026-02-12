@@ -175,6 +175,14 @@
 
 /* --- Neumorphic & Modern Utilities --- */
 @layer utilities {
+  .safe-top-padding {
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .safe-top-offset {
+    top: calc(env(safe-area-inset-top) + 0.75rem);
+  }
+
   /* --- Neumorphic Guidelines: Moderate & Standardized --- */
   .neu-card {
     background: var(--color-paper);

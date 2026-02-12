@@ -33,8 +33,8 @@ const formatDateTime = (dateStr: string) => {
   return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-const formatCurrency = (value: number) => {
-  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value ?? 0)
+const formatUsd = (value: number) => {
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value ?? 0)
 }
 
 const fetchStatement = async () => {
@@ -54,7 +54,7 @@ const fetchStatement = async () => {
 }
 
 const totalTokens = computed(() => items.value.reduce((sum, i) => sum + (i.total_tokens || 0), 0))
-const totalCost = computed(() => items.value.reduce((sum, i) => sum + (i.estimated_cost_brl || 0), 0))
+const totalCostUsd = computed(() => items.value.reduce((sum, i) => sum + (i.estimated_cost_usd || 0), 0))
 
 const toggleExpanded = (id: string) => {
   expanded.value[id] = !expanded.value[id]
@@ -78,7 +78,7 @@ onMounted(fetchStatement)
       <div class="flex items-center gap-3">
         <Card class="rounded-full bg-emerald-50/60 border-emerald-200/50 px-4 py-2">
           <div class="text-[10px] uppercase font-black tracking-widest text-emerald-600">Total</div>
-          <div class="font-black text-emerald-800">{{ totalTokens.toLocaleString() }} tokens • {{ formatCurrency(totalCost) }}</div>
+          <div class="font-black text-emerald-800">{{ totalTokens.toLocaleString() }} tokens • {{ formatUsd(totalCostUsd) }}</div>
         </Card>
       </div>
     </header>
@@ -132,7 +132,7 @@ onMounted(fetchStatement)
             <div class="text-right">
               <div class="text-[10px] uppercase font-black tracking-widest text-slate-400">Consumo</div>
               <div class="text-sm font-bold text-slate-900">{{ item.total_tokens?.toLocaleString() || 0 }} tokens</div>
-              <div class="text-sm font-black text-emerald-700">{{ formatCurrency(item.estimated_cost_brl) }}</div>
+              <div class="text-sm font-black text-emerald-700">{{ formatUsd(item.estimated_cost_usd) }}</div>
             </div>
           </div>
 

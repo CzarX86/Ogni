@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Tuple
 
+from firebase_admin import firestore as admin_firestore
+
 from app.services.firebase import get_firestore_client
 
 
@@ -37,7 +39,7 @@ def enforce_rate_limit(scope: str, key: str, limit: int, window_seconds: int) ->
     doc_id = f"{scope}:{key}:{int(start.timestamp())}"
     ref = db.collection("rate_limit_counters").document(doc_id)
 
-    @db.transactional
+    @admin_firestore.transactional
     def _txn(transaction):
         snap = ref.get(transaction=transaction)
         if snap.exists:

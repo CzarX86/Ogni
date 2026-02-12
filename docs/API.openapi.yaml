@@ -12,6 +12,7 @@ tags:
   - name: Contratos
   - name: Fiscal
   - name: Convites
+  - name: Supervisão
 
 paths:
   /agenda/slots:
@@ -118,6 +119,108 @@ paths:
       responses:
         "201":
           description: NF uploaded.
+  /supervision/profile/me:
+    get:
+      tags: [Supervisão]
+      summary: Get supervision profile for authenticated psychologist.
+      responses:
+        "200":
+          description: Supervision profile payload.
+    post:
+      tags: [Supervisão]
+      summary: Create or update supervision profile.
+      responses:
+        "200":
+          description: Profile persisted.
+  /supervision/profile/me/prefill:
+    post:
+      tags: [Supervisão]
+      summary: Suggest prefill values for supervision profile using AI-assist strategy.
+      responses:
+        "200":
+          description: Prefill payload returned.
+  /supervision/supervisors:
+    get:
+      tags: [Supervisão]
+      summary: List active supervisors in the platform catalog.
+      responses:
+        "200":
+          description: Supervisor catalog list.
+  /supervision/requests:
+    get:
+      tags: [Supervisão]
+      summary: List supervision requests for authenticated psychologist.
+      responses:
+        "200":
+          description: Request list.
+    post:
+      tags: [Supervisão]
+      summary: Create supervision request with anonymized structured case.
+      responses:
+        "200":
+          description: Request created.
+  /supervision/requests/{requestId}:
+    get:
+      tags: [Supervisão]
+      summary: Retrieve one supervision request.
+      responses:
+        "200":
+          description: Request details.
+  /supervision/requests/{requestId}/messages:
+    get:
+      tags: [Supervisão]
+      summary: List request chat messages.
+      responses:
+        "200":
+          description: Message list.
+    post:
+      tags: [Supervisão]
+      summary: Post message to request chat.
+      responses:
+        "200":
+          description: Message created.
+  /supervision/requests/{requestId}/propose-slot:
+    post:
+      tags: [Supervisão]
+      summary: Propose a supervision slot.
+      responses:
+        "200":
+          description: Slot proposal accepted.
+  /supervision/requests/{requestId}/unlock-blocked-slot:
+    post:
+      tags: [Supervisão]
+      summary: Supervisor unlocks a blocked slot for this request.
+      responses:
+        "200":
+          description: Slot unlocked for request scope.
+  /supervision/requests/{requestId}/confirm-slot:
+    post:
+      tags: [Supervisão]
+      summary: Confirm slot and create session.
+      responses:
+        "200":
+          description: Session created and notifications dispatched.
+  /supervision/requests/{requestId}/status:
+    patch:
+      tags: [Supervisão]
+      summary: Update request lifecycle status.
+      responses:
+        "200":
+          description: Status updated.
+  /supervision/sessions/{sessionId}/whatsapp-notify:
+    post:
+      tags: [Supervisão]
+      summary: Trigger WhatsApp notification for supervision session.
+      responses:
+        "200":
+          description: Notification dispatch result.
+  /supervision/reminders/process-due:
+    post:
+      tags: [Supervisão]
+      summary: Owner-only endpoint to process due supervision reminders on demand.
+      responses:
+        "200":
+          description: Reminder processing summary.
 
 components:
   securitySchemes:

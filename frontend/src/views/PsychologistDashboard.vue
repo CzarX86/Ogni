@@ -38,7 +38,7 @@ const isScheduleDialogOpen = ref(false)
 const appointmentMode = ref<'online' | 'presencial' | 'hybrid'>('hybrid')
 const weekOffset = ref(0)
 const isCalendarExpanded = ref(false)
-const { createTask, updateTask } = useAIAssistantTasks()
+const { createTask, updateTask, registerTaskRequest, clearTaskRequest } = useAIAssistantTasks()
 const LAST_APPOINTMENT_TYPE_TTL_MS = 1000 * 60 * 60 * 12
 
 const scheduleForm = ref({
@@ -261,6 +261,13 @@ const getErrorMessage = (error: unknown) => {
     return typeof message === 'string' && message.trim().length > 0 ? message : fallback
 }
 
+const isAbortError = (error: unknown) => {
+  if (!error || typeof error !== 'object') return false
+  const name = String((error as any)?.name || '')
+  const message = String((error as any)?.message || '').toLowerCase()
+  return name === 'AbortError' || message.includes('aborted') || message.includes('cancel')
+}
+
 const sendAiNegotiation = async (app: any) => {
     const patientName = app.patient_name || 'paciente'
     const task = createTask({
@@ -274,9 +281,13 @@ const sendAiNegotiation = async (app: any) => {
         status: 'in_progress',
         latestUpdate: 'IA analisando agenda e iniciando contato com o paciente.',
     })
+    const controller = new AbortController()
+    registerTaskRequest(task.id, controller)
     try {
         const response: any = await api.post('/chat/', {
             message: `Negocie um novo horário por mensagem para ${patientName}, com base na minha agenda atual. Antes de confirmar, pergunte para mim qual opção prefiro entre os horários disponíveis.`
+        }, {
+            signal: controller.signal,
         })
         const summary = String(response?.response || '').trim() || 'Negociação iniciada pela IA.'
         updateTask(task.id, {
@@ -290,12 +301,23 @@ const sendAiNegotiation = async (app: any) => {
         }
     } catch (e) {
         console.error('Failed to request AI negotiation', e)
+        if (isAbortError(e)) {
+          updateTask(task.id, {
+            status: 'canceled',
+            latestUpdate: 'Negociação cancelada manualmente.',
+            summary: 'Execução interrompida antes da conclusão.',
+          })
+          toast.info('Negociação da IA cancelada.')
+          return
+        }
         updateTask(task.id, {
             status: 'failed',
             latestUpdate: 'Falha ao negociar novo horário.',
             summary: getErrorMessage(e),
         })
         toast.error('Falha ao acionar a IA para reagendamento.')
+    } finally {
+        clearTaskRequest(task.id)
     }
 }
 
@@ -312,9 +334,13 @@ const sendAiCancelOnly = async (app: any) => {
         status: 'in_progress',
         latestUpdate: 'IA enviando aviso de cancelamento ao paciente.',
     })
+    const controller = new AbortController()
+    registerTaskRequest(task.id, controller)
     try {
         const response: any = await api.post('/chat/', {
             message: `Cancele a consulta de ${patientName} agora e informe que vamos tratar da remarcação depois.`
+        }, {
+            signal: controller.signal,
         })
         await handleUpdateStatus(app.id, STATUS.CANCELED)
         const summary = String(response?.response || '').trim() || 'Cancelamento comunicado pela IA.'
@@ -326,12 +352,23 @@ const sendAiCancelOnly = async (app: any) => {
         toast.success('Solicitação de cancelamento enviada para a IA.')
     } catch (e) {
         console.error('Failed to request AI cancel', e)
+        if (isAbortError(e)) {
+          updateTask(task.id, {
+            status: 'canceled',
+            latestUpdate: 'Cancelamento interrompido manualmente.',
+            summary: 'Execução interrompida antes da conclusão.',
+          })
+          toast.info('Cancelamento da IA interrompido.')
+          return
+        }
         updateTask(task.id, {
             status: 'failed',
             latestUpdate: 'Falha ao processar cancelamento.',
             summary: getErrorMessage(e),
         })
         toast.error('Falha ao acionar a IA para cancelamento.')
+    } finally {
+        clearTaskRequest(task.id)
     }
 }
 

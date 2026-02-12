@@ -25,6 +25,18 @@
 4. Checar coleção `whatsapp_messages` para status `retry_scheduled` e `dead_letter`.
 5. Verificar coleção `whatsapp_events` para confirmar recebimento de ACK.
 
+### Falha em lembretes de Supervisão (D-1 / H-1)
+
+1. Confirmar se `SUPERVISION_REMINDER_WORKER_ENABLED=1`.
+2. Validar intervalo do worker (`SUPERVISION_REMINDER_INTERVAL_MINUTES`, padrão 5 min).
+3. Verificar `AUTH_WHATSAPP_INSTANCE_NAME` configurado para envio central.
+4. Inspecionar coleção `supervision_sessions`:
+   - `status` deve estar `scheduled`.
+   - `reminders.d1.status` e `reminders.h1.status` devem estar `pending` antes do disparo.
+5. Se necessário, disparar processamento manual (owner):
+   - `POST /supervision/reminders/process-due?limit=120`
+6. Se WhatsApp falhar, confirmar fallback em `clinic_notifications` com tipo `supervision_session_update`.
+
 ### Falha no Webhook WhatsApp
 
 1. Verificar se `WEBHOOK_GLOBAL_ENABLED` está ativo na Evolution.

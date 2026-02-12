@@ -33,6 +33,32 @@
 - **IA-Brainstorming**: IA auxilia o terapeuta a expandir notas, mantendo contexto da teoria, histórico e última sessão.
 - **Digestão de Dados**: Após conclusão, a IA preenche automaticamente históricos de evolução e contratos terapêuticos.
 
+### 1.7 Supervisão entre Psicólogos (MVP 1.1)
+
+**RF-SU-01 — Catálogo de Supervisores**
+
+- Permitir que psicólogos ativem autoatendimento de perfil de supervisor.
+- Perfil ativo exige consentimento explícito de visibilidade para outros psicólogos da plataforma.
+- Catálogo deve permitir busca por especialidades, abordagens e modalidade.
+
+**RF-SU-02 — Solicitação Estruturada com Anonimização**
+
+- Solicitação deve aceitar caso estruturado (contexto, objetivo, hipóteses e perguntas).
+- Backend deve validar e bloquear PII (e-mail, telefone, CPF/CNPJ) antes de persistir.
+- Solicitação deve manter trilha de status (`pending`, `accepted`, `rejected`, `scheduled`, `completed`, `canceled`).
+
+**RF-SU-03 — Chat e Negociação de Horário**
+
+- Cada solicitação deve possuir chat interno entre solicitante e supervisor.
+- Negociação usa automaticamente slots `free` e `flexible` da agenda do supervisor.
+- Slot `blocked` só pode ser habilitado por liberação manual do supervisor na própria solicitação.
+
+**RF-SU-04 — Sessão e Notificações**
+
+- Confirmação de slot gera sessão de supervisão com link externo.
+- Sistema deve validar conflitos contra agenda clínica e outras sessões de supervisão.
+- Enviar confirmação e lembretes D-1/H-1 por WhatsApp (texto + link de calendário) com fallback in-app.
+
 ### 1.6 App do Paciente (PWA)
 
 **RF-PA-01 — Financeiro e Pagamentos**

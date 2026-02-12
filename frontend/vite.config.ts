@@ -10,13 +10,12 @@ export default defineConfig({
     vue(),
     tailwindcss(),
     VitePWA({
+      strategies: 'injectManifest',
+      injectRegister: null,
       registerType: 'autoUpdate',
-      minify: false,
+      srcDir: 'src',
+      filename: 'sw.ts',
       includeAssets: ['vite.svg', 'pwa-icon-192.png', 'pwa-icon-512.png'],
-      workbox: {
-        mode: 'development',
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}']
-      },
       manifest: {
         name: 'RorschApp',
         short_name: 'RorschApp',

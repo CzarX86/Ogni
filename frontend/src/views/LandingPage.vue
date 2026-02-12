@@ -494,7 +494,7 @@ onUnmounted(() => {
     </aside>
 
     <!-- Navbar -->
-    <nav class="fixed top-4 left-1/2 -translate-x-1/2 z-50 glass w-[calc(100%-1.5rem)] max-w-6xl rounded-full px-4 md:px-6 py-2.5 flex items-center justify-between transition-all duration-300">
+    <nav class="fixed safe-top-offset left-1/2 -translate-x-1/2 z-50 glass w-[calc(100%-1.5rem)] max-w-6xl rounded-full px-4 md:px-6 py-2.5 flex items-center justify-between transition-all duration-300">
       <div class="flex items-center gap-3">
         <div ref="logoOrbAnchorRef" class="logo-orb-slot">
           <span class="logo-fallback">P</span>

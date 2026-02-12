@@ -1,11 +1,46 @@
 from fastapi import APIRouter, Depends, HTTPException
 from app.services.firebase import firebase_service
 from app.services.auth import get_psychologist_id
+from app.services.usage_tracker import usage_tracker
 from app.models.schemas import AIUsageLog
 from typing import List, Optional
 from datetime import datetime
 
 router = APIRouter(prefix="/usage", tags=["usage"])
+
+
+def _normalize_usage_log(log: AIUsageLog, pricing_rules=None) -> AIUsageLog:
+    input_tokens = int(getattr(log, "input_tokens", 0) or 0)
+    output_tokens = int(getattr(log, "output_tokens", 0) or 0)
+    total_tokens = int(getattr(log, "total_tokens", 0) or 0)
+    if total_tokens <= 0 and (input_tokens + output_tokens) > 0:
+        total_tokens = input_tokens + output_tokens
+
+    cost_usd = 0.0
+    cost_brl = 0.0
+    if total_tokens > 0:
+        cost_usd, cost_brl = usage_tracker.estimate_cost(
+            model=str(getattr(log, "model", "") or ""),
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            at=getattr(log, "timestamp", None),
+            pricing_rules=pricing_rules,
+        )
+
+    return log.model_copy(
+        update={
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": total_tokens,
+            "estimated_cost_usd": cost_usd,
+            "estimated_cost_brl": cost_brl,
+        }
+    )
+
+
+def _normalized_usage_logs(logs: List[AIUsageLog]) -> List[AIUsageLog]:
+    pricing_rules = usage_tracker.list_pricing_rules()
+    return [_normalize_usage_log(log, pricing_rules=pricing_rules) for log in logs]
 
 @router.get("/summary")
 async def get_usage_summary_me(psychologist_id: str = Depends(get_psychologist_id)):
@@ -13,6 +48,7 @@ async def get_usage_summary_me(psychologist_id: str = Depends(get_psychologist_i
     logs = firebase_service.list("ai_usage_logs", AIUsageLog, filters=filters)
     # Only logs created by the current user
     logs = [log for log in logs if log.user_id == psychologist_id]
+    logs = _normalized_usage_logs(logs)
     
     total_tokens = sum(log.total_tokens for log in logs)
     total_cost_usd = sum(log.estimated_cost_usd for log in logs)
@@ -30,7 +66,8 @@ async def get_usage_summary_me(psychologist_id: str = Depends(get_psychologist_i
 async def get_usage_logs_me(psychologist_id: str = Depends(get_psychologist_id)):
     filters = [("tenant_id", "==", psychologist_id)]
     logs = firebase_service.list("ai_usage_logs", AIUsageLog, filters=filters)
-    return [log for log in logs if log.user_id == psychologist_id]
+    logs = [log for log in logs if log.user_id == psychologist_id]
+    return _normalized_usage_logs(logs)
 
 @router.get("/statement")
 async def get_usage_statement(
@@ -62,6 +99,7 @@ async def get_usage_statement(
 
     logs = firebase_service.list("ai_usage_logs", AIUsageLog, filters=filters, limit=limit)
     logs = [log for log in logs if log.user_id == psychologist_id]
+    logs = _normalized_usage_logs(logs)
 
     # Sort newest first
     logs.sort(key=lambda x: x.timestamp, reverse=True)
@@ -77,7 +115,7 @@ async def get_tenant_usage(tenant_id: str, psychologist_id: str = Depends(get_ps
         raise HTTPException(status_code=403, detail="Acesso negado.")
     filters = [("tenant_id", "==", psychologist_id)]
     logs = firebase_service.list("ai_usage_logs", AIUsageLog, filters=filters)
-    return logs
+    return _normalized_usage_logs(logs)
 
 @router.get("/{tenant_id}/summary")
 async def get_usage_summary(tenant_id: str, psychologist_id: str = Depends(get_psychologist_id)):
@@ -85,6 +123,7 @@ async def get_usage_summary(tenant_id: str, psychologist_id: str = Depends(get_p
         raise HTTPException(status_code=403, detail="Acesso negado.")
     filters = [("tenant_id", "==", psychologist_id)]
     logs = firebase_service.list("ai_usage_logs", AIUsageLog, filters=filters)
+    logs = _normalized_usage_logs(logs)
     
     total_tokens = sum(log.total_tokens for log in logs)
     total_cost_usd = sum(log.estimated_cost_usd for log in logs)

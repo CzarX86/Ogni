@@ -162,13 +162,7 @@ class EvolutionAIService:
         )
         
         # Logging usage
-        usage = getattr(response, 'usage', None)
-        input_tokens = 0
-        output_tokens = 0
-        
-        if usage:
-            input_tokens = getattr(usage, 'prompt_tokens', 0)
-            output_tokens = getattr(usage, 'completion_tokens', 0)
+        input_tokens, output_tokens = usage_tracker.extract_token_usage(response=response)
             
         usage_log = usage_tracker.log_usage(
             tenant_id=self.tenant_id,

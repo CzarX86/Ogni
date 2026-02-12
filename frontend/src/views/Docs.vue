@@ -68,7 +68,7 @@ const groupedDocs = docRegistry.reduce((acc, doc) => {
 <template>
   <div class="min-h-screen bg-[#FDFCF9] text-slate-900 font-sans selection:bg-slate-200">
     <!-- Header -->
-    <header class="h-16 border-b border-slate-200/60 glass sticky top-0 z-40 flex items-center px-6 md:px-12 justify-between">
+    <header class="min-h-16 border-b border-slate-200/60 glass sticky top-0 z-40 flex items-center px-6 md:px-12 justify-between safe-top-padding">
       <div class="flex items-center gap-3">
         <div class="w-8 h-8 bg-slate-900 rounded-lg flex items-center justify-center text-white font-bold shadow-lg">D</div>
         <span class="font-bold text-xl tracking-tight text-slate-800 underline decoration-slate-300 underline-offset-4">Documentação</span>
@@ -80,7 +80,7 @@ const groupedDocs = docRegistry.reduce((acc, doc) => {
 
     <div class="max-w-7xl mx-auto flex flex-col md:flex-row min-h-[calc(100vh-4rem)]">
       <!-- Sidebar -->
-      <aside class="w-full md:w-64 border-r border-slate-200/60 p-6 md:sticky md:top-16 md:h-[calc(100vh-4rem)] overflow-y-auto bg-slate-50/30">
+      <aside class="w-full md:w-64 border-r border-slate-200/60 p-6 md:sticky md:top-[calc(env(safe-area-inset-top)+4rem)] md:h-[calc(100vh-4rem-env(safe-area-inset-top))] overflow-y-auto bg-slate-50/30">
         <div v-for="(docs, category) in groupedDocs" :key="category" class="mb-8">
           <h3 class="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em] mb-4 flex items-center gap-2 px-2">
             <component :is="categoryIcons[category] || Book" class="w-3 h-3 text-slate-300" />

@@ -21,6 +21,14 @@ for var in "${REQUIRED_VARS[@]}"; do
     fi
 done
 
+# Optional but recommended variables
+OPTIONAL_VARS=("PUBLIC_APP_URL" "SUPERVISION_REMINDER_WORKER_ENABLED" "SUPERVISION_REMINDER_INTERVAL_MINUTES")
+for var in "${OPTIONAL_VARS[@]}"; do
+    if ! grep -q "^$var=" .env; then
+        echo "ℹ️  Info: $var is not set in .env (using backend default)."
+    fi
+done
+
 # Check if service account key exists
 SERVICE_ACCOUNT=$(grep "^FIREBASE_SERVICE_ACCOUNT_PATH=" .env | cut -d '=' -f2)
 if [ ! -f "$SERVICE_ACCOUNT" ]; then

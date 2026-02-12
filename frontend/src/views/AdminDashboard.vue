@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '@/services/api'
 import { toast } from '@/components/ui/sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import Badge from '@/components/ui/badge.vue'
 import { Spinner } from '@/components/ui/spinner'
@@ -27,7 +26,6 @@ import {
   LogOut,
   Trash2,
   Link2,
-  ExternalLink,
   UserCog,
   Building2,
   CircleDollarSign,
@@ -114,73 +112,6 @@ interface AccountantLead {
   created_at?: string | null
 }
 
-type OnboardingFaqStatus = 'active' | 'draft' | 'suggestion' | 'archived'
-
-interface OnboardingFaqItem {
-  id: string
-  step: number
-  order: number
-  status: OnboardingFaqStatus
-  question: string
-  answer: string
-  aliases: string[]
-  aliases_text: string
-  title: string
-  guidance: string
-  source: string
-  hit_count: number
-  first_seen_at?: string | null
-  last_seen_at?: string | null
-  created_at?: string | null
-  updated_at?: string | null
-}
-
-interface OnboardingFaqCounts {
-  total: number
-  active: number
-  draft: number
-  suggestion: number
-  archived: number
-}
-
-interface OnboardingFaqStepGroup {
-  step: number
-  title: string
-  guidance: string
-  items: OnboardingFaqItem[]
-  counts: OnboardingFaqCounts
-}
-
-interface OnboardingFaqBrainstormSuggestion {
-  question: string
-  answer: string
-}
-
-interface InventorySurfaceMeta {
-  title?: string
-  description?: string
-  group?: string
-  access?: string
-  note?: string
-}
-
-interface InventorySurfaceItem {
-  title: string
-  description: string
-  path: string
-  fullUrl: string
-  group: string
-  access: string
-  accessLabel: string
-  note: string
-  dynamic: boolean
-}
-
-interface InventorySurfaceGroup {
-  group: string
-  items: InventorySurfaceItem[]
-}
-
 type ListFilter = 'all' | 'needs_support' | 'healthy'
 type SubscriptionStatus = 'active' | 'trialing' | 'past_due' | 'canceled' | 'inactive'
 
@@ -202,34 +133,6 @@ const listFilter = ref<ListFilter>('all')
 const selectedPsychologistId = ref('')
 const selectedAccountantUid = ref('')
 const manualAccountantEmail = ref('')
-const onboardingFaqSteps = ref<OnboardingFaqStepGroup[]>([])
-const onboardingFaqSelectedStep = ref(1)
-const onboardingFaqStatusFilter = ref<'all' | OnboardingFaqStatus>('all')
-const onboardingFaqIncludeArchived = ref(false)
-const onboardingFaqLoading = ref(false)
-const onboardingFaqRefreshing = ref(false)
-const onboardingFaqCreating = ref(false)
-const onboardingFaqBrainstormBusy = ref(false)
-const onboardingFaqItemBusy = ref<Record<string, boolean>>({})
-const onboardingFaqBrainstormGoal = ref('')
-const onboardingFaqBrainstormCount = ref(5)
-const onboardingFaqBrainstormModelId = ref('deepseek-chat')
-const onboardingFaqBrainstormSuggestions = ref<OnboardingFaqBrainstormSuggestion[]>([])
-const onboardingFaqNew = ref<{
-  step: number
-  status: OnboardingFaqStatus
-  question: string
-  answer: string
-  aliases_text: string
-  source: string
-}>({
-  step: 1,
-  status: 'draft',
-  question: '',
-  answer: '',
-  aliases_text: '',
-  source: 'manual',
-})
 
 const isLoading = ref(true)
 const isRefreshing = ref(false)
@@ -245,27 +148,6 @@ const subscriptionStatusOptions: Array<{ value: SubscriptionStatus; label: strin
   { value: 'past_due', label: 'Inadimplente' },
   { value: 'canceled', label: 'Cancelada' },
   { value: 'inactive', label: 'Inativa' },
-]
-
-const onboardingFaqStatusOptions: Array<{ value: OnboardingFaqStatus; label: string }> = [
-  { value: 'active', label: 'Ativa' },
-  { value: 'draft', label: 'Draft' },
-  { value: 'suggestion', label: 'Sugestão' },
-  { value: 'archived', label: 'Arquivada' },
-]
-
-const onboardingStepFallbackTitles: Record<number, string> = {
-  1: 'Boas-vindas',
-  2: 'Perfil Profissional',
-  3: 'Disponibilidade da Agenda',
-  4: 'Modelo de IA',
-  5: 'Conexão com WhatsApp',
-}
-
-const onboardingFaqModelOptions: Array<{ id: string; label: string }> = [
-  { id: 'deepseek-chat', label: 'DeepSeek Chat' },
-  { id: 'gpt-4o-mini', label: 'OpenAI GPT-4o Mini' },
-  { id: 'gpt-4o', label: 'OpenAI GPT-4o' },
 ]
 
 const metricCards = computed(() => {
@@ -301,94 +183,6 @@ const metricCards = computed(() => {
   ]
 })
 
-const appOrigin = computed(() => {
-  if (typeof window === 'undefined') return ''
-  return window.location.origin
-})
-
-const routePathToTemplate = (path: string) => {
-  const normalized = path.startsWith('/') ? path : `/${path}`
-  return normalized.replace(/:([a-zA-Z0-9_]+)/g, '{$1}')
-}
-
-const readInventoryMeta = (rawMeta: unknown): InventorySurfaceMeta | null => {
-  if (!rawMeta || typeof rawMeta !== 'object') return null
-  const metaRecord = rawMeta as Record<string, unknown>
-  const rawInventory = metaRecord.inventory
-  if (!rawInventory || typeof rawInventory !== 'object') return null
-  const inv = rawInventory as Record<string, unknown>
-  return {
-    title: typeof inv.title === 'string' ? inv.title : undefined,
-    description: typeof inv.description === 'string' ? inv.description : undefined,
-    group: typeof inv.group === 'string' ? inv.group : undefined,
-    access: typeof inv.access === 'string' ? inv.access : undefined,
-    note: typeof inv.note === 'string' ? inv.note : undefined,
-  }
-}
-
-const inventoryAccessLabel = (value: string) => {
-  const normalized = value.trim().toLowerCase()
-  if (normalized === 'public') return 'Público'
-  if (normalized === 'owner') return 'Apenas owner'
-  if (normalized === 'auth') return 'Autenticado'
-  return 'Especial'
-}
-
-const inventoryAccessBadgeVariant = (value: string) => {
-  const normalized = value.trim().toLowerCase()
-  if (normalized === 'public') return 'default'
-  return 'secondary'
-}
-
-const inventorySurfaces = computed<InventorySurfaceItem[]>(() => {
-  return router
-    .getRoutes()
-    .map((route) => {
-      const inventoryMeta = readInventoryMeta(route.meta)
-      if (!inventoryMeta) return null
-
-      const path = route.path.startsWith('/') ? route.path : `/${route.path}`
-      const pathTemplate = routePathToTemplate(path)
-      const dynamic = path.includes(':')
-      const fallbackAccess = route.meta?.public === true ? 'public' : route.meta?.requiresAuth === true ? 'auth' : 'special'
-      const access = (inventoryMeta.access || fallbackAccess).trim().toLowerCase()
-      const fullUrl = appOrigin.value ? `${appOrigin.value}${pathTemplate}` : pathTemplate
-
-      return {
-        title: (inventoryMeta.title || String(route.name || pathTemplate)).trim(),
-        description: (inventoryMeta.description || 'Superfície mapeada no inventário administrativo.').trim(),
-        path: pathTemplate,
-        fullUrl,
-        group: (inventoryMeta.group || 'Outros').trim(),
-        access,
-        accessLabel: inventoryAccessLabel(access),
-        note: (inventoryMeta.note || '').trim(),
-        dynamic,
-      } satisfies InventorySurfaceItem
-    })
-    .filter((item): item is InventorySurfaceItem => item !== null)
-    .sort((a, b) => a.path.localeCompare(b.path, 'pt-BR'))
-})
-
-const inventorySurfaceGroups = computed<InventorySurfaceGroup[]>(() => {
-  const grouped = new Map<string, InventorySurfaceItem[]>()
-  for (const item of inventorySurfaces.value) {
-    const current = grouped.get(item.group)
-    if (current) {
-      current.push(item)
-    } else {
-      grouped.set(item.group, [item])
-    }
-  }
-
-  return Array.from(grouped.entries())
-    .map(([group, items]) => ({
-      group,
-      items: items.sort((a, b) => a.title.localeCompare(b.title, 'pt-BR')),
-    }))
-    .sort((a, b) => a.group.localeCompare(b.group, 'pt-BR'))
-})
-
 const filteredPsychologists = computed(() => {
   const term = search.value.trim().toLowerCase()
 
@@ -415,24 +209,6 @@ const assignmentByPsychologistId = computed<Record<string, AccountantAssignment>
     acc[item.psychologist_id] = item
     return acc
   }, {} as Record<string, AccountantAssignment>)
-})
-
-const onboardingFaqSelectedGroup = computed<OnboardingFaqStepGroup>(() => {
-  const group = onboardingFaqSteps.value.find((item) => item.step === onboardingFaqSelectedStep.value)
-  if (group) return group
-  return {
-    step: onboardingFaqSelectedStep.value,
-    title: onboardingStepFallbackTitles[onboardingFaqSelectedStep.value] || `Etapa ${onboardingFaqSelectedStep.value}`,
-    guidance: '',
-    items: [],
-    counts: { total: 0, active: 0, draft: 0, suggestion: 0, archived: 0 },
-  }
-})
-
-const onboardingFaqFilteredItems = computed(() => {
-  const items = onboardingFaqSelectedGroup.value.items
-  if (onboardingFaqStatusFilter.value === 'all') return items
-  return items.filter((item) => item.status === onboardingFaqStatusFilter.value)
 })
 
 const isAuthWhatsappConfigured = computed(() => authWhatsappStatus.value?.configured === true)
@@ -474,293 +250,12 @@ const fetchAccountantLeads = async () => {
   accountantLeads.value = data
 }
 
-const normalizeOnboardingFaqStatus = (value: string): OnboardingFaqStatus => {
-  const normalized = (value || '').trim().toLowerCase()
-  if (normalized === 'active') return 'active'
-  if (normalized === 'suggestion') return 'suggestion'
-  if (normalized === 'archived') return 'archived'
-  return 'draft'
-}
-
-const aliasesFromText = (raw: string): string[] => {
-  const chunks = (raw || '')
-    .split(/[\n,;]+/)
-    .map((item) => item.trim())
-    .filter(Boolean)
-  return chunks.filter((value, index) => chunks.indexOf(value) === index)
-}
-
-const aliasesToText = (values: string[]): string => values.join(', ')
-
-const sanitizeOnboardingFaqItem = (raw: any, stepFallback: number, titleFallback: string, guidanceFallback: string): OnboardingFaqItem => {
-  const aliases = Array.isArray(raw?.aliases)
-    ? raw.aliases.map((alias: any) => String(alias || '').trim()).filter(Boolean)
-    : []
-
-  return {
-    id: String(raw?.id || ''),
-    step: Number.parseInt(String(raw?.step ?? stepFallback), 10) || stepFallback,
-    order: Number.parseInt(String(raw?.order ?? 0), 10) || 0,
-    status: normalizeOnboardingFaqStatus(String(raw?.status || 'draft')),
-    question: String(raw?.question || '').trim(),
-    answer: String(raw?.answer || '').trim(),
-    aliases,
-    aliases_text: aliasesToText(aliases),
-    title: String(raw?.title || titleFallback).trim() || titleFallback,
-    guidance: String(raw?.guidance || guidanceFallback).trim() || guidanceFallback,
-    source: String(raw?.source || 'manual').trim() || 'manual',
-    hit_count: Number.parseInt(String(raw?.hit_count ?? 0), 10) || 0,
-    first_seen_at: raw?.first_seen_at ? String(raw.first_seen_at) : null,
-    last_seen_at: raw?.last_seen_at ? String(raw.last_seen_at) : null,
-    created_at: raw?.created_at ? String(raw.created_at) : null,
-    updated_at: raw?.updated_at ? String(raw.updated_at) : null,
-  }
-}
-
-const fetchOnboardingFaq = async (refresh = false) => {
-  if (refresh) onboardingFaqRefreshing.value = true
-  else onboardingFaqLoading.value = true
-  try {
-    const data: any = await api.get('/admin/onboarding-faq', {
-      params: { include_archived: onboardingFaqIncludeArchived.value },
-    })
-
-    const rawSteps = Array.isArray(data?.steps) ? data.steps : []
-    onboardingFaqSteps.value = rawSteps.map((raw: any, index: number) => {
-      const step = Number.parseInt(String(raw?.step ?? index + 1), 10) || index + 1
-      const title = String(raw?.title || onboardingStepFallbackTitles[step] || `Etapa ${step}`).trim()
-      const guidance = String(raw?.guidance || '').trim()
-      const rawItems = Array.isArray(raw?.items) ? raw.items : []
-      const items = rawItems
-        .map((item: any) => sanitizeOnboardingFaqItem(item, step, title, guidance))
-        .filter((item: OnboardingFaqItem) => item.id && item.question)
-        .sort((a: OnboardingFaqItem, b: OnboardingFaqItem) => a.order - b.order)
-
-      const countsRaw = raw?.counts || {}
-      const counts: OnboardingFaqCounts = {
-        total: Number.parseInt(String(countsRaw.total ?? items.length), 10) || items.length,
-        active: Number.parseInt(String(countsRaw.active ?? 0), 10) || 0,
-        draft: Number.parseInt(String(countsRaw.draft ?? 0), 10) || 0,
-        suggestion: Number.parseInt(String(countsRaw.suggestion ?? 0), 10) || 0,
-        archived: Number.parseInt(String(countsRaw.archived ?? 0), 10) || 0,
-      }
-
-      return {
-        step,
-        title,
-        guidance,
-        items,
-        counts,
-      }
-    }).sort((a: OnboardingFaqStepGroup, b: OnboardingFaqStepGroup) => a.step - b.step)
-
-    if (!onboardingFaqSteps.value.find((item) => item.step === onboardingFaqSelectedStep.value)) {
-      onboardingFaqSelectedStep.value = onboardingFaqSteps.value[0]?.step || 1
-    }
-    onboardingFaqNew.value.step = onboardingFaqSelectedStep.value
-  } finally {
-    onboardingFaqLoading.value = false
-    onboardingFaqRefreshing.value = false
-  }
-}
-
-const onboardingFaqStatusBadgeVariant = (status: OnboardingFaqStatus) => {
-  if (status === 'active') return 'default'
-  if (status === 'archived') return 'secondary'
-  return 'secondary'
-}
-
-const onboardingFaqStatusLabel = (status: OnboardingFaqStatus) => {
-  const option = onboardingFaqStatusOptions.find((item) => item.value === status)
-  return option?.label || status
-}
-
-const onboardingFaqBusy = (itemId: string) => onboardingFaqItemBusy.value[itemId] === true
-
-const saveOnboardingFaqItem = async (item: OnboardingFaqItem) => {
-  const question = item.question.trim()
-  const answer = item.answer.trim()
-  if (!question) {
-    toast.error('A pergunta não pode ficar vazia.')
-    return
-  }
-  if (item.status === 'active' && !answer) {
-    toast.error('Perguntas ativas precisam de resposta preenchida.')
-    return
-  }
-
-  try {
-    onboardingFaqItemBusy.value[item.id] = true
-    await api.put(`/admin/onboarding-faq/${item.id}`, {
-      step: item.step,
-      order: item.order,
-      status: item.status,
-      question,
-      answer,
-      aliases: aliasesFromText(item.aliases_text),
-      title: item.title,
-      guidance: item.guidance,
-      source: item.source || 'manual',
-    })
-    toast.success('Item do FAQ atualizado.')
-    await fetchOnboardingFaq(true)
-  } catch (error: any) {
-    console.error('Failed to save onboarding FAQ item:', error)
-    toast.error(error?.message || 'Falha ao atualizar item do FAQ.')
-  } finally {
-    onboardingFaqItemBusy.value[item.id] = false
-  }
-}
-
-const archiveOnboardingFaqItem = async (item: OnboardingFaqItem) => {
-  const originalStatus = item.status
-  item.status = 'archived'
-  await saveOnboardingFaqItem(item)
-  item.status = originalStatus
-}
-
-const promoteOnboardingFaqSuggestion = async (item: OnboardingFaqItem) => {
-  if (!item.answer.trim()) {
-    toast.error('Preencha a resposta antes de promover para FAQ ativa.')
-    return
-  }
-  const originalStatus = item.status
-  item.status = 'active'
-  await saveOnboardingFaqItem(item)
-  item.status = originalStatus
-}
-
-const createOnboardingFaqItem = async () => {
-  const question = onboardingFaqNew.value.question.trim()
-  const answer = onboardingFaqNew.value.answer.trim()
-  if (!question) {
-    toast.error('Informe a pergunta para criar um item no FAQ.')
-    return
-  }
-  if (onboardingFaqNew.value.status === 'active' && !answer) {
-    toast.error('Perguntas ativas precisam de resposta.')
-    return
-  }
-
-  try {
-    onboardingFaqCreating.value = true
-    await api.post('/admin/onboarding-faq', {
-      step: onboardingFaqNew.value.step,
-      status: onboardingFaqNew.value.status,
-      question,
-      answer,
-      aliases: aliasesFromText(onboardingFaqNew.value.aliases_text),
-      source: onboardingFaqNew.value.source || 'manual',
-    })
-    toast.success('Pergunta criada no FAQ do onboarding.')
-    onboardingFaqNew.value.question = ''
-    onboardingFaqNew.value.answer = ''
-    onboardingFaqNew.value.aliases_text = ''
-    await fetchOnboardingFaq(true)
-  } catch (error: any) {
-    console.error('Failed to create onboarding FAQ item:', error)
-    toast.error(error?.message || 'Falha ao criar pergunta no FAQ.')
-  } finally {
-    onboardingFaqCreating.value = false
-  }
-}
-
-const refreshOnboardingFaq = async () => {
-  try {
-    await fetchOnboardingFaq(true)
-    toast.success('FAQ do onboarding atualizado.')
-  } catch (error: any) {
-    console.error('Failed to refresh onboarding FAQ:', error)
-    toast.error(error?.message || 'Falha ao atualizar FAQ do onboarding.')
-  }
-}
-
-const toggleOnboardingFaqArchived = async () => {
-  try {
-    onboardingFaqIncludeArchived.value = !onboardingFaqIncludeArchived.value
-    await fetchOnboardingFaq(true)
-  } catch (error: any) {
-    console.error('Failed to toggle archived onboarding FAQ items:', error)
-    toast.error(error?.message || 'Falha ao alternar itens arquivados.')
-  }
-}
-
-const runOnboardingFaqBrainstorm = async () => {
-  try {
-    onboardingFaqBrainstormBusy.value = true
-    const data: any = await api.post('/admin/onboarding-faq/brainstorm', {
-      step: onboardingFaqSelectedStep.value,
-      count: onboardingFaqBrainstormCount.value,
-      goal: onboardingFaqBrainstormGoal.value,
-      model_id: onboardingFaqBrainstormModelId.value,
-      existing_questions: onboardingFaqSelectedGroup.value.items.map((item) => item.question).slice(0, 80),
-    })
-    onboardingFaqBrainstormSuggestions.value = Array.isArray(data?.suggestions)
-      ? data.suggestions
-          .map((item: any) => ({
-            question: String(item?.question || '').trim(),
-            answer: String(item?.answer || '').trim(),
-          }))
-          .filter((item: OnboardingFaqBrainstormSuggestion) => item.question)
-      : []
-    if (onboardingFaqBrainstormSuggestions.value.length === 0) {
-      toast.info('A IA não retornou sugestões válidas nesta tentativa.')
-    } else {
-      toast.success(`${onboardingFaqBrainstormSuggestions.value.length} sugestões geradas.`)
-    }
-  } catch (error: any) {
-    console.error('Failed to brainstorm onboarding FAQ:', error)
-    toast.error(error?.message || 'Falha ao gerar brainstorming.')
-  } finally {
-    onboardingFaqBrainstormBusy.value = false
-  }
-}
-
-const addBrainstormSuggestionAsDraft = async (suggestion: OnboardingFaqBrainstormSuggestion, index: number) => {
-  if (!suggestion.question) {
-    return
-  }
-  try {
-    onboardingFaqBrainstormBusy.value = true
-    await api.post('/admin/onboarding-faq', {
-      step: onboardingFaqSelectedStep.value,
-      status: 'draft',
-      question: suggestion.question,
-      answer: suggestion.answer,
-      aliases: [],
-      source: 'brainstorm_ai',
-    })
-    onboardingFaqBrainstormSuggestions.value.splice(index, 1)
-    toast.success('Sugestão adicionada como draft.')
-    await fetchOnboardingFaq(true)
-  } catch (error: any) {
-    console.error('Failed to add brainstorm suggestion:', error)
-    toast.error(error?.message || 'Falha ao adicionar sugestão.')
-  } finally {
-    onboardingFaqBrainstormBusy.value = false
-  }
-}
-
 const fetchAuthWhatsappStatus = async () => {
   authWhatsappStatus.value = await api.get('/admin/whatsapp/auth-instance/status')
 }
 
 const fetchSystemHealth = async () => {
   systemHealth.value = await api.get('/admin/system-health')
-}
-
-const runManualSystemCheck = async () => {
-  try {
-    isRefreshing.value = true
-    await api.post('/admin/whatsapp/auth-instance/status/refresh', {}) // Presume-se um endpoint de refresh se existir, ou apenas re-fetch do status
-    await fetchSystemHealth()
-    toast.success('Status do sistema atualizado.')
-  } catch (error: any) {
-    console.error('Failed to refresh system status:', error)
-    toast.error('Erro ao atualizar status do sistema.')
-  } finally {
-    isRefreshing.value = false
-  }
 }
 
 const fetchData = async (refresh = false) => {
@@ -776,7 +271,6 @@ const fetchData = async (refresh = false) => {
       fetchAccountants(),
       fetchAccountantAssignments(),
       fetchAccountantLeads(),
-      fetchOnboardingFaq(refresh),
     ])
 
     if (!selectedPsychologistId.value && psychologists.value.length > 0) {
@@ -1024,43 +518,10 @@ const deletePsychologistAccount = (person: PsychologistSummary) => {
   )
 }
 
-const copyInventorySurfaceUrl = async (item: InventorySurfaceItem) => {
-  if (typeof navigator === 'undefined' || !navigator.clipboard) {
-    toast.error('Clipboard indisponível neste navegador.')
-    return
-  }
-  try {
-    await navigator.clipboard.writeText(item.fullUrl)
-    toast.success('URL copiada para a área de transferência.')
-  } catch (error: any) {
-    console.error('Failed to copy inventory URL:', error)
-    toast.error(error?.message || 'Falha ao copiar URL.')
-  }
-}
-
-const openInventorySurface = (item: InventorySurfaceItem) => {
-  if (item.dynamic) {
-    toast.info('Essa rota exige parâmetro. Copie a URL e substitua os campos em chaves.')
-    return
-  }
-  window.open(item.fullUrl, '_blank', 'noopener,noreferrer')
-}
-
-const formatDate = (value?: any) => {
+const formatDate = (value?: string | null) => {
   if (!value) return '-'
-  
-  let date: Date
-  
-  // Se for um objeto do Firestore { seconds, nanoseconds }
-  if (value && typeof value === 'object' && 'seconds' in value) {
-    date = new Date(value.seconds * 1000)
-  } else {
-    // Se for string ISO ou outro formato
-    date = new Date(value)
-  }
-
+  const date = new Date(value)
   if (Number.isNaN(date.getTime())) return '-'
-  
   return date.toLocaleString('pt-BR', {
     day: '2-digit',
     month: '2-digit',
@@ -1080,13 +541,6 @@ const subscriptionBadgeVariant = (status: string) => {
 onMounted(() => {
   fetchData()
 })
-
-watch(
-  () => onboardingFaqSelectedStep.value,
-  (step) => {
-    onboardingFaqNew.value.step = step
-  }
-)
 </script>
 
 <template>
@@ -1137,73 +591,8 @@ watch(
       <section>
         <Card class="rounded-3xl border-none shadow-sm">
           <CardHeader>
-            <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-              <div>
-                <CardTitle class="text-xl">Inventário de superfícies especiais</CardTitle>
-                <CardDescription>
-                  Mapa de tudo que está fora do fluxo padrão da aplicação (público, admin e sandbox).
-                </CardDescription>
-              </div>
-              <Badge variant="secondary">{{ inventorySurfaces.length }} itens</Badge>
-            </div>
-          </CardHeader>
-          <CardContent class="space-y-4">
-            <div v-if="inventorySurfaceGroups.length === 0" class="rounded-2xl border border-dashed border-slate-200 p-6 text-sm text-slate-500">
-              Nenhuma superfície especial cadastrada no inventário.
-            </div>
-
-            <div v-for="group in inventorySurfaceGroups" :key="group.group" class="space-y-2">
-              <div class="flex items-center justify-between gap-2">
-                <p class="text-[11px] uppercase tracking-widest font-bold text-slate-500">{{ group.group }}</p>
-                <Badge variant="secondary">{{ group.items.length }}</Badge>
-              </div>
-
-              <div class="space-y-2">
-                <div
-                  v-for="item in group.items"
-                  :key="`${group.group}:${item.path}`"
-                  class="rounded-2xl border border-slate-100 bg-slate-50/50 p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3"
-                >
-                  <div class="space-y-1">
-                    <p class="font-semibold text-slate-900 text-sm">{{ item.title }}</p>
-                    <p class="text-xs text-slate-600">{{ item.description }}</p>
-                    <p class="text-xs text-slate-500 break-all"><code>{{ item.fullUrl }}</code></p>
-                    <p v-if="item.note" class="text-xs text-amber-700">{{ item.note }}</p>
-                  </div>
-
-                  <div class="flex flex-wrap items-center gap-2">
-                    <Badge :variant="inventoryAccessBadgeVariant(item.access)">
-                      {{ item.accessLabel }}
-                    </Badge>
-                    <Button size="sm" variant="outline" class="rounded-full" @click="copyInventorySurfaceUrl(item)">
-                      <Link2 class="w-3.5 h-3.5 mr-1" />
-                      Copiar URL
-                    </Button>
-                    <Button size="sm" class="rounded-full" :disabled="item.dynamic" @click="openInventorySurface(item)">
-                      <ExternalLink class="w-3.5 h-3.5 mr-1" />
-                      {{ item.dynamic ? 'Requer parâmetro' : 'Abrir' }}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      </section>
-
-      <section>
-        <Card class="rounded-3xl border-none shadow-sm">
-          <CardHeader>
-            <div class="flex items-center justify-between gap-3">
-              <div>
-                <CardTitle class="text-xl">Status do Sistema</CardTitle>
-                <CardDescription>Monitoramento automático da saúde da plataforma.</CardDescription>
-              </div>
-              <Button variant="ghost" size="sm" class="rounded-full" :disabled="isRefreshing" @click="runManualSystemCheck">
-                <RefreshCcw class="w-3.5 h-3.5 mr-2" :class="{ 'animate-spin': isRefreshing }" />
-                Verificar agora
-              </Button>
-            </div>
+            <CardTitle class="text-xl">Status do Sistema</CardTitle>
+            <CardDescription>Monitoramento automático da saúde da plataforma.</CardDescription>
           </CardHeader>
           <CardContent>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1218,7 +607,7 @@ watch(
                   <p class="font-semibold text-sm">Evolution API</p>
                 </div>
                 <p class="text-xs text-slate-600 mb-1">
-                  Último check: {{ formatDate(systemHealth?.evolution_api?.last_check) }}
+                  Último check: {{ systemHealth?.evolution_api?.last_check ? new Date(systemHealth.evolution_api.last_check.seconds * 1000).toLocaleString('pt-BR') : 'Nunca' }}
                 </p>
                 <p v-if="systemHealth?.evolution_api?.error" class="text-xs text-red-600">
                   {{ systemHealth.evolution_api.error }}
@@ -1674,345 +1063,6 @@ watch(
                   Carregar no formulário
                 </Button>
               </div>
-            </div>
-          </CardContent>
-        </Card>
-      </section>
-
-      <section>
-        <Card class="rounded-3xl border-none shadow-sm">
-          <CardHeader>
-            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-              <div>
-                <CardTitle class="text-xl">FAQ do Onboarding</CardTitle>
-                <CardDescription>
-                  Gerencie perguntas por etapa, aprove sugestões do chat e mantenha respostas padrão atualizadas.
-                </CardDescription>
-              </div>
-              <div class="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  class="rounded-full"
-                  :disabled="onboardingFaqRefreshing"
-                  @click="toggleOnboardingFaqArchived"
-                >
-                  {{ onboardingFaqIncludeArchived ? 'Ocultar arquivadas' : 'Exibir arquivadas' }}
-                </Button>
-                <Button
-                  variant="outline"
-                  class="rounded-full"
-                  :disabled="onboardingFaqRefreshing"
-                  @click="refreshOnboardingFaq"
-                >
-                  <RefreshCcw class="w-4 h-4 mr-2" :class="{ 'animate-spin': onboardingFaqRefreshing }" />
-                  Atualizar FAQ
-                </Button>
-              </div>
-            </div>
-          </CardHeader>
-
-          <CardContent class="space-y-6">
-            <div class="grid grid-cols-1 md:grid-cols-5 gap-3">
-              <button
-                v-for="stepGroup in onboardingFaqSteps"
-                :key="stepGroup.step"
-                type="button"
-                class="text-left rounded-2xl border p-3 transition-colors"
-                :class="onboardingFaqSelectedStep === stepGroup.step ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-white hover:border-slate-300'"
-                @click="onboardingFaqSelectedStep = stepGroup.step"
-              >
-                <p class="text-[11px] uppercase tracking-widest font-bold opacity-80">Etapa {{ stepGroup.step }}</p>
-                <p class="font-semibold text-sm mt-1">{{ stepGroup.title }}</p>
-                <p class="text-xs mt-2 opacity-80">
-                  {{ stepGroup.counts.active }} ativas •
-                  {{ stepGroup.counts.draft }} drafts •
-                  {{ stepGroup.counts.suggestion }} sugestões
-                </p>
-              </button>
-            </div>
-
-            <div class="rounded-2xl border border-slate-100 bg-slate-50/80 p-4">
-              <p class="text-sm font-semibold text-slate-900">{{ onboardingFaqSelectedGroup.title }}</p>
-              <p class="text-xs text-slate-600 mt-1">
-                {{ onboardingFaqSelectedGroup.guidance || 'Sem orientação adicional cadastrada para esta etapa.' }}
-              </p>
-              <p class="text-xs text-slate-500 mt-2">
-                Perguntas sem resposta automática no chat do onboarding entram aqui como <strong>suggestion</strong>.
-              </p>
-            </div>
-
-            <div class="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
-                class="rounded-full"
-                :class="{ 'bg-slate-100': onboardingFaqStatusFilter === 'all' }"
-                @click="onboardingFaqStatusFilter = 'all'"
-              >
-                Todos
-              </Button>
-              <Button
-                v-for="status in onboardingFaqStatusOptions"
-                :key="status.value"
-                size="sm"
-                variant="ghost"
-                class="rounded-full"
-                :class="{ 'bg-slate-100': onboardingFaqStatusFilter === status.value }"
-                @click="onboardingFaqStatusFilter = status.value"
-              >
-                {{ status.label }}
-              </Button>
-            </div>
-
-            <div v-if="onboardingFaqLoading" class="py-8 flex justify-center">
-              <Spinner class="w-6 h-6" />
-            </div>
-
-            <div v-else class="space-y-4">
-              <div v-if="onboardingFaqFilteredItems.length === 0" class="rounded-2xl border border-dashed border-slate-200 p-6 text-sm text-slate-500">
-                Nenhuma pergunta encontrada com o filtro atual nesta etapa.
-              </div>
-
-              <div
-                v-for="item in onboardingFaqFilteredItems"
-                :key="item.id"
-                class="rounded-2xl border border-slate-100 bg-white p-4 space-y-3"
-              >
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="flex items-center gap-2">
-                    <Badge :variant="onboardingFaqStatusBadgeVariant(item.status)">
-                      {{ onboardingFaqStatusLabel(item.status) }}
-                    </Badge>
-                    <span class="text-xs text-slate-500">ID: {{ item.id }}</span>
-                  </div>
-                  <div class="text-xs text-slate-500">
-                    hits: <strong>{{ item.hit_count }}</strong>
-                    <span v-if="item.last_seen_at">• última ocorrência {{ formatDate(item.last_seen_at) }}</span>
-                  </div>
-                </div>
-
-                <div class="grid grid-cols-1 md:grid-cols-[2fr_1fr_1fr_120px] gap-3">
-                  <Input v-model="item.question" class="rounded-xl" placeholder="Pergunta" />
-
-                  <Select
-                    :model-value="item.status"
-                    @update:model-value="(value) => (item.status = normalizeOnboardingFaqStatus(String(value)))"
-                  >
-                    <SelectTrigger class="rounded-xl bg-white">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem v-for="status in onboardingFaqStatusOptions" :key="status.value" :value="status.value">
-                        {{ status.label }}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-
-                  <Select
-                    :model-value="String(item.step)"
-                    @update:model-value="(value) => (item.step = Number(value) || 1)"
-                  >
-                    <SelectTrigger class="rounded-xl bg-white">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem v-for="step in onboardingFaqSteps" :key="step.step" :value="String(step.step)">
-                        Etapa {{ step.step }} • {{ step.title }}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-
-                  <Input
-                    :model-value="String(item.order)"
-                    type="number"
-                    min="0"
-                    class="rounded-xl"
-                    @update:model-value="(value) => (item.order = Number.parseInt(String(value), 10) || 0)"
-                  />
-                </div>
-
-                <Input
-                  v-model="item.aliases_text"
-                  class="rounded-xl"
-                  placeholder="Aliases (separados por vírgula ou quebra de linha)"
-                />
-
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <Input v-model="item.title" class="rounded-xl" placeholder="Título da etapa" />
-                  <Input v-model="item.guidance" class="rounded-xl" placeholder="Orientação da etapa" />
-                </div>
-
-                <Textarea
-                  v-model="item.answer"
-                  class="min-h-24 rounded-2xl"
-                  placeholder="Resposta da FAQ"
-                />
-
-                <div class="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    class="rounded-full"
-                    :disabled="onboardingFaqBusy(item.id)"
-                    @click="saveOnboardingFaqItem(item)"
-                  >
-                    {{ onboardingFaqBusy(item.id) ? 'Salvando...' : 'Salvar' }}
-                  </Button>
-
-                  <Button
-                    v-if="item.status === 'suggestion'"
-                    size="sm"
-                    variant="outline"
-                    class="rounded-full"
-                    :disabled="onboardingFaqBusy(item.id)"
-                    @click="promoteOnboardingFaqSuggestion(item)"
-                  >
-                    Promover para ativa
-                  </Button>
-
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    class="rounded-full text-red-700 border-red-200 hover:bg-red-50"
-                    :disabled="onboardingFaqBusy(item.id)"
-                    @click="archiveOnboardingFaqItem(item)"
-                  >
-                    Arquivar
-                  </Button>
-                </div>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-1 xl:grid-cols-2 gap-6 pt-2">
-              <Card class="rounded-2xl border border-slate-100 shadow-none">
-                <CardHeader>
-                  <CardTitle class="text-lg">Adicionar Pergunta</CardTitle>
-                  <CardDescription>Crie um novo item FAQ para a etapa selecionada.</CardDescription>
-                </CardHeader>
-                <CardContent class="space-y-3">
-                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <Select
-                      :model-value="String(onboardingFaqNew.step)"
-                      @update:model-value="(value) => (onboardingFaqNew.step = Number(value) || onboardingFaqSelectedStep)"
-                    >
-                      <SelectTrigger class="rounded-xl bg-white">
-                        <SelectValue placeholder="Etapa" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem v-for="step in onboardingFaqSteps" :key="step.step" :value="String(step.step)">
-                          Etapa {{ step.step }} • {{ step.title }}
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-
-                    <Select
-                      :model-value="onboardingFaqNew.status"
-                      @update:model-value="(value) => (onboardingFaqNew.status = normalizeOnboardingFaqStatus(String(value)))"
-                    >
-                      <SelectTrigger class="rounded-xl bg-white">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem
-                          v-for="status in onboardingFaqStatusOptions.filter((item) => item.value !== 'archived')"
-                          :key="status.value"
-                          :value="status.value"
-                        >
-                          {{ status.label }}
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <Input
-                    v-model="onboardingFaqNew.question"
-                    class="rounded-xl"
-                    placeholder="Pergunta"
-                  />
-
-                  <Textarea
-                    v-model="onboardingFaqNew.answer"
-                    class="min-h-24 rounded-2xl"
-                    placeholder="Resposta"
-                  />
-
-                  <Input
-                    v-model="onboardingFaqNew.aliases_text"
-                    class="rounded-xl"
-                    placeholder="Aliases (opcional)"
-                  />
-
-                  <Input
-                    v-model="onboardingFaqNew.source"
-                    class="rounded-xl"
-                    placeholder="source (ex.: manual, chat_unanswered, brainstorm_ai)"
-                  />
-
-                  <Button class="rounded-full" :disabled="onboardingFaqCreating" @click="createOnboardingFaqItem">
-                    {{ onboardingFaqCreating ? 'Criando...' : 'Criar item' }}
-                  </Button>
-                </CardContent>
-              </Card>
-
-              <Card class="rounded-2xl border border-slate-100 shadow-none">
-                <CardHeader>
-                  <CardTitle class="text-lg">Brainstorm com IA</CardTitle>
-                  <CardDescription>Gere sugestões e salve como draft para curadoria.</CardDescription>
-                </CardHeader>
-                <CardContent class="space-y-3">
-                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <Input
-                      :model-value="String(onboardingFaqBrainstormCount)"
-                      type="number"
-                      min="1"
-                      max="20"
-                      class="rounded-xl"
-                      @update:model-value="(value) => (onboardingFaqBrainstormCount = Math.min(20, Math.max(1, Number.parseInt(String(value), 10) || 5)))"
-                    />
-
-                    <Select v-model="onboardingFaqBrainstormModelId">
-                      <SelectTrigger class="rounded-xl bg-white">
-                        <SelectValue placeholder="Modelo" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem v-for="model in onboardingFaqModelOptions" :key="model.id" :value="model.id">
-                          {{ model.label }}
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <Textarea
-                    v-model="onboardingFaqBrainstormGoal"
-                    class="min-h-20 rounded-2xl"
-                    placeholder="Objetivo do brainstorm (opcional)"
-                  />
-
-                  <Button class="rounded-full" :disabled="onboardingFaqBrainstormBusy" @click="runOnboardingFaqBrainstorm">
-                    <Sparkles class="w-4 h-4 mr-2" />
-                    {{ onboardingFaqBrainstormBusy ? 'Gerando...' : 'Gerar sugestões' }}
-                  </Button>
-
-                  <div v-if="onboardingFaqBrainstormSuggestions.length > 0" class="space-y-2 pt-2">
-                    <div
-                      v-for="(suggestion, index) in onboardingFaqBrainstormSuggestions"
-                      :key="`${index}-${suggestion.question}`"
-                      class="rounded-xl border border-slate-100 p-3 bg-slate-50/70"
-                    >
-                      <p class="text-sm font-semibold text-slate-900">{{ suggestion.question }}</p>
-                      <p class="text-xs text-slate-600 mt-1">{{ suggestion.answer || 'Sem resposta sugerida.' }}</p>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        class="rounded-full mt-3"
-                        :disabled="onboardingFaqBrainstormBusy"
-                        @click="addBrainstormSuggestionAsDraft(suggestion, index)"
-                      >
-                        Adicionar como draft
-                      </Button>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
             </div>
           </CardContent>
         </Card>

@@ -5,6 +5,7 @@ from app.services.firebase import firebase_service
 from app.services.bio_generator import get_bio_generator_service
 from app.services.orb_branding import load_orb_branding_config
 from app.services.model_router import resolve_model_for_task, get_tenant_settings
+from app.services.usage_tracker import usage_tracker
 from app.models.schemas import Appointment, AppointmentStatus, AIUsageLog
 from datetime import datetime, timedelta
 
@@ -114,14 +115,25 @@ async def get_daily_ops_brief(psychologist_id: str = Depends(get_psychologist_id
     ]
     usage_logs = firebase_service.list("ai_usage_logs", AIUsageLog, filters=usage_filters)
     total_tokens_today = sum(log.total_tokens for log in usage_logs)
-    total_cost_brl_today = round(sum(log.estimated_cost_brl for log in usage_logs), 4)
+    pricing_rules = usage_tracker.list_pricing_rules()
+    total_cost_usd_today = 0.0
+    for log in usage_logs:
+        cost_usd, _ = usage_tracker.estimate_cost(
+            model=log.model,
+            input_tokens=log.input_tokens,
+            output_tokens=log.output_tokens,
+            at=log.timestamp,
+            pricing_rules=pricing_rules,
+        )
+        total_cost_usd_today += cost_usd
+    total_cost_usd_today = round(total_cost_usd_today, 6)
 
     lines = [
         f"Resumo operacional de {start_of_day.strftime('%d/%m/%Y')}",
         f"- Consultas hoje: {len(appointments_today)}",
         f"- Pendentes de confirmação: {status_counts['pending_confirmation']}",
         f"- Não pagas (últimos 30 dias): {len(overdue_unpaid)}",
-        f"- Uso de IA hoje: {total_tokens_today} tokens (R$ {total_cost_brl_today:.2f})",
+        f"- Uso de IA hoje: {total_tokens_today} tokens (USD {total_cost_usd_today:.4f})",
     ]
     if next_appointment:
         lines.append(
@@ -147,7 +159,7 @@ async def get_daily_ops_brief(psychologist_id: str = Depends(get_psychologist_id
         "ai_usage_today": {
             "interactions": len(usage_logs),
             "tokens": total_tokens_today,
-            "estimated_cost_brl": total_cost_brl_today,
+            "estimated_cost_usd": total_cost_usd_today,
         },
         "brief_markdown": "\n".join(lines),
     }
