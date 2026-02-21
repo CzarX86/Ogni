@@ -5,6 +5,10 @@ from app.agents.secretary import RorschSecretary
 from app.services.auth import get_current_user
 from app.services.firebase import firebase_service
 from app.services.model_router import resolve_model_for_task
+from app.services.ai_execution import (
+    AIExecutionDeadlineError,
+    AIExecutionAttemptsExhaustedError,
+)
 from datetime import datetime, timedelta, timezone
 import hashlib
 import os
@@ -588,6 +592,24 @@ async def chat_interaction(request: ChatRequest, user = Depends(get_current_user
         )
         
         return ChatResponse(response=str(response_text), actions=actions, message_id=message_id)
+    except AIExecutionDeadlineError as e:
+        print(f"Chat deadline exceeded: {e}")
+        raise HTTPException(
+            status_code=504,
+            detail=(
+                "Nao foi possivel executar sua solicitacao dentro do prazo configurado. "
+                "Tente novamente em instantes."
+            ),
+        )
+    except AIExecutionAttemptsExhaustedError as e:
+        print(f"Chat attempts exhausted: {e}")
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                "Nao foi possivel executar sua solicitacao apos o limite de tentativas. "
+                "Tente novamente em instantes."
+            ),
+        )
     except Exception as e:
         print(f"Error in chat interaction: {e}")
         raise HTTPException(status_code=500, detail=str(e))

@@ -7,6 +7,7 @@ import type { OrbFineTuningState, OrbStateTuning } from '@/composables/useOrbBra
 
 export type AssistantState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'success' | 'error' | 'disabled' | 'analyzing' | 'alert'
 export type AudioSourceProp = ReactiveAudioSourceType | 'auto'
+type OrbPerformanceMode = 'auto' | 'high' | 'low'
 
 const props = withDefaults(defineProps<{
   state?: AssistantState
@@ -21,6 +22,7 @@ const props = withDefaults(defineProps<{
   responseIntensity?: number
   reactionSpeed?: number
   stateTuning?: Partial<Record<OrbFineTuningState, OrbStateTuning>> | null
+  performanceMode?: OrbPerformanceMode
 }>(), {
   state: 'idle',
   size: 64,
@@ -34,6 +36,7 @@ const props = withDefaults(defineProps<{
   responseIntensity: 1,
   reactionSpeed: 1,
   stateTuning: null,
+  performanceMode: 'auto',
 })
 
 const emit = defineEmits<{
@@ -101,11 +104,47 @@ const currentParams = ref<InkblotParams>({
 
 const sphereScale = ref(1.0)
 const highlightIntensity = ref(0.5)
+const lowPowerMode = ref(false)
+
+const LOW_POWER_STORAGE_KEY = 'ps_orb_low_power'
+
+const readStoredLowPower = () => {
+  try {
+    return window.localStorage.getItem(LOW_POWER_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+const writeStoredLowPower = (value: boolean) => {
+  try {
+    window.localStorage.setItem(LOW_POWER_STORAGE_KEY, value ? '1' : '0')
+  } catch {
+    // Ignore storage failures (private mode, disabled storage, etc.)
+  }
+}
+
+const computeHeuristicLowPower = () => {
+  const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false
+  const cores = Number(navigator.hardwareConcurrency || 0)
+  const mem = Number((navigator as any).deviceMemory || 0)
+  const lowCores = cores > 0 && cores <= 4
+  const lowMem = mem > 0 && mem <= 4
+  return prefersReducedMotion || lowCores || lowMem
+}
 
 // --- Lifecycle ---
 let resizeObserver: ResizeObserver | null = null
 
 onMounted(() => {
+  if (props.performanceMode === 'low') {
+    lowPowerMode.value = true
+  } else if (props.performanceMode === 'high') {
+    lowPowerMode.value = false
+  } else {
+    lowPowerMode.value = readStoredLowPower() || computeHeuristicLowPower()
+  }
+
   if (canvasRef.value) {
     renderer.value = new InkblotRenderer(canvasRef.value)
     if (rootEl.value) {
@@ -149,8 +188,7 @@ function handleAudioState() {
   // Logo variant never uses audio
   if (props.variant === 'logo') return
   
-  const needsMic = props.audioReactive && 
-                  (props.audioSource === 'mic' || (props.audioSource === 'auto' && props.state === 'listening'))
+  const needsMic = props.audioReactive && props.audioSource === 'mic' && props.state === 'listening'
   
   if (needsMic && !isListening.value) {
       startListening().catch(() => emit('onMicPermissionNeeded'))
@@ -212,16 +250,35 @@ function checkHoverState() {
 function startRenderLoop() {
   let previousTime = performance.now()
   let lastFrameTime = 0
-  const frameInterval = 1000 / 30
+  let sampledFrames = 0
+  let slowFrames = 0
+  let qualityLocked = lowPowerMode.value
+
   const loop = (timestamp: number) => {
     if (document.hidden) {
       animationFrameId.value = requestAnimationFrame(loop)
       return
     }
+    const frameInterval = lowPowerMode.value ? (1000 / 20) : (1000 / 30)
     if (timestamp - lastFrameTime < frameInterval) {
       animationFrameId.value = requestAnimationFrame(loop)
       return
     }
+
+    if (!qualityLocked && lastFrameTime > 0) {
+      const frameMs = timestamp - lastFrameTime
+      sampledFrames += 1
+      if (frameMs > 55) slowFrames += 1
+      if (sampledFrames >= 45) {
+        // If the device consistently can't hold the 30fps loop, enable low-power mode.
+        if (slowFrames >= 10) {
+          lowPowerMode.value = true
+          writeStoredLowPower(true)
+        }
+        qualityLocked = true
+      }
+    }
+
     lastFrameTime = timestamp
     const dt = Math.min(0.1, (timestamp - previousTime) / 1000)
     previousTime = timestamp
@@ -259,7 +316,8 @@ function updatePhysics(dt: number) {
   let targetWarp = stateOverride?.warp ?? baseTarget.warp
   let targetSpeed = stateMotionSpeed * motionSpeed
   let targetThreshold = stateOverride?.threshold ?? baseTarget.threshold
-  let targetSoftness = stateOverride?.edge_softness ?? 0.06
+  const softnessBoost = lowPowerMode.value ? 0.06 : 0
+  let targetSoftness = (stateOverride?.edge_softness ?? 0.06) + softnessBoost
 
   if (style === 'rorschach') {
     targetWarp *= 1.5

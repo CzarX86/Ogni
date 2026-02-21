@@ -1,0 +1,9 @@
+# Cloud Build upload rules for backend
+.gcloudignore
+.git
+.gitignore
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env

@@ -1,3 +1,10 @@
+"""AI feedback endpoints.
+
+Collects user feedback for AI-generated messages and exposes owner-only
+curation endpoints. Negative feedback entries are also enqueued for
+human review in ``ai_review_queue``.
+"""
+
 from fastapi import APIRouter, HTTPException, Depends, Query
 from app.services.auth import is_owner, get_current_user
 from pydantic import BaseModel
@@ -8,7 +15,18 @@ from uuid import uuid4
 
 router = APIRouter(prefix="/feedback", tags=["AI Feedback"])
 
+
 class FeedbackEntry(BaseModel):
+    """Data supplied when submitting feedback for an AI response.
+
+    Attributes:
+        message_id: The id of the AI message being evaluated.
+        content: The AI response text (or summary) the user is rating.
+        rating: One of 'like' or 'dislike'.
+        tenant_id: Tenant id (overwritten by the authenticated user).
+        path: Optional path/route where the message was shown.
+        user_comment: Optional user-supplied comment explaining the rating.
+    """
     message_id: str
     content: str
     rating: str  # 'like' or 'dislike'
@@ -18,12 +36,32 @@ class FeedbackEntry(BaseModel):
 
 
 class FeedbackStatusUpdate(BaseModel):
+    """Payload used to update curation status for a feedback item.
+
+    Fields:
+        status: One of 'pending_curation', 'curated', 'discarded'.
+    """
     status: str
 
 @router.post("/")
 async def submit_feedback(entry: FeedbackEntry, user = Depends(get_current_user)):
     """
     Submits user feedback for an AI response.
+
+    The authenticated user's tenant id is enforced and the entry is stored in
+    the ``chat_feedback`` collection. When a user sends a negative rating
+    (``dislike``) an additional review task is enqueued in
+    ``ai_review_queue`` for human curation.
+
+    Args:
+        entry: Feedback payload supplied by the client.
+        user: Authenticated user dict injected by dependency.
+
+    Returns:
+        A success dict on successful persistence.
+
+    Raises:
+        HTTPException: 500 on unexpected errors while writing to Firestore.
     """
     try:
         feedback_ref = firebase_service.db.collection("chat_feedback")
@@ -61,6 +99,18 @@ async def get_all_feedback(
 ):
     """
     Retrieves all feedback for the Curator Dashboard.
+
+    This endpoint is restricted to owner users. It performs a bounded
+    Firestore scan and applies an in-memory filter for ``status`` to avoid
+    composite index requirements.
+
+    Args:
+        limit: Maximum number of items to return (capped by implementation).
+        status: Optional curation status to filter by.
+        owner: Dependency that verifies the current user is an owner.
+
+    Returns:
+        A list of feedback dicts.
     """
     if not owner:
         raise HTTPException(status_code=403, detail="Acesso restrito.")
@@ -94,6 +144,18 @@ async def update_feedback_status(
 ):
     """
     Updates feedback curation status (owner-only).
+
+    Changes the curation status of a feedback item. Only owner users may
+    perform this operation.
+
+    Args:
+        feedback_id: Id of the feedback document to update.
+        payload: ``FeedbackStatusUpdate`` with the new status value.
+        owner: Owner check dependency.
+        user: Current authenticated user (used to record curator identity).
+
+    Returns:
+        A confirmation message on success.
     """
     if not owner:
         raise HTTPException(status_code=403, detail="Acesso restrito.")

@@ -1,5 +1,5 @@
 from app.services.firebase import firebase_service
-from app.models.schemas import AIUsageLog
+from app.models.schemas import AIUsageLog, AIToolCall
 from typing import Optional, Any, Dict, Tuple, Iterable, List
 import os
 import re
@@ -366,6 +366,52 @@ class UsageTrackingService:
             usage_log.model_dump()
         )
         return usage_log
+
+    def log_tool_call(
+        self,
+        *,
+        tenant_id: str,
+        agent_name: str,
+        tool_name: str,
+        user_id: Optional[str] = None,
+        tool_args: Optional[Any] = None,
+        result: Optional[Any] = None,
+        duration_ms: float = 0.0,
+        success: bool = True,
+        error_message: Optional[str] = None,
+        trace_id: Optional[str] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> AIToolCall:
+        args_preview = ""
+        result_preview = ""
+        try:
+            args_preview = self._preview(json.dumps(tool_args, ensure_ascii=False, default=str))
+        except Exception:
+            args_preview = self._preview(str(tool_args))
+
+        try:
+            result_preview = self._preview(json.dumps(result, ensure_ascii=False, default=str))
+        except Exception:
+            result_preview = self._preview(str(result))
+
+        tool_call = AIToolCall(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            agent_name=agent_name,
+            tool_name=tool_name,
+            tool_args_preview=args_preview,
+            result_preview=result_preview,
+            duration_ms=round(max(0.0, float(duration_ms or 0.0)), 2),
+            success=bool(success),
+            error_message=error_message,
+            trace_id=trace_id,
+            metadata=metadata,
+        )
+
+        firebase_service.db.collection("ai_tool_calls").document(tool_call.id).set(
+            tool_call.model_dump()
+        )
+        return tool_call
 
 # Singleton instance
 usage_tracker = UsageTrackingService()

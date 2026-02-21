@@ -24,14 +24,23 @@ interface UIPreferences {
 }
 
 const STORAGE_KEY = APP_STORAGE_KEYS.uiPreferences
+const PENDING_SYNC_KEY = `${STORAGE_KEY}:pending-sync`
 const STORAGE_VERSION = 1
 const STORAGE_TTL_MS = 1000 * 60 * 60 * 24 * 30
+const PENDING_SYNC_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 7
 
 type UIPreferencesEnvelope = {
   version: number
   value: UIPreferences
   writtenAt: number
   expiresAt: number
+}
+
+type UIPreferencesPendingSyncEnvelope = {
+  version: number
+  value: UIPreferences
+  perspective: UIPerspective
+  writtenAt: number
 }
 
 const getDefaults = (): UIPreferences => ({
@@ -134,9 +143,113 @@ const applyDensityToDocument = (density: UIDensity) => {
 
 const currentPerspectiveBucket = ref<UIPerspective>('psychologist')
 let fetchSequence = 0
+let syncHooksInitialized = false
+let isFlushingPendingSync = false
+
+const getPreferredPerspectiveBucket = (prefs: UIPreferences): UIPerspective => {
+  const bucket = currentPerspectiveBucket.value || prefs.preferredPerspective || 'psychologist'
+  return (bucket || 'psychologist') as UIPerspective
+}
+
+const loadPendingSync = (): UIPreferencesPendingSyncEnvelope | null => {
+  if (typeof window === 'undefined') return null
+  try {
+    const stored = localStorage.getItem(PENDING_SYNC_KEY)
+    if (!stored) return null
+    const parsed = JSON.parse(stored) as Partial<UIPreferencesPendingSyncEnvelope>
+    if (!parsed || typeof parsed !== 'object') return null
+    if (!parsed.value || typeof parsed.writtenAt !== 'number' || typeof parsed.perspective !== 'string') return null
+    if (Date.now() - parsed.writtenAt > PENDING_SYNC_MAX_AGE_MS) {
+      localStorage.removeItem(PENDING_SYNC_KEY)
+      return null
+    }
+
+    const perspective = String(parsed.perspective).trim().toLowerCase()
+    const normalizedPerspective: UIPerspective =
+      perspective === 'owner' || perspective === 'patient' || perspective === 'accountant'
+        ? perspective
+        : 'psychologist'
+
+    return {
+      version: parsed.version || STORAGE_VERSION,
+      value: normalizePreferences({ ...getDefaults(), ...(parsed.value as UIPreferences) }),
+      perspective: normalizedPerspective,
+      writtenAt: parsed.writtenAt,
+    }
+  } catch (error) {
+    console.warn('[useUIPreferences] Failed to parse pending sync envelope:', error)
+    return null
+  }
+}
+
+const savePendingSync = (prefs: UIPreferences, perspective: UIPerspective) => {
+  if (typeof window === 'undefined') return
+  try {
+    const envelope: UIPreferencesPendingSyncEnvelope = {
+      version: STORAGE_VERSION,
+      value: normalizePreferences({ ...getDefaults(), ...prefs }),
+      perspective,
+      writtenAt: Date.now(),
+    }
+    localStorage.setItem(PENDING_SYNC_KEY, JSON.stringify(envelope))
+  } catch (error) {
+    console.warn('[useUIPreferences] Failed to store pending sync envelope:', error)
+  }
+}
+
+const clearPendingSync = () => {
+  if (typeof window === 'undefined') return
+  try {
+    localStorage.removeItem(PENDING_SYNC_KEY)
+  } catch (error) {
+    console.warn('[useUIPreferences] Failed to clear pending sync envelope:', error)
+  }
+}
+
+const flushPendingSync = async () => {
+  if (isFlushingPendingSync) return
+  const pending = loadPendingSync()
+  if (!pending) return
+
+  isFlushingPendingSync = true
+  try {
+    const normalizedValue = normalizePreferences({ ...getDefaults(), ...pending.value })
+    currentPerspectiveBucket.value = pending.perspective
+    await api.post(`/psychologists/ui-preferences?perspective=${encodeURIComponent(pending.perspective)}`, {
+      ui: normalizedValue,
+    })
+    clearPendingSync()
+    console.log('[useUIPreferences] Pending sync flushed to backend')
+  } catch (error) {
+    console.warn('[useUIPreferences] Failed to flush pending sync:', error)
+  } finally {
+    isFlushingPendingSync = false
+  }
+}
+
+const ensureSyncHooks = () => {
+  if (syncHooksInitialized || typeof window === 'undefined') return
+  syncHooksInitialized = true
+
+  window.addEventListener('online', () => {
+    void flushPendingSync()
+  })
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      void flushPendingSync()
+    }
+  })
+}
 
 // Singleton reactive state - initialized once
 const state = ref<UIPreferences>(loadFromStorage())
+const bootPendingSync = loadPendingSync()
+if (bootPendingSync) {
+  state.value = normalizePreferences({ ...getDefaults(), ...bootPendingSync.value })
+  currentPerspectiveBucket.value = bootPendingSync.perspective
+  saveToStorage(state.value)
+}
 applyDensityToDocument(state.value.density)
 // Flag to prevent looping
 const isFetching = ref(false)
@@ -159,6 +272,7 @@ const fetchPreferences = async (perspective?: UIPerspective) => {
       applyDensityToDocument(merged.density)
       currentPerspectiveBucket.value = targetPerspective
       console.log('[useUIPreferences] Loaded from backend:', merged)
+      void flushPendingSync()
       return
     }
 
@@ -173,6 +287,7 @@ const fetchPreferences = async (perspective?: UIPerspective) => {
       applyDensityToDocument(merged.density)
       currentPerspectiveBucket.value = targetPerspective
       console.log('[useUIPreferences] Loaded from legacy backend settings:', merged)
+      void flushPendingSync()
     }
   } catch (error) {
     console.warn('[useUIPreferences] Failed to fetch settings from backend:', error)
@@ -186,9 +301,11 @@ const fetchPreferences = async (perspective?: UIPerspective) => {
 
 // Save to backend (Debounced)
 const saveToBackend = useDebounceFn(async (prefs: UIPreferences) => {
+  const bucket = getPreferredPerspectiveBucket(prefs)
+  savePendingSync(prefs, bucket)
   try {
-    const bucket = (currentPerspectiveBucket.value || prefs.preferredPerspective || 'psychologist') as UIPerspective
     await api.post(`/psychologists/ui-preferences?perspective=${encodeURIComponent(bucket)}`, { ui: prefs })
+    clearPendingSync()
     console.log('[useUIPreferences] Synced to backend')
   } catch (error) {
     console.error('[useUIPreferences] Failed to sync to backend:', error)
@@ -196,9 +313,11 @@ const saveToBackend = useDebounceFn(async (prefs: UIPreferences) => {
 }, 2000)
 
 const savePreferencesNow = async () => {
+  const bucket = getPreferredPerspectiveBucket(state.value)
+  savePendingSync(state.value, bucket)
   try {
-    const bucket = (currentPerspectiveBucket.value || state.value.preferredPerspective || 'psychologist') as UIPerspective
     await api.post(`/psychologists/ui-preferences?perspective=${encodeURIComponent(bucket)}`, { ui: state.value })
+    clearPendingSync()
   } catch (error) {
     console.error('[useUIPreferences] Failed to force sync preferences:', error)
     throw error
@@ -241,6 +360,9 @@ export const useUIPreferences = () => {
   const setPerspectiveBucket = (perspective: UIPerspective) => {
     currentPerspectiveBucket.value = perspective
   }
+
+  ensureSyncHooks()
+  void flushPendingSync()
 
   return {
     preferences: state,

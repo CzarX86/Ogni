@@ -41,17 +41,17 @@ onMounted(fetchRecords)
 </script>
 
 <template>
-  <div class="flex flex-col gap-8 w-full max-w-5xl mx-auto pb-12">
-    <header class="flex flex-col gap-4 sm:flex-row sm:justify-between sm:items-center animate-fade-in-up">
+  <div class="app-page gap-8">
+    <header class="app-header">
       <div>
-        <h2 class="text-3xl font-bold text-slate-800 tracking-tight">Prontuário</h2>
-        <p class="text-slate-500 text-sm mt-1">Busque e gerencie históricos clínicos globais.</p>
+        <h2 class="app-title">Prontuário</h2>
+        <p class="app-subtitle">Busque e gerencie históricos clínicos globais.</p>
       </div>
       <Button variant="neu" class="rounded-full px-6 w-full sm:w-auto bg-slate-900 text-white hover:scale-105 active:scale-95 transition-all duration-300 shadow-lg" @click="() => {}">Exportar Todos</Button>
     </header>
 
-    <Card class="rounded-[2rem] border-none shadow-none neu-card bg-paper overflow-hidden animate-fade-in-up delay-75">
-      <CardHeader class="border-b border-slate-200/20 pb-6">
+    <Card class="app-card animate-fade-in-up delay-75">
+      <CardHeader class="app-card-header">
         <div class="relative">
           <Search class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 w-5 h-5" />
           <Input v-model="searchQuery" class="pl-12 rounded-2xl border-none neu-input h-12 transition-all focus:bg-paper" placeholder="Buscar evolução por palavra-chave..." />

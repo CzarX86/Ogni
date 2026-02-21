@@ -113,16 +113,45 @@ const STATUS = {
 
 const normalizeStatus = (status: string) => (status || '').toLowerCase().trim()
 
-const getStatusColor = (status: string) => {
+const getStatusDotColor = (status: string) => {
   switch(normalizeStatus(status)) {
-    case STATUS.CONFIRMED: return 'bg-emerald-500'
-    case STATUS.PENDING: return 'bg-amber-500'
-    case STATUS.CANCELED: return 'bg-red-400'
-    case STATUS.COMPLETED: return 'bg-slate-500'
-    case STATUS.NOSHOW: return 'bg-slate-400'
-    case STATUS.PAID: return 'bg-emerald-600'
-    default: return 'bg-slate-500'
+    case STATUS.CONFIRMED: return '#10b981'
+    case STATUS.PENDING: return '#f59e0b'
+    case STATUS.CANCELED: return '#f87171'
+    case STATUS.COMPLETED: return '#64748b'
+    case STATUS.NOSHOW: return '#94a3b8'
+    case STATUS.PAID: return '#059669'
+    default: return '#64748b'
   }
+}
+
+const toDateKey = (value: any): string => {
+  if (!value) return ''
+
+  if (typeof value === 'string') {
+    const match = value.match(/\d{4}-\d{2}-\d{2}/)
+    return match?.[0] || ''
+  }
+
+  if (value instanceof Date) {
+    const y = value.getFullYear()
+    const m = String(value.getMonth() + 1).padStart(2, '0')
+    const d = String(value.getDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
+
+  const parts = getSelectedDateParts(value)
+  if (parts) {
+    return `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`
+  }
+
+  if (typeof value?.toString === 'function') {
+    const raw = String(value.toString())
+    const match = raw.match(/\d{4}-\d{2}-\d{2}/)
+    return match?.[0] || ''
+  }
+
+  return ''
 }
 
 	const fetchMonthAppointments = async () => {
@@ -140,7 +169,8 @@ const getStatusColor = (status: string) => {
         
         const map: Record<string, Array<{status: string}>> = {}
         data.forEach((app: any) => {
-             const d = app.start_time.split('T')[0]
+             const d = toDateKey(app.start_time)
+             if (!d) return
              if (!map[d]) map[d] = []
              map[d].push({ status: app.status })
         })
@@ -151,13 +181,24 @@ const getStatusColor = (status: string) => {
 }
 
 const hasAppointments = (date: any) => {
-  const dateStr = date.toString()
+  const dateStr = toDateKey(date)
   return (appointmentMarkers.value[dateStr]?.length || 0) > 0
 }
 
 const getAppointmentsForDate = (date: any) => {
-  const dateStr = date.toString()
+  const dateStr = toDateKey(date)
   return appointmentMarkers.value[dateStr] || []
+}
+
+const getCollapsedDayMarkers = (isoDate: string) => {
+  const dayAppointments = appointmentMarkers.value[isoDate] || []
+  return dayAppointments.slice(0, 3).map((appointment) => {
+    const status = normalizeStatus(appointment.status)
+    return {
+      status,
+      color: getStatusDotColor(status),
+    }
+  })
 }
 
 const fetchPatients = async () => {
@@ -268,6 +309,12 @@ const isAbortError = (error: unknown) => {
   return name === 'AbortError' || message.includes('aborted') || message.includes('cancel')
 }
 
+const isTimeoutAbortError = (error: unknown) => {
+  if (!error || typeof error !== 'object') return false
+  const message = String((error as any)?.message || '').toLowerCase()
+  return message.includes('timeout')
+}
+
 const sendAiNegotiation = async (app: any) => {
     const patientName = app.patient_name || 'paciente'
     const task = createTask({
@@ -302,6 +349,10 @@ const sendAiNegotiation = async (app: any) => {
     } catch (e) {
         console.error('Failed to request AI negotiation', e)
         if (isAbortError(e)) {
+          if (isTimeoutAbortError(e)) {
+            toast.error('A solicitação da IA excedeu o tempo limite.')
+            return
+          }
           updateTask(task.id, {
             status: 'canceled',
             latestUpdate: 'Negociação cancelada manualmente.',
@@ -353,6 +404,10 @@ const sendAiCancelOnly = async (app: any) => {
     } catch (e) {
         console.error('Failed to request AI cancel', e)
         if (isAbortError(e)) {
+          if (isTimeoutAbortError(e)) {
+            toast.error('A solicitação da IA excedeu o tempo limite.')
+            return
+          }
           updateTask(task.id, {
             status: 'canceled',
             latestUpdate: 'Cancelamento interrompido manualmente.',
@@ -452,17 +507,24 @@ const collapsedWeekDays = computed(() => {
     const dayDate = new Date(weekStart)
     dayDate.setDate(weekStart.getDate() + idx)
     const iso = `${dayDate.getFullYear()}-${String(dayDate.getMonth() + 1).padStart(2, '0')}-${String(dayDate.getDate()).padStart(2, '0')}`
-    const weekDay = weekdayFormatter.format(dayDate).replace('.', '').charAt(0).toUpperCase()
+    const weekDay = weekdayFormatter
+      .format(dayDate)
+      .replace('.', '')
+      .trim()
+      .slice(0, 3)
+      .toUpperCase()
     const isToday = dayDate.toDateString() === new Date().toDateString()
     const isSelected = iso === selectedDate.value.toString()
-    const hasApps = (appointmentMarkers.value[iso]?.length || 0) > 0
+    const markers = getCollapsedDayMarkers(iso)
+    const hasApps = markers.length > 0
     return {
       iso,
       day: dayDate.getDate(),
       weekDay,
       isToday,
       isSelected,
-      hasApps
+      hasApps,
+      markers,
     }
   })
 })
@@ -551,10 +613,10 @@ watch(isCalendarExpanded, () => {
 
 <template>
   <main class="flex-1 flex flex-col gap-6 w-full">
-    <header class="flex flex-col gap-4 sm:flex-row sm:justify-between sm:items-center animate-fade-in-up">
+    <header class="app-header">
       <div>
-        <h2 class="text-3xl font-bold text-slate-900 tracking-tight">Agenda</h2>
-        <p class="text-slate-500 text-sm mt-1">Bem-vindo de volta.</p>
+        <h2 class="app-title text-slate-900">Agenda</h2>
+        <p class="app-subtitle">Bem-vindo de volta.</p>
       </div>
 
       <Dialog v-model:open="isScheduleDialogOpen">
@@ -603,9 +665,9 @@ watch(isCalendarExpanded, () => {
       </Dialog>
     </header>
 
-    <div class="agenda-layout grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_280px] 2xl:grid-cols-[minmax(0,1fr)_300px] gap-4 px-4 md:px-0 items-start">
-      <aside class="agenda-sidebar xl:order-2 flex flex-col gap-3 xl:sticky xl:top-3 self-start w-full">
-        <Card class="calendar-sidebar-card agenda-sidebar-card rounded-[1.5rem] border-none shadow-none bg-paper overflow-hidden animate-fade-in-up flex flex-col xl:h-[calc(100vh-108px)]">
+    <div class="agenda-layout grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_280px] xl:grid-cols-[minmax(0,1fr)_300px] gap-4 px-4 md:px-0 items-start">
+      <aside class="agenda-sidebar lg:order-2 flex flex-col gap-3 lg:sticky lg:top-3 self-start w-full">
+        <Card class="calendar-sidebar-card agenda-sidebar-card rounded-[1.5rem] border-none shadow-none bg-paper overflow-hidden animate-fade-in-up flex flex-col lg:h-[calc(100vh-108px)]">
           <div class="w-full border-b border-slate-200/30 px-3 py-2 bg-white/40 backdrop-blur-md">
             <div class="flex items-center justify-between gap-2">
               <button
@@ -628,32 +690,32 @@ watch(isCalendarExpanded, () => {
 
           <CardContent class="p-2 w-full max-w-none shrink-0">
             <div v-if="!isCalendarExpanded" class="space-y-1.5">
-              <div class="flex items-center gap-0.5 w-full">
+              <div class="grid grid-cols-7 gap-0.5 w-full px-1">
                 <div
                   v-for="weekDay in collapsedWeekDays"
                   :key="`weekday-${weekDay.iso}`"
-                  class="flex-1 text-center text-[9px] font-black uppercase tracking-widest text-slate-400"
+                  class="text-center text-[8px] font-black uppercase tracking-[0.14em] text-slate-400"
                 >
                   {{ weekDay.weekDay }}
                 </div>
               </div>
-                <div class="relative flex items-center group/nav w-full px-4">
+                <div class="relative flex items-center group/nav w-full">
                   <button 
-                    class="absolute left-0 z-10 p-1.5 opacity-0 group-hover/nav:opacity-100 transition-all text-slate-400 hover:text-slate-900 hover:scale-110 active:scale-95 bg-white/80 backdrop-blur-sm rounded-full shadow-sm"
+                    class="absolute top-1/2 -translate-y-1/2 -left-2 z-10 p-1.5 opacity-0 group-hover/nav:opacity-100 transition-all text-slate-400 hover:text-slate-900 hover:scale-110 active:scale-95 bg-white/80 backdrop-blur-sm rounded-full shadow-sm"
                     @click="navigateWeek(-1)"
                   >
                     <ChevronLeft class="w-3.5 h-3.5" />
                   </button>
                   
                   <div 
-                    class="flex-1 overflow-hidden h-7 select-none"
+                    class="flex-1 overflow-hidden h-7 select-none px-1"
                     @wheel.prevent="handleWheel"
                   >
-                    <div class="flex items-center gap-0.5 w-full h-full transition-transform duration-300">
+                    <div class="grid grid-cols-7 gap-0.5 w-full h-full transition-transform duration-300">
                       <button
                         v-for="day in collapsedWeekDays"
                         :key="day.iso"
-                        class="relative h-7 flex-1 min-w-0 rounded-full text-[13px] font-bold transition-colors"
+                        class="relative h-7 w-full min-w-0 rounded-full text-[13px] font-bold tabular-nums transition-colors"
                         :class="[
                           day.isSelected ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-slate-100',
                           day.isToday && !day.isSelected ? 'ring-1 ring-slate-900' : ''
@@ -661,17 +723,24 @@ watch(isCalendarExpanded, () => {
                         @click="selectCollapsedDay(day.iso)"
                       >
                         {{ day.day }}
-                        <span
+                        <div
                           v-if="day.hasApps"
-                          class="absolute left-1/2 -translate-x-1/2 bottom-0.5 w-0.5 h-0.5 rounded-full"
-                          :class="day.isSelected ? 'bg-white/80' : 'bg-slate-500/70'"
-                        ></span>
+                          class="absolute left-1/2 -translate-x-1/2 bottom-0.5 flex items-center gap-0.5"
+                        >
+                          <span
+                            v-for="(marker, idx) in day.markers"
+                            :key="`${day.iso}-${marker.status}-${idx}`"
+                            class="w-1 h-1 rounded-full"
+                            :class="[day.isSelected ? 'ring-1 ring-white/40' : 'ring-1 ring-white']"
+                            :style="{ backgroundColor: marker.color }"
+                          ></span>
+                        </div>
                       </button>
                     </div>
                   </div>
 
                   <button 
-                    class="absolute right-0 z-10 p-1.5 opacity-0 group-hover/nav:opacity-100 transition-all text-slate-400 hover:text-slate-900 hover:scale-110 active:scale-95 bg-white/80 backdrop-blur-sm rounded-full shadow-sm"
+                    class="absolute top-1/2 -translate-y-1/2 -right-2 z-10 p-1.5 opacity-0 group-hover/nav:opacity-100 transition-all text-slate-400 hover:text-slate-900 hover:scale-110 active:scale-95 bg-white/80 backdrop-blur-sm rounded-full shadow-sm"
                     @click="navigateWeek(1)"
                   >
                     <ChevronRight class="w-3.5 h-3.5" />
@@ -693,7 +762,10 @@ watch(isCalendarExpanded, () => {
                       transform: `translate(-50%, -50%) rotate(${(360 / Math.min(getAppointmentsForDate(date).length, 8)) * idx}deg) translateY(-11px)`
                     }"
                   >
-                    <div :class="['w-full h-full rounded-full shadow-sm border border-white/20', getStatusColor(appointment.status)]"></div>
+                    <div
+                      class="w-full h-full rounded-full shadow-sm border border-white/20"
+                      :style="{ backgroundColor: getStatusDotColor(appointment.status) }"
+                    ></div>
                   </div>
                 </div>
               </template>
@@ -712,7 +784,7 @@ watch(isCalendarExpanded, () => {
             </CardHeader>
             <CardContent class="flex-1 min-h-0 p-0 overflow-y-auto custom-scrollbar">
               <div v-if="isLoading" class="flex justify-center py-8"><Spinner class="w-6 h-6 text-slate-400" /></div>
-              <div v-else-if="appointments.length === 0" class="flex flex-col items-center justify-center h-full py-8 opacity-70 px-4 text-center">
+              <div v-else-if="appointments.length === 0" class="flex flex-col items-center justify-center h-full py-6 opacity-70 px-4 text-center">
                  <div class="w-10 h-10 bg-slate-100 rounded-full flex items-center justify-center mb-2 animate-pulse">
                    <Sparkles class="w-4 h-4 text-slate-400" />
                  </div>
@@ -804,7 +876,7 @@ watch(isCalendarExpanded, () => {
         </Card>
       </aside>
 
-      <section class="xl:order-1 min-w-0 animate-fade-in-up delay-75">
+      <section class="lg:order-1 min-w-0 animate-fade-in-up delay-75">
         <TimelineWidget :selectedDate="selectedDate" />
       </section>
     </div>

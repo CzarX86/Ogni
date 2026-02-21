@@ -19,6 +19,7 @@ export interface InkblotParams {
   focusPointA?: [number, number]
   focusPointB?: [number, number]
   focusStrength?: number
+  quality?: number
 }
 
 const VERTEX_SHADER = `
@@ -31,18 +32,19 @@ void main() {
 `
 
 const FRAGMENT_SHADER = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
 
 uniform float uTime;
-uniform float uSpeed;
 uniform float uScale;
 uniform float uWarpStrength;
 uniform float uWarpScale;
 uniform float uThreshold;
 uniform float uEdgeSoftness;
 uniform float uSeed;
-uniform float uAspectRatio;
-uniform float uInvert;
 uniform vec3 uColor;
 uniform float uSymmetry;
 uniform float uRadialSpeed;
@@ -50,6 +52,7 @@ uniform float uFocusCount;
 uniform vec2 uFocusA;
 uniform vec2 uFocusB;
 uniform float uFocusStrength;
+uniform float uQuality;
 
 varying vec2 vUv;
 
@@ -91,6 +94,21 @@ float fbm(vec2 st) {
     return value;
 }
 
+  float fbmFast(vec2 st) {
+    float value = 0.0;
+    float amplitude = 0.5;
+    for (int i = 0; i < 2; i++) {
+      value += amplitude * snoise(st);
+      st *= 2.0;
+      amplitude *= 0.5;
+    }
+    return value;
+  }
+
+  float sampleFbm(vec2 st) {
+    return uQuality < 0.55 ? fbmFast(st) : fbm(st);
+  }
+
 vec2 applyFocusShift(vec2 point) {
     vec2 totalShift = vec2(0.0);
     float totalWeight = 0.0;
@@ -125,7 +143,7 @@ void main() {
     st = applyFocusShift(st);
 
     // Subtle radial drift (used by Rorschach variant)
-    if (abs(uRadialSpeed) > 0.0001) {
+    if (uQuality > 0.4 && abs(uRadialSpeed) > 0.0001) {
         vec2 center = uFocusA;
         if (uFocusCount > 1.5) {
             float distA = distance(st, uFocusA);
@@ -139,32 +157,27 @@ void main() {
         st.x += cos(angle) * (radial * 0.03);
         st.y += sin(angle) * (radial * 0.03);
 
-        float noise = fbm(vec2(angle * 3.0, uTime * 0.35)) * 0.35;
+        float noise = sampleFbm(vec2(angle * 3.0, uTime * 0.35)) * 0.35;
         st -= normalize(dir) * noise * (uWarpStrength * 0.12) * smoothstep(0.0, 0.6, dist);
     }
 
     float flow = uTime;
     
     vec2 q = vec2(0.);
-    q.x = fbm( st * uWarpScale + vec2(flow, flow * 1.2) + uSeed);
-    q.y = fbm( st * uWarpScale + vec2(4.3, 2.8) + vec2(flow * 0.8, flow) + uSeed);
+    q.x = sampleFbm( st * uWarpScale + vec2(flow, flow * 1.2) + uSeed);
+    q.y = sampleFbm( st * uWarpScale + vec2(4.3, 2.8) + vec2(flow * 0.8, flow) + uSeed);
 
     vec2 r = vec2(0.);
-    r.x = fbm( st * uScale + uWarpStrength * q + vec2(1.7, 9.2) + 0.15 * flow );
-    r.y = fbm( st * uScale + uWarpStrength * q + vec2(8.3, 2.8) + 0.126 * flow );
+    r.x = sampleFbm( st * uScale + uWarpStrength * q + vec2(1.7, 9.2) + 0.15 * flow );
+    r.y = sampleFbm( st * uScale + uWarpStrength * q + vec2(8.3, 2.8) + 0.126 * flow );
 
-    float f = fbm(st * uScale + r);
+    float f = sampleFbm(st * uScale + r);
     float val = (f + 1.0) * 0.5;
     float mask = smoothstep(uThreshold - uEdgeSoftness, uThreshold + uEdgeSoftness, val);
     
     vec3 color = uColor;
     float alpha = mask;
     
-    // In dark mode, the 'ink' is usually the bright part
-    if (uInvert > 0.5) {
-        // color = 1.0 - color; // Invert colors if needed
-    }
-
     gl_FragColor = vec4(color, alpha);
 }
 `
@@ -186,7 +199,7 @@ export class InkblotRenderer {
   private initWebGL() {
     this.gl = this.canvas.getContext('webgl', { 
         alpha: true, 
-        antialias: true,
+        antialias: false,
         preserveDrawingBuffer: false 
     })
     
@@ -204,7 +217,7 @@ export class InkblotRenderer {
     const positionLocation = this.gl.getAttribLocation(program, "position")
     this.locations.position = positionLocation
 
-    const uniforms = ['uTime', 'uSpeed', 'uScale', 'uWarpStrength', 'uWarpScale', 'uThreshold', 'uEdgeSoftness', 'uSeed', 'uAspectRatio', 'uInvert', 'uColor', 'uSymmetry', 'uRadialSpeed', 'uFocusCount', 'uFocusA', 'uFocusB', 'uFocusStrength']
+    const uniforms = ['uTime', 'uScale', 'uWarpStrength', 'uWarpScale', 'uThreshold', 'uEdgeSoftness', 'uSeed', 'uColor', 'uSymmetry', 'uRadialSpeed', 'uFocusCount', 'uFocusA', 'uFocusB', 'uFocusStrength', 'uQuality']
     uniforms.forEach(u => {
         this.locations[u] = this.gl!.getUniformLocation(program, u)
     })
@@ -264,6 +277,7 @@ export class InkblotRenderer {
 
   private renderWebGL(params: InkblotParams) {
     const gl = this.gl!
+    const quality = Math.max(0, Math.min(1, params.quality ?? 1))
     gl.viewport(0, 0, this.canvas.width, this.canvas.height)
     gl.clear(gl.COLOR_BUFFER_BIT)
     gl.useProgram(this.program!)
@@ -274,15 +288,12 @@ export class InkblotRenderer {
     gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0)
 
     gl.uniform1f(this.locations.uTime as WebGLUniformLocation, params.time)
-    gl.uniform1f(this.locations.uSpeed as WebGLUniformLocation, params.speed)
     gl.uniform1f(this.locations.uScale as WebGLUniformLocation, params.scale)
     gl.uniform1f(this.locations.uWarpStrength as WebGLUniformLocation, params.warpStrength)
     gl.uniform1f(this.locations.uWarpScale as WebGLUniformLocation, params.warpScale)
     gl.uniform1f(this.locations.uThreshold as WebGLUniformLocation, params.threshold)
     gl.uniform1f(this.locations.uEdgeSoftness as WebGLUniformLocation, params.edgeSoftness)
     gl.uniform1f(this.locations.uSeed as WebGLUniformLocation, params.seed)
-    gl.uniform1f(this.locations.uAspectRatio as WebGLUniformLocation, params.aspectRatio)
-    gl.uniform1f(this.locations.uInvert as WebGLUniformLocation, params.invert ? 1.0 : 0.0)
     gl.uniform3f(this.locations.uColor as WebGLUniformLocation, params.color[0], params.color[1], params.color[2])
     gl.uniform1f(this.locations.uSymmetry as WebGLUniformLocation, params.symmetry ? 1.0 : 0.0)
     gl.uniform1f(this.locations.uRadialSpeed as WebGLUniformLocation, params.radialSpeed || 0.0)
@@ -298,6 +309,7 @@ export class InkblotRenderer {
       params.focusPointB?.[1] ?? params.focusPointA?.[1] ?? 0.5,
     )
     gl.uniform1f(this.locations.uFocusStrength as WebGLUniformLocation, params.focusStrength ?? 1.0)
+    gl.uniform1f(this.locations.uQuality as WebGLUniformLocation, quality)
 
     gl.drawArrays(gl.TRIANGLES, 0, 6)
   }
@@ -306,6 +318,13 @@ export class InkblotRenderer {
     const ctx = this.canvas.getContext('2d')
     if (!ctx) return
     const { width, height } = this.canvas
+    // Keep edges less jagged when the app falls back to 2D on older devices.
+    ctx.imageSmoothingEnabled = true
+    try {
+      ;(ctx as any).imageSmoothingQuality = 'high'
+    } catch {
+      // imageSmoothingQuality is not supported everywhere.
+    }
     ctx.clearRect(0, 0, width, height)
     
     const centerX = width / 2

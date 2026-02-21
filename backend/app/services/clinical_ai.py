@@ -5,13 +5,13 @@ import os
 import re
 
 from agno.agent import Agent
-from agno.models.openai import OpenAIChat
-from agno.models.deepseek import DeepSeek
+from app.services.ai_model_factory import create_ai_model
 
 from app.models.schemas import Appointment, EvolutionNote, Patient
 from app.services.agent_manager import get_agent_manager
 from app.services.usage_tracker import usage_tracker
 from app.services.prompt_registry import get_prompt_lines, render_prompt_template
+from app.services.ai_execution import run_sync_with_deadline
 
 
 class ClinicalAIUnavailableError(RuntimeError):
@@ -40,33 +40,16 @@ class ClinicalAIService:
         self.agent: Optional[Agent] = None
         base_instructions = get_prompt_lines("clinical.base_instructions")
 
-        if model_id:
-            self.provider = "deepseek" if "deepseek" in model_id.lower() else "openai"
-        else:
-            self.provider = os.getenv("AI_PROVIDER", "openai").lower()
-
-        if self.provider == "deepseek":
-            self.model_id = model_id or os.getenv("AI_MODEL_ID", "deepseek-chat")
-            api_key = os.getenv("DEEPSEEK_API_KEY")
-            if api_key:
-                model = DeepSeek(id=self.model_id, api_key=api_key)
-                self.agent = Agent(
-                    model=model,
-                    description="Assistente clínico para psicólogos.",
-                    instructions=base_instructions,
-                    markdown=False,
-                )
-        else:
-            self.model_id = model_id or os.getenv("AI_MODEL_ID", "gpt-4o-mini")
-            api_key = os.getenv("OPENAI_API_KEY")
-            if api_key:
-                model = OpenAIChat(id=self.model_id, api_key=api_key)
-                self.agent = Agent(
-                    model=model,
-                    description="Assistente clínico para psicólogos.",
-                    instructions=base_instructions,
-                    markdown=False,
-                )
+        # Create AI model using factory (allow missing key for graceful degradation)
+        self.provider, model = create_ai_model(model_id=model_id, raise_on_missing_key=False)
+        if model:
+            self.model_id = model.id
+            self.agent = Agent(
+                model=model,
+                description="Assistente clínico para psicólogos.",
+                instructions=base_instructions,
+                markdown=False,
+            )
 
     def _extract_json(self, text: str) -> Any:
         if not text:
@@ -189,7 +172,11 @@ class ClinicalAIService:
         )
 
         with self.agent_manager.track("PreConsultationAI"):
-            response = self.agent.run(prompt)
+            response = await run_sync_with_deadline(
+                operation="PreConsultationAI.generate_pre_consultation_report",
+                fn=self.agent.run,
+                args=(prompt,),
+            )
 
         raw_content = getattr(response, "content", "")
         parsed = self._extract_json(raw_content)
@@ -324,7 +311,11 @@ class ClinicalAIService:
         )
 
         with self.agent_manager.track("FollowUpAI"):
-            response = self.agent.run(prompt)
+            response = await run_sync_with_deadline(
+                operation="FollowUpAI.suggest_followups",
+                fn=self.agent.run,
+                args=(prompt,),
+            )
 
         parsed = self._extract_json(getattr(response, "content", ""))
         suggestions = fallback

@@ -1,5 +1,7 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -8,12 +10,11 @@ import time
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
-from firebase_admin import auth as firebase_auth
+from firebase_admin import auth as firebase_auth, firestore as firebase_firestore
 from pydantic import BaseModel, Field
 
 from agno.agent import Agent
-from agno.models.deepseek import DeepSeek
-from agno.models.openai import OpenAIChat
+from app.services.ai_model_factory import create_ai_model
 from app.services.auth import get_current_user, is_owner
 from app.services.firebase import firebase_service
 from app.services.orb_branding import load_orb_branding_config, save_orb_branding_config
@@ -30,6 +31,18 @@ from app.services.prompt_registry import (
     save_prompt_model_override,
     save_prompt_override,
 )
+from app.services.ai_execution import run_sync_with_deadline
+from app.services.approval_manager import approval_manager
+from app.services.billing_catalog import (
+    BILLING_MATRIX_COLLECTION,
+    DEFAULT_PLAN_CODE,
+    apply_plan_defaults,
+    get_plan_by_code,
+    list_billing_catalog,
+    list_billing_matrix_versions,
+    normalize_plan_code,
+)
+from app.services.feature_access import FEATURE_GRANTS_COLLECTION, resolve_feature_access
 from app.services.whatsapp_errors import humanize_whatsapp_error
 from app.services.whatsapp_qr import normalize_qr_payload
 from app.services.whatsapp_service import whatsapp_service
@@ -52,6 +65,8 @@ ACCOUNTANT_LEADS_COLLECTION = "accountant_leads"
 ONBOARDING_FAQ_COLLECTION = "onboarding_faq"
 ONBOARDING_FAQ_STATUS_VALUES = {"active", "draft", "suggestion", "archived"}
 AI_MODEL_PRICING_COLLECTION = "ai_model_pricing"
+BILLING_MATRIX_AUDIT_LOG_LIMIT = 200
+TZ_BRT = ZoneInfo("America/Sao_Paulo")
 
 ONBOARDING_STEP_META: Dict[int, Dict[str, str]] = {
     1: {
@@ -93,6 +108,21 @@ class AccountantAssignmentPayload(BaseModel):
     psychologist_id: str
     accountant_uid: Optional[str] = None
     accountant_email: Optional[str] = None
+    billing_model: str = "mensal"  # mensal | anual | avulso
+    payout_amount: Optional[float] = None  # quanto o contador recebe da plataforma
+    psychologist_charge_amount: Optional[float] = None  # quanto o psicólogo paga na plataforma
+    relationship_cost_amount: Optional[float] = 0.0  # custos/taxas aplicadas ao contador
+    additional_services: List[Dict[str, Any]] = Field(default_factory=list)
+    status: str = "active"
+
+
+class AccountantAssignmentUpdatePayload(BaseModel):
+    billing_model: Optional[str] = None
+    payout_amount: Optional[float] = None
+    psychologist_charge_amount: Optional[float] = None
+    relationship_cost_amount: Optional[float] = None
+    additional_services: Optional[List[Dict[str, Any]]] = None
+    status: Optional[str] = None
 
 
 class AIPromptUpdatePayload(BaseModel):
@@ -205,6 +235,65 @@ class AdminAIModelPricingUpdatePayload(BaseModel):
     note: Optional[str] = Field(default=None, max_length=500)
 
 
+class AdminBillingMatrixVersionCreatePayload(BaseModel):
+    plan_code: str = Field(..., min_length=2, max_length=40)
+    effective_from: str = Field(..., min_length=10, max_length=40)
+    plan_name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    subscription_amount: float = Field(..., ge=0.0, le=1000000.0)
+    billing_cycle: str = Field(default="monthly", min_length=4, max_length=20)
+    currency: str = Field(default="BRL", min_length=3, max_length=10)
+    payment_mode: str = Field(default="mock", min_length=2, max_length=24)
+    payment_fee_included: bool = Field(default=False)
+    checkout_fee_percent: float = Field(default=0.0, ge=0.0, le=100.0)
+    included_tokens_monthly: int = Field(default=0, ge=0, le=10_000_000_000)
+    token_overage_unit_price: float = Field(default=0.0, ge=0.0, le=1000.0)
+    accountant_payout_fee_percent: float = Field(default=0.0, ge=0.0, le=100.0)
+    ai_feature_prices: Dict[str, float] = Field(default_factory=dict)
+    features_enabled: List[str] = Field(default_factory=list)
+    feature_limits: Dict[str, float | None] = Field(default_factory=dict)
+    note: Optional[str] = Field(default=None, max_length=500)
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class AdminBillingMatrixVersionUpdatePayload(BaseModel):
+    effective_from: Optional[str] = Field(default=None, min_length=10, max_length=40)
+    plan_name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    subscription_amount: Optional[float] = Field(default=None, ge=0.0, le=1000000.0)
+    billing_cycle: Optional[str] = Field(default=None, min_length=4, max_length=20)
+    currency: Optional[str] = Field(default=None, min_length=3, max_length=10)
+    payment_mode: Optional[str] = Field(default=None, min_length=2, max_length=24)
+    payment_fee_included: Optional[bool] = Field(default=None)
+    checkout_fee_percent: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    included_tokens_monthly: Optional[int] = Field(default=None, ge=0, le=10_000_000_000)
+    token_overage_unit_price: Optional[float] = Field(default=None, ge=0.0, le=1000.0)
+    accountant_payout_fee_percent: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    ai_feature_prices: Optional[Dict[str, float]] = None
+    features_enabled: Optional[List[str]] = None
+    feature_limits: Optional[Dict[str, float | None]] = None
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class FeatureGrantCreatePayload(BaseModel):
+    user_id: str = Field(..., min_length=3, max_length=200)
+    tenant_id: str = Field(..., min_length=3, max_length=200)
+    feature_code: str = Field(..., min_length=2, max_length=120)
+    grant_type: str = Field(..., pattern="^(allow|limit)$")
+    limit_value: Optional[float] = Field(default=None, ge=0.0, le=1_000_000_000.0)
+    expires_at: Optional[str] = Field(default=None, max_length=40)
+
+
+class FeatureGrantUpdatePayload(BaseModel):
+    grant_type: Optional[str] = Field(default=None, pattern="^(allow|limit)$")
+    limit_value: Optional[float] = Field(default=None, ge=0.0, le=1_000_000_000.0)
+    expires_at: Optional[str] = Field(default=None, max_length=40)
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class HLApprovalDecisionPayload(BaseModel):
+    decision: str = Field(..., pattern="^(approved|rejected)$")
+    decision_note: Optional[str] = Field(default=None, max_length=1200)
+
+
 def _ensure_owner(owner: bool) -> None:
     if not owner:
         raise HTTPException(status_code=403, detail="Acesso restrito.")
@@ -216,11 +305,47 @@ def _to_iso(value: Any) -> Any:
     return value
 
 
+def _to_iso_deep(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, list):
+        return [_to_iso_deep(item) for item in value]
+    if isinstance(value, dict):
+        return {k: _to_iso_deep(v) for k, v in value.items()}
+    return value
+
+
+def _encode_cursor(payload: Dict[str, Any]) -> str:
+    serialized = json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
+    return base64.urlsafe_b64encode(serialized.encode("utf-8")).decode("utf-8")
+
+
+def _decode_cursor(value: Optional[str]) -> Optional[Dict[str, Any]]:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        decoded = base64.urlsafe_b64decode(raw.encode("utf-8")).decode("utf-8")
+        payload = json.loads(decoded)
+        return payload if isinstance(payload, dict) else None
+    except Exception:
+        return None
+
+
+def _build_next_cursor(*, item: Dict[str, Any], timestamp_field: str) -> Optional[str]:
+    raw_ts = item.get(timestamp_field)
+    normalized_ts = _to_iso(raw_ts)
+    cursor_id = str(item.get("id") or "").strip()
+    if not normalized_ts or not cursor_id:
+        return None
+    return _encode_cursor({"ts": normalized_ts, "id": cursor_id})
+
+
 def _coerce_datetime(value: Any) -> Optional[datetime]:
     if isinstance(value, datetime):
-        if value.tzinfo is not None:
-            return value.astimezone(timezone.utc).replace(tzinfo=None)
-        return value
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=TZ_BRT)
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
     if isinstance(value, str):
         raw = value.strip()
         if not raw:
@@ -229,9 +354,9 @@ def _coerce_datetime(value: Any) -> Optional[datetime]:
             parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
         except Exception:
             return None
-        if parsed.tzinfo is not None:
-            return parsed.astimezone(timezone.utc).replace(tzinfo=None)
-        return parsed
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=TZ_BRT)
+        return parsed.astimezone(timezone.utc).replace(tzinfo=None)
     return None
 
 
@@ -336,6 +461,146 @@ def _normalize_pricing_effective_from(raw: str) -> datetime:
     return parsed
 
 
+def _normalize_billing_cycle(value: str) -> str:
+    normalized = str(value or "monthly").strip().lower()
+    if normalized in {"mensal", "monthly"}:
+        return "monthly"
+    if normalized in {"anual", "annual", "yearly"}:
+        return "yearly"
+    raise HTTPException(status_code=400, detail="billing_cycle inválido. Use monthly/yearly (ou mensal/anual).")
+
+
+def _normalize_currency(value: str) -> str:
+    normalized = str(value or "BRL").strip().upper()
+    if len(normalized) < 3 or len(normalized) > 10:
+        raise HTTPException(status_code=400, detail="currency inválido.")
+    return normalized
+
+
+def _normalize_payment_mode(value: str) -> str:
+    normalized = str(value or "mock").strip().lower()
+    if not normalized:
+        return "mock"
+    if not re.match(r"^[a-z0-9_-]{2,24}$", normalized):
+        raise HTTPException(status_code=400, detail="payment_mode inválido.")
+    return normalized
+
+
+def _normalize_ai_feature_prices_map(values: Dict[str, Any]) -> Dict[str, float]:
+    normalized_prices: Dict[str, float] = {}
+    for key, value in (values or {}).items():
+        feature_code = str(key or "").strip()
+        if not feature_code:
+            continue
+        parsed_value = _coerce_float(value, 0.0)
+        if parsed_value < 0:
+            raise HTTPException(status_code=400, detail=f"ai_feature_prices[{feature_code}] não pode ser negativo.")
+        normalized_prices[feature_code] = parsed_value
+    return normalized_prices
+
+
+def _build_billing_matrix_doc_id(plan_code: str, effective_from: datetime) -> str:
+    source = f"{plan_code}|{effective_from.isoformat()}"
+    digest = hashlib.sha1(source.encode("utf-8")).hexdigest()[:12]
+    return f"{plan_code.replace('-', '_')}__{digest}"
+
+
+def _is_locked_billing_matrix_version(effective_from: datetime, now: datetime) -> bool:
+    # Immutable once it is effective to preserve historical pricing.
+    return effective_from <= now
+
+
+def _list_billing_matrix_audit_entries(limit: int = 80) -> List[Dict[str, Any]]:
+    docs = firebase_service.db.collection("audit_logs").where("collection", "==", BILLING_MATRIX_COLLECTION).stream()
+    items: List[Dict[str, Any]] = []
+    for doc in docs:
+        data = doc.to_dict() or {}
+        items.append(
+            {
+                "id": data.get("id") or doc.id,
+                "action": data.get("action"),
+                "collection": data.get("collection"),
+                "doc_id": data.get("doc_id"),
+                "user_id": data.get("user_id"),
+                "tenant_id": data.get("tenant_id"),
+                "timestamp": _to_iso(data.get("timestamp")),
+                "created_at": _to_iso(data.get("created_at")),
+                "previous_state": data.get("previous_state"),
+                "new_state": data.get("new_state"),
+            }
+        )
+    items.sort(
+        key=lambda item: _coerce_datetime(item.get("timestamp")) or datetime.min,
+        reverse=True,
+    )
+    return items[: max(1, min(limit, BILLING_MATRIX_AUDIT_LOG_LIMIT))]
+
+
+def _tomorrow_brt_midnight_utc() -> datetime:
+    now_brt = datetime.now(TZ_BRT)
+    tomorrow_date = now_brt.date().fromordinal(now_brt.date().toordinal() + 1)
+    brt_midnight = datetime(tomorrow_date.year, tomorrow_date.month, tomorrow_date.day, 0, 0, tzinfo=TZ_BRT)
+    return brt_midnight.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _normalize_features_enabled(values: Optional[List[Any]]) -> List[str]:
+    cleaned: List[str] = []
+    for value in values or []:
+        if not isinstance(value, str):
+            continue
+        name = value.strip()
+        if name and name not in cleaned:
+            cleaned.append(name)
+    return cleaned
+
+
+def _normalize_feature_limits(values: Optional[Dict[str, Any]]) -> Dict[str, float | None]:
+    limits: Dict[str, float | None] = {}
+    if not values:
+        return limits
+    for key, value in values.items():
+        code = str(key or "").strip()
+        if not code:
+            continue
+        if value is None:
+            limits[code] = None
+            continue
+        try:
+            parsed = float(value)
+        except Exception:
+            continue
+        if parsed < 0:
+            parsed = 0.0
+        limits[code] = parsed
+    return limits
+
+
+def _feature_grant_doc_to_payload(doc: Any) -> Dict[str, Any]:
+    data = doc.to_dict() or {}
+    expires_at = _coerce_datetime(data.get("expires_at"))
+    return {
+        "id": data.get("id") or doc.id,
+        "user_id": data.get("user_id"),
+        "tenant_id": data.get("tenant_id"),
+        "feature_code": data.get("feature_code"),
+        "grant_type": data.get("grant_type"),
+        "limit_value": data.get("limit_value"),
+        "expires_at": expires_at.isoformat() if expires_at else None,
+        "granted_by": data.get("granted_by"),
+        "created_at": _to_iso(data.get("created_at")),
+        "updated_at": _to_iso(data.get("updated_at")),
+    }
+
+
+def _resolve_plan_for_tenant(tenant_id: str, as_of: datetime) -> Dict[str, Any]:
+    doc = firebase_service.db.collection("psychologists").document(tenant_id).get()
+    subscription = {}
+    if doc.exists:
+        data = doc.to_dict() or {}
+        subscription = data.get("subscription") if isinstance(data.get("subscription"), dict) else {}
+    return apply_plan_defaults(subscription, as_of=as_of)
+
+
 def _ai_pricing_doc_to_payload(doc: Any) -> Dict[str, Any]:
     data = doc.to_dict() or {}
     effective_from = _coerce_datetime(data.get("effective_from"))
@@ -376,23 +641,6 @@ def _list_ai_pricing_rules(model_id: Optional[str] = None) -> List[Dict[str, Any
         reverse=True,
     )
     return items
-
-
-def _build_model(model_id: str):
-    normalized = (model_id or "").strip().lower()
-    if not normalized:
-        raise ValueError("model_id inválido.")
-
-    if "deepseek" in normalized:
-        api_key = os.getenv("DEEPSEEK_API_KEY")
-        if not api_key:
-            raise ValueError("DEEPSEEK_API_KEY não configurada.")
-        return "deepseek", DeepSeek(id=model_id, api_key=api_key)
-
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        raise ValueError("OPENAI_API_KEY não configurada.")
-    return "openai", OpenAIChat(id=model_id, api_key=api_key)
 
 
 def _safe_onboarding_step(value: int) -> int:
@@ -563,14 +811,18 @@ def _extract_json_array(raw: str) -> List[Dict[str, Any]]:
 async def _run_prompt_comparison_case(model_id: str, template: str, input_text: str) -> Dict[str, Any]:
     started = time.perf_counter()
     try:
-        provider, model = _build_model(model_id)
+        provider, model = create_ai_model(model_id=model_id)
         agent = Agent(
             model=model,
             description="Prompt playground evaluator.",
             instructions=[template],
             markdown=False,
         )
-        response = await asyncio.to_thread(agent.run, input_text)
+        response = await run_sync_with_deadline(
+            operation="Admin.prompt_compare",
+            fn=agent.run,
+            args=(input_text,),
+        )
         usage = getattr(response, "usage", None)
         input_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
         output_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
@@ -641,6 +893,47 @@ def _normalize_string_list(values: List[Any]) -> List[str]:
         if normalized and normalized not in cleaned:
             cleaned.append(normalized)
     return cleaned
+
+
+def _normalize_money(value: Any, default: float = 0.0) -> float:
+    try:
+        normalized = float(value)
+        return normalized
+    except Exception:
+        return float(default)
+
+
+def _normalize_assignment_status(value: Any) -> str:
+    normalized = str(value or "active").strip().lower()
+    if normalized not in {"active", "inactive", "paused"}:
+        return "active"
+    return normalized
+
+
+def _normalize_additional_services(values: List[Any]) -> List[Dict[str, Any]]:
+    normalized_services: List[Dict[str, Any]] = []
+    for item in values or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("label") or "").strip()
+        if not name:
+            continue
+        billing_type = str(item.get("billing_type") or "monthly").strip().lower()
+        if billing_type not in {"monthly", "oneoff", "annual"}:
+            billing_type = "monthly"
+        amount = _normalize_money(item.get("amount"), 0.0)
+        if amount < 0:
+            amount = 0.0
+        service_payload = {
+            "name": name,
+            "amount": amount,
+            "billing_type": billing_type,
+            "billing_month": item.get("billing_month"),
+            "billing_year": item.get("billing_year"),
+            "notes": str(item.get("notes") or "").strip() or None,
+        }
+        normalized_services.append(service_payload)
+    return normalized_services
 
 
 def _extract_claim_roles(claims: Dict[str, Any]) -> List[str]:
@@ -762,6 +1055,21 @@ def _upsert_accountant_profile_from_auth(user_record: Any) -> Dict[str, Any]:
     return profile
 
 
+def _latest_accountant_lead_by_email(email: Optional[str]) -> Optional[Dict[str, Any]]:
+    normalized_email = str(email or "").strip().lower()
+    if not normalized_email:
+        return None
+    docs = firebase_service.db.collection(ACCOUNTANT_LEADS_COLLECTION).where("email", "==", normalized_email).stream()
+    leads = [doc.to_dict() or {} for doc in docs]
+    if not leads:
+        return None
+    leads.sort(
+        key=lambda item: _coerce_datetime(item.get("updated_at")) or _coerce_datetime(item.get("created_at")) or datetime.min,
+        reverse=True,
+    )
+    return leads[0]
+
+
 @router.get("/overview")
 async def get_admin_overview(owner: bool = Depends(is_owner)):
     _ensure_owner(owner)
@@ -806,6 +1114,216 @@ async def get_admin_overview(owner: bool = Depends(is_owner)):
         "feedback_pending": feedback_pending,
         "feedback_total": len(feedback_docs),
         "generated_at": datetime.utcnow().isoformat(),
+    }
+
+
+@router.get("/ai/insights")
+async def get_admin_ai_insights(
+    days: int = Query(default=30, ge=1, le=180),
+    owner: bool = Depends(is_owner),
+):
+    _ensure_owner(owner)
+
+    now = datetime.utcnow()
+    window_start = now - timedelta(days=days)
+    trend_days = min(days, 14)
+    trend_start = now - timedelta(days=trend_days - 1)
+
+    docs = list(firebase_service.db.collection("ai_usage_logs").stream())
+
+    model_map: Dict[str, Dict[str, Any]] = {}
+    feature_map: Dict[str, Dict[str, Any]] = {}
+    automation_map: Dict[str, Dict[str, Any]] = {}
+    call_type_map: Dict[str, Dict[str, Any]] = {}
+    tenant_ids: set[str] = set()
+    daily_trend_map: Dict[str, Dict[str, Any]] = {}
+
+    for index in range(trend_days):
+        bucket_day = (trend_start + timedelta(days=index)).date()
+        day_key = bucket_day.isoformat()
+        daily_trend_map[day_key] = {
+            "date": day_key,
+            "calls": 0,
+            "tokens": 0,
+            "cost_usd": 0.0,
+        }
+
+    totals = {
+        "calls": 0,
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "cost_brl": 0.0,
+        "automations_calls": 0,
+    }
+
+    for doc in docs:
+        data = doc.to_dict() or {}
+        timestamp = _coerce_datetime(data.get("timestamp")) or _coerce_datetime(data.get("created_at"))
+        if not timestamp or timestamp < window_start:
+            continue
+
+        total_tokens = int(data.get("total_tokens") or 0)
+        if total_tokens <= 0:
+            input_tokens = int(data.get("input_tokens") or 0)
+            output_tokens = int(data.get("output_tokens") or 0)
+            total_tokens = max(0, input_tokens + output_tokens)
+
+        cost_usd = _coerce_float(data.get("estimated_cost_usd"), 0.0)
+        cost_brl = _coerce_float(data.get("estimated_cost_brl"), 0.0)
+        model_id = str(data.get("model") or "unknown").strip().lower() or "unknown"
+        call_type = str(data.get("call_type") or "chat").strip().lower() or "chat"
+        feature_id = str(
+            data.get("function_name")
+            or data.get("context_type")
+            or data.get("agent_name")
+            or "feature_desconhecida"
+        ).strip()
+        tenant_id = str(data.get("tenant_id") or "").strip()
+
+        totals["calls"] += 1
+        totals["tokens"] += total_tokens
+        totals["cost_usd"] += cost_usd
+        totals["cost_brl"] += cost_brl
+        if tenant_id:
+            tenant_ids.add(tenant_id)
+
+        model_row = model_map.get(model_id)
+        if not model_row:
+            model_row = {
+                "model": model_id,
+                "calls": 0,
+                "tokens": 0,
+                "cost_usd": 0.0,
+            }
+            model_map[model_id] = model_row
+        model_row["calls"] += 1
+        model_row["tokens"] += total_tokens
+        model_row["cost_usd"] += cost_usd
+
+        feature_row = feature_map.get(feature_id)
+        if not feature_row:
+            feature_row = {
+                "feature": feature_id,
+                "calls": 0,
+                "tokens": 0,
+            }
+            feature_map[feature_id] = feature_row
+        feature_row["calls"] += 1
+        feature_row["tokens"] += total_tokens
+
+        call_type_row = call_type_map.get(call_type)
+        if not call_type_row:
+            call_type_row = {
+                "type": call_type,
+                "calls": 0,
+            }
+            call_type_map[call_type] = call_type_row
+        call_type_row["calls"] += 1
+
+        if call_type in {"user_automation", "background"}:
+            totals["automations_calls"] += 1
+            automation_row = automation_map.get(feature_id)
+            if not automation_row:
+                automation_row = {
+                    "name": feature_id,
+                    "calls": 0,
+                    "tokens": 0,
+                }
+                automation_map[feature_id] = automation_row
+            automation_row["calls"] += 1
+            automation_row["tokens"] += total_tokens
+
+        day_key = timestamp.date().isoformat()
+        if day_key in daily_trend_map:
+            daily_trend_map[day_key]["calls"] += 1
+            daily_trend_map[day_key]["tokens"] += total_tokens
+            daily_trend_map[day_key]["cost_usd"] += cost_usd
+
+    models = sorted(model_map.values(), key=lambda item: (item["tokens"], item["calls"]), reverse=True)
+    features = sorted(feature_map.values(), key=lambda item: (item["calls"], item["tokens"]), reverse=True)
+    automations = sorted(automation_map.values(), key=lambda item: (item["calls"], item["tokens"]), reverse=True)
+    call_types = sorted(call_type_map.values(), key=lambda item: item["calls"], reverse=True)
+    daily_trend = sorted(daily_trend_map.values(), key=lambda item: item["date"])
+
+    total_calls = max(1, totals["calls"])
+    for row in models:
+        row["share_pct"] = round((row["calls"] / total_calls) * 100, 2)
+        row["cost_usd"] = round(float(row["cost_usd"]), 6)
+    for row in features:
+        row["share_pct"] = round((row["calls"] / total_calls) * 100, 2)
+    for row in call_types:
+        row["share_pct"] = round((row["calls"] / total_calls) * 100, 2)
+    for row in automations:
+        row["share_pct"] = round((row["calls"] / total_calls) * 100, 2)
+    for row in daily_trend:
+        row["cost_usd"] = round(float(row["cost_usd"]), 6)
+
+    risk_flags: List[Dict[str, Any]] = []
+    if models:
+        top_model = models[0]
+        if float(top_model.get("share_pct", 0.0)) >= 75.0:
+            risk_flags.append({
+                "id": "model_concentration",
+                "severity": "warning",
+                "title": "Alta concentração em um único modelo",
+                "detail": f"{top_model['model']} representa {top_model['share_pct']}% das chamadas no período.",
+            })
+
+    if totals["calls"] > 0:
+        automation_ratio = (totals["automations_calls"] / totals["calls"]) * 100
+        if automation_ratio >= 65:
+            risk_flags.append({
+                "id": "automation_pressure",
+                "severity": "info",
+                "title": "Automação com participação elevada",
+                "detail": f"{automation_ratio:.1f}% das chamadas vieram de fluxos automáticos/background.",
+            })
+
+    recent_24h_tokens = 0
+    previous_days_tokens = 0
+    cutoff_24h = now - timedelta(hours=24)
+    for doc in docs:
+        data = doc.to_dict() or {}
+        timestamp = _coerce_datetime(data.get("timestamp")) or _coerce_datetime(data.get("created_at"))
+        if not timestamp or timestamp < window_start:
+            continue
+        total_tokens = int(data.get("total_tokens") or 0)
+        if total_tokens <= 0:
+            total_tokens = int(data.get("input_tokens") or 0) + int(data.get("output_tokens") or 0)
+        if timestamp >= cutoff_24h:
+            recent_24h_tokens += max(0, total_tokens)
+        else:
+            previous_days_tokens += max(0, total_tokens)
+
+    if days > 1:
+        baseline_days = max(1, days - 1)
+        baseline_avg = previous_days_tokens / baseline_days
+        if baseline_avg > 0 and recent_24h_tokens >= baseline_avg * 2.0:
+            risk_flags.append({
+                "id": "token_spike",
+                "severity": "warning",
+                "title": "Pico de tokens nas últimas 24h",
+                "detail": f"Consumo recente ({recent_24h_tokens} tokens) acima de 2x da média diária da janela.",
+            })
+
+    return {
+        "window_days": days,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "totals": {
+            "calls": totals["calls"],
+            "tokens": totals["tokens"],
+            "cost_usd": round(float(totals["cost_usd"]), 6),
+            "cost_brl": round(float(totals["cost_brl"]), 6),
+            "tenants_active": len(tenant_ids),
+            "automations_calls": totals["automations_calls"],
+            "avg_tokens_per_call": round((totals["tokens"] / totals["calls"]), 2) if totals["calls"] > 0 else 0.0,
+        },
+        "models": models[:10],
+        "features": features[:10],
+        "automations": automations[:10],
+        "call_types": call_types,
+        "daily_trend": daily_trend,
+        "risk_flags": risk_flags,
     }
 
 
@@ -1107,6 +1625,12 @@ async def list_accountant_assignments(owner: bool = Depends(is_owner)):
             "assigned_at": _to_iso(item.get("assigned_at")),
             "updated_at": _to_iso(item.get("updated_at")),
             "assigned_by": item.get("assigned_by"),
+            "status": _normalize_assignment_status(item.get("status")),
+            "billing_model": item.get("billing_model") or "mensal",
+            "payout_amount": _normalize_money(item.get("payout_amount"), 0.0),
+            "psychologist_charge_amount": _normalize_money(item.get("psychologist_charge_amount"), 0.0),
+            "relationship_cost_amount": _normalize_money(item.get("relationship_cost_amount"), 0.0),
+            "additional_services": _normalize_additional_services(item.get("additional_services") or []),
         })
 
     rows.sort(key=lambda value: value.get("updated_at") or value.get("assigned_at") or "", reverse=True)
@@ -1168,6 +1692,29 @@ async def assign_accountant_to_psychologist(
 
     psychologist_data = _get_psychologist_data(psychologist_id)
     user_record = _resolve_auth_user(uid=payload.accountant_uid, email=payload.accountant_email)
+    lead = _latest_accountant_lead_by_email(user_record.email)
+
+    billing_model = str(payload.billing_model or "mensal").strip().lower()
+    if billing_model not in {"mensal", "anual", "avulso"}:
+        raise HTTPException(status_code=400, detail="billing_model inválido. Use mensal, anual ou avulso.")
+
+    payout_amount = payload.payout_amount
+    if payout_amount is None and lead:
+        payout_amount = _normalize_money(lead.get("price_per_psychologist"), 0.0)
+    payout_amount = _normalize_money(payout_amount, 0.0)
+    if payout_amount < 0:
+        raise HTTPException(status_code=400, detail="payout_amount não pode ser negativo.")
+
+    psychologist_charge_amount = _normalize_money(payload.psychologist_charge_amount, payout_amount)
+    if psychologist_charge_amount < 0:
+        raise HTTPException(status_code=400, detail="psychologist_charge_amount não pode ser negativo.")
+
+    relationship_cost_amount = _normalize_money(payload.relationship_cost_amount, 0.0)
+    if relationship_cost_amount < 0:
+        raise HTTPException(status_code=400, detail="relationship_cost_amount não pode ser negativo.")
+
+    additional_services = _normalize_additional_services(payload.additional_services)
+    status = _normalize_assignment_status(payload.status)
 
     # If psychologist already linked to another accountant, remove old claim access first.
     existing_link_ref = firebase_service.db.collection(ACCOUNTANT_LINK_COLLECTION).document(psychologist_id)
@@ -1201,6 +1748,13 @@ async def assign_accountant_to_psychologist(
         "accountant_uid": refreshed_user.uid,
         "accountant_email": refreshed_user.email,
         "accountant_name": refreshed_user.display_name,
+        "status": status,
+        "billing_model": billing_model,
+        "payout_amount": payout_amount,
+        "psychologist_charge_amount": psychologist_charge_amount,
+        "relationship_cost_amount": relationship_cost_amount,
+        "additional_services": additional_services,
+        "lead_id": lead.get("id") if lead else None,
         "assigned_by": user.get("uid"),
         "assigned_at": now,
         "updated_at": now,
@@ -1215,6 +1769,12 @@ async def assign_accountant_to_psychologist(
                 "accountant_uid": refreshed_user.uid,
                 "accountant_email": refreshed_user.email,
                 "accountant_name": refreshed_user.display_name,
+                "status": status,
+                "billing_model": billing_model,
+                "payout_amount": payout_amount,
+                "psychologist_charge_amount": psychologist_charge_amount,
+                "relationship_cost_amount": relationship_cost_amount,
+                "additional_services": additional_services,
                 "assigned_at": now.isoformat(),
                 "assigned_by": user.get("uid"),
             }
@@ -1229,6 +1789,14 @@ async def assign_accountant_to_psychologist(
         "accountant_uid": refreshed_user.uid,
         "accountant_email": refreshed_user.email,
         "claim_psychologist_ids": _get_claim_psychologist_ids(next_claims),
+        "relationship": {
+            "status": status,
+            "billing_model": billing_model,
+            "payout_amount": payout_amount,
+            "psychologist_charge_amount": psychologist_charge_amount,
+            "relationship_cost_amount": relationship_cost_amount,
+            "additional_services": additional_services,
+        },
     }
 
 
@@ -1272,6 +1840,98 @@ async def unassign_accountant_from_psychologist(
         "message": "Vínculo contador-psicólogo removido com sucesso.",
         "psychologist_id": normalized_psychologist_id,
         "removed_by": user.get("uid"),
+    }
+
+
+@router.patch("/accountants/assignments/{psychologist_id}")
+async def update_accountant_assignment(
+    psychologist_id: str,
+    payload: AccountantAssignmentUpdatePayload,
+    owner: bool = Depends(is_owner),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    _ensure_owner(owner)
+    normalized_psychologist_id = psychologist_id.strip()
+    if not normalized_psychologist_id:
+        raise HTTPException(status_code=400, detail="psychologist_id inválido.")
+
+    link_ref = firebase_service.db.collection(ACCOUNTANT_LINK_COLLECTION).document(normalized_psychologist_id)
+    link_doc = link_ref.get()
+    if not link_doc.exists:
+        raise HTTPException(status_code=404, detail="Nenhum vínculo de contador encontrado para este psicólogo.")
+
+    updates: Dict[str, Any] = {}
+
+    if payload.billing_model is not None:
+        billing_model = str(payload.billing_model or "").strip().lower()
+        if billing_model not in {"mensal", "anual", "avulso"}:
+            raise HTTPException(status_code=400, detail="billing_model inválido. Use mensal, anual ou avulso.")
+        updates["billing_model"] = billing_model
+
+    if payload.payout_amount is not None:
+        payout_amount = _normalize_money(payload.payout_amount, 0.0)
+        if payout_amount < 0:
+            raise HTTPException(status_code=400, detail="payout_amount não pode ser negativo.")
+        updates["payout_amount"] = payout_amount
+
+    if payload.psychologist_charge_amount is not None:
+        charge_amount = _normalize_money(payload.psychologist_charge_amount, 0.0)
+        if charge_amount < 0:
+            raise HTTPException(status_code=400, detail="psychologist_charge_amount não pode ser negativo.")
+        updates["psychologist_charge_amount"] = charge_amount
+
+    if payload.relationship_cost_amount is not None:
+        relationship_cost = _normalize_money(payload.relationship_cost_amount, 0.0)
+        if relationship_cost < 0:
+            raise HTTPException(status_code=400, detail="relationship_cost_amount não pode ser negativo.")
+        updates["relationship_cost_amount"] = relationship_cost
+
+    if payload.additional_services is not None:
+        updates["additional_services"] = _normalize_additional_services(payload.additional_services)
+
+    if payload.status is not None:
+        updates["status"] = _normalize_assignment_status(payload.status)
+
+    if not updates:
+        raise HTTPException(status_code=400, detail="Nenhuma alteração informada para atualizar.")
+
+    updates["updated_at"] = datetime.utcnow()
+    link_ref.set(updates, merge=True)
+
+    refreshed = link_ref.get().to_dict() or {}
+    firebase_service.update(
+        "psychologists",
+        normalized_psychologist_id,
+        {
+            "accounting": {
+                "accountant_uid": refreshed.get("accountant_uid"),
+                "accountant_email": refreshed.get("accountant_email"),
+                "accountant_name": refreshed.get("accountant_name"),
+                "status": _normalize_assignment_status(refreshed.get("status")),
+                "billing_model": refreshed.get("billing_model") or "mensal",
+                "payout_amount": _normalize_money(refreshed.get("payout_amount"), 0.0),
+                "psychologist_charge_amount": _normalize_money(refreshed.get("psychologist_charge_amount"), 0.0),
+                "relationship_cost_amount": _normalize_money(refreshed.get("relationship_cost_amount"), 0.0),
+                "additional_services": _normalize_additional_services(refreshed.get("additional_services") or []),
+                "assigned_at": _to_iso(refreshed.get("assigned_at")),
+                "assigned_by": refreshed.get("assigned_by"),
+                "updated_at": _to_iso(refreshed.get("updated_at")),
+            }
+        },
+        user_id=user.get("uid", "owner"),
+    )
+
+    return {
+        "message": "Vínculo contador-psicólogo atualizado.",
+        "psychologist_id": normalized_psychologist_id,
+        "assignment": {
+            "status": _normalize_assignment_status(refreshed.get("status")),
+            "billing_model": refreshed.get("billing_model") or "mensal",
+            "payout_amount": _normalize_money(refreshed.get("payout_amount"), 0.0),
+            "psychologist_charge_amount": _normalize_money(refreshed.get("psychologist_charge_amount"), 0.0),
+            "relationship_cost_amount": _normalize_money(refreshed.get("relationship_cost_amount"), 0.0),
+            "additional_services": _normalize_additional_services(refreshed.get("additional_services") or []),
+        },
     }
 
 
@@ -1615,6 +2275,716 @@ async def delete_ai_model_pricing_rule(
     return {"message": "Regra removida com sucesso.", "id": rule_id}
 
 
+@router.get("/billing-matrix")
+async def list_billing_matrix_admin(
+    plan_code: Optional[str] = Query(default=None, max_length=40),
+    owner: bool = Depends(is_owner),
+):
+    _ensure_owner(owner)
+    normalized_plan_code = normalize_plan_code(plan_code)
+    versions = list_billing_matrix_versions(plan_code=normalized_plan_code or None)
+    now = datetime.utcnow()
+
+    active_version_by_plan: Dict[str, str] = {}
+    for item in versions:
+        code = str(item.get("plan_code") or "").strip().lower()
+        effective_from = _coerce_datetime(item.get("effective_from")) or datetime.min
+        if effective_from > now:
+            continue
+        current_id = active_version_by_plan.get(code)
+        if not current_id:
+            active_version_by_plan[code] = str(item.get("id") or "")
+            continue
+        current = next((entry for entry in versions if str(entry.get("id") or "") == current_id), None)
+        current_effective = _coerce_datetime(current.get("effective_from")) if current else datetime.min
+        if effective_from > (current_effective or datetime.min):
+            active_version_by_plan[code] = str(item.get("id") or "")
+
+    enriched: List[Dict[str, Any]] = []
+    for item in versions:
+        code = str(item.get("plan_code") or "").strip().lower()
+        effective_from = _coerce_datetime(item.get("effective_from")) or datetime.min
+        is_future = effective_from > now
+        active_id = active_version_by_plan.get(code)
+        status = "scheduled" if is_future else ("active" if active_id == str(item.get("id") or "") else "historical")
+        enriched.append(
+            {
+                **item,
+                "timeline_status": status,
+                "is_locked": status in {"active", "historical"},
+            }
+        )
+
+    catalog = list_billing_catalog(as_of=now)
+    if normalized_plan_code:
+        current_plan = catalog.get(normalized_plan_code) or get_plan_by_code(normalized_plan_code, as_of=now)
+        catalog = {normalized_plan_code: current_plan}
+
+    return {
+        "default_plan_code": DEFAULT_PLAN_CODE,
+        "as_of": now.isoformat(),
+        "plans": catalog,
+        "versions": enriched,
+        "count": len(enriched),
+    }
+
+
+@router.get("/billing-matrix/resolve")
+async def resolve_billing_matrix_admin(
+    plan_code: Optional[str] = Query(default=None, max_length=40),
+    at: Optional[str] = Query(default=None, max_length=40),
+    owner: bool = Depends(is_owner),
+):
+    _ensure_owner(owner)
+    resolved_at = _normalize_pricing_effective_from(at) if at else datetime.utcnow()
+    normalized_plan_code = normalize_plan_code(plan_code)
+
+    if normalized_plan_code:
+        plan = get_plan_by_code(normalized_plan_code, as_of=resolved_at)
+        return {
+            "as_of": resolved_at.isoformat(),
+            "plan_code": normalized_plan_code,
+            "plan": plan,
+        }
+
+    plans = list_billing_catalog(as_of=resolved_at)
+    return {
+        "as_of": resolved_at.isoformat(),
+        "plans": plans,
+        "count": len(plans),
+    }
+
+
+@router.get("/billing-matrix/audit")
+async def list_billing_matrix_audit(
+    limit: int = Query(default=80, ge=1, le=BILLING_MATRIX_AUDIT_LOG_LIMIT),
+    owner: bool = Depends(is_owner),
+):
+    _ensure_owner(owner)
+    items = _list_billing_matrix_audit_entries(limit=limit)
+    return {
+        "items": items,
+        "count": len(items),
+    }
+
+
+@router.post("/billing-matrix")
+async def create_billing_matrix_version(
+    payload: AdminBillingMatrixVersionCreatePayload,
+    owner: bool = Depends(is_owner),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    _ensure_owner(owner)
+    now = datetime.utcnow()
+
+    plan_code = normalize_plan_code(payload.plan_code)
+    if not plan_code:
+        raise HTTPException(status_code=400, detail="plan_code inválido.")
+
+    effective_from = _normalize_pricing_effective_from(payload.effective_from)
+    if effective_from < now:
+        raise HTTPException(
+            status_code=400,
+            detail="effective_from deve ser igual ou posterior ao momento atual para evitar alteração retroativa.",
+        )
+
+    doc_id = _build_billing_matrix_doc_id(plan_code, effective_from)
+    doc_ref = firebase_service.db.collection(BILLING_MATRIX_COLLECTION).document(doc_id)
+    if doc_ref.get().exists:
+        raise HTTPException(status_code=409, detail="Já existe uma versão para este plano nessa data de vigência.")
+
+    fallback = get_plan_by_code(plan_code, as_of=now)
+    plan_name = (payload.plan_name or str(fallback.get("plan_name") or plan_code.upper())).strip()
+    if not plan_name:
+        raise HTTPException(status_code=400, detail="plan_name inválido.")
+
+    data = {
+        "id": doc_id,
+        "plan_code": plan_code,
+        "effective_from": effective_from,
+        "plan_name": plan_name,
+        "subscription_amount": max(0.0, float(payload.subscription_amount)),
+        "billing_cycle": _normalize_billing_cycle(payload.billing_cycle),
+        "currency": _normalize_currency(payload.currency),
+        "payment_mode": _normalize_payment_mode(payload.payment_mode),
+        "payment_fee_included": bool(payload.payment_fee_included),
+        "checkout_fee_percent": max(0.0, min(100.0, float(payload.checkout_fee_percent))),
+        "included_tokens_monthly": max(0, int(payload.included_tokens_monthly)),
+        "token_overage_unit_price": max(0.0, float(payload.token_overage_unit_price)),
+        "accountant_payout_fee_percent": max(0.0, min(100.0, float(payload.accountant_payout_fee_percent))),
+        "ai_feature_prices": _normalize_ai_feature_prices_map(payload.ai_feature_prices),
+        "features_enabled": _normalize_features_enabled(payload.features_enabled),
+        "feature_limits": _normalize_feature_limits(payload.feature_limits),
+        "note": (payload.note or "").strip() or None,
+        "created_by": user.get("uid", "owner"),
+        "updated_by": user.get("uid", "owner"),
+        "created_at": now,
+        "updated_at": now,
+    }
+
+    firebase_service.create(BILLING_MATRIX_COLLECTION, data, user_id=user.get("uid", "owner"))
+    item = next(
+        (entry for entry in list_billing_matrix_versions(plan_code=plan_code) if str(entry.get("id") or "") == doc_id),
+        None,
+    )
+    return {
+        "message": "Versão da matriz de pacotes criada com sucesso.",
+        "item": item or data,
+    }
+
+
+@router.put("/billing-matrix/{version_id}")
+async def update_billing_matrix_version(
+    version_id: str,
+    payload: AdminBillingMatrixVersionUpdatePayload,
+    owner: bool = Depends(is_owner),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    _ensure_owner(owner)
+    now = datetime.utcnow()
+    normalized_version_id = version_id.strip()
+    if not normalized_version_id:
+        raise HTTPException(status_code=400, detail="version_id inválido.")
+
+    doc_ref = firebase_service.db.collection(BILLING_MATRIX_COLLECTION).document(normalized_version_id)
+    doc = doc_ref.get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail="Versão da matriz não encontrada.")
+
+    existing = doc.to_dict() or {}
+    plan_code = normalize_plan_code(existing.get("plan_code"))
+    if not plan_code:
+        raise HTTPException(status_code=400, detail="Versão inválida: plan_code ausente.")
+
+    current_effective_from = _coerce_datetime(existing.get("effective_from"))
+    if current_effective_from is None:
+        raise HTTPException(status_code=400, detail="Versão inválida: effective_from ausente.")
+    if _is_locked_billing_matrix_version(current_effective_from, now):
+        raise HTTPException(
+            status_code=409,
+            detail="Esta versão já entrou em vigor e não pode ser editada. Crie uma nova versão futura.",
+        )
+
+    updates = payload.model_dump(exclude_unset=True)
+    if not updates:
+        raise HTTPException(status_code=400, detail="Nenhuma alteração informada.")
+
+    patch: Dict[str, Any] = {}
+    next_effective_from = current_effective_from
+    if "effective_from" in updates and updates["effective_from"] is not None:
+        next_effective_from = _normalize_pricing_effective_from(str(updates["effective_from"]))
+        if next_effective_from <= now:
+            raise HTTPException(
+                status_code=400,
+                detail="effective_from deve permanecer no futuro para manter histórico imutável.",
+            )
+        patch["effective_from"] = next_effective_from
+
+    if "plan_name" in updates:
+        plan_name = str(updates["plan_name"] or "").strip()
+        if not plan_name:
+            raise HTTPException(status_code=400, detail="plan_name inválido.")
+        patch["plan_name"] = plan_name
+
+    if "subscription_amount" in updates and updates["subscription_amount"] is not None:
+        patch["subscription_amount"] = max(0.0, float(updates["subscription_amount"]))
+
+    if "billing_cycle" in updates and updates["billing_cycle"] is not None:
+        patch["billing_cycle"] = _normalize_billing_cycle(str(updates["billing_cycle"]))
+
+    if "currency" in updates and updates["currency"] is not None:
+        patch["currency"] = _normalize_currency(str(updates["currency"]))
+
+    if "payment_mode" in updates and updates["payment_mode"] is not None:
+        patch["payment_mode"] = _normalize_payment_mode(str(updates["payment_mode"]))
+
+    if "payment_fee_included" in updates and updates["payment_fee_included"] is not None:
+        patch["payment_fee_included"] = bool(updates["payment_fee_included"])
+
+    if "checkout_fee_percent" in updates and updates["checkout_fee_percent"] is not None:
+        patch["checkout_fee_percent"] = max(0.0, min(100.0, float(updates["checkout_fee_percent"])))
+
+    if "included_tokens_monthly" in updates and updates["included_tokens_monthly"] is not None:
+        patch["included_tokens_monthly"] = max(0, int(updates["included_tokens_monthly"]))
+
+    if "token_overage_unit_price" in updates and updates["token_overage_unit_price"] is not None:
+        patch["token_overage_unit_price"] = max(0.0, float(updates["token_overage_unit_price"]))
+
+    if "accountant_payout_fee_percent" in updates and updates["accountant_payout_fee_percent"] is not None:
+        patch["accountant_payout_fee_percent"] = max(0.0, min(100.0, float(updates["accountant_payout_fee_percent"])))
+
+    if "ai_feature_prices" in updates and updates["ai_feature_prices"] is not None:
+        patch["ai_feature_prices"] = _normalize_ai_feature_prices_map(updates["ai_feature_prices"])
+
+    if "features_enabled" in updates and updates["features_enabled"] is not None:
+        patch["features_enabled"] = _normalize_features_enabled(updates["features_enabled"])
+
+    if "feature_limits" in updates and updates["feature_limits"] is not None:
+        patch["feature_limits"] = _normalize_feature_limits(updates["feature_limits"])
+
+    if "note" in updates:
+        patch["note"] = str(updates["note"] or "").strip() or None
+
+    if not patch:
+        raise HTTPException(status_code=400, detail="Nenhuma alteração válida para atualizar.")
+
+    next_doc_id = _build_billing_matrix_doc_id(plan_code, next_effective_from)
+    replacement = {
+        **existing,
+        **patch,
+        "id": next_doc_id,
+        "plan_code": plan_code,
+        "effective_from": next_effective_from,
+        "updated_at": now,
+        "updated_by": user.get("uid", "owner"),
+    }
+
+    if next_doc_id == normalized_version_id:
+        firebase_service.update(BILLING_MATRIX_COLLECTION, normalized_version_id, replacement, user_id=user.get("uid", "owner"))
+    else:
+        replacement_ref = firebase_service.db.collection(BILLING_MATRIX_COLLECTION).document(next_doc_id)
+        if replacement_ref.get().exists:
+            raise HTTPException(status_code=409, detail="Já existe uma versão para este plano nessa data de vigência.")
+        firebase_service.create(BILLING_MATRIX_COLLECTION, replacement, user_id=user.get("uid", "owner"))
+        firebase_service.delete(BILLING_MATRIX_COLLECTION, normalized_version_id, user_id=user.get("uid", "owner"))
+
+    item = next(
+        (entry for entry in list_billing_matrix_versions(plan_code=plan_code) if str(entry.get("id") or "") == next_doc_id),
+        None,
+    )
+    return {
+        "message": "Versão da matriz atualizada com sucesso.",
+        "item": item or replacement,
+        "replaced_version_id": normalized_version_id if next_doc_id != normalized_version_id else None,
+    }
+
+
+@router.delete("/billing-matrix/{version_id}")
+async def delete_billing_matrix_version(
+    version_id: str,
+    owner: bool = Depends(is_owner),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    _ensure_owner(owner)
+    now = datetime.utcnow()
+    normalized_version_id = version_id.strip()
+    if not normalized_version_id:
+        raise HTTPException(status_code=400, detail="version_id inválido.")
+
+    doc_ref = firebase_service.db.collection(BILLING_MATRIX_COLLECTION).document(normalized_version_id)
+    doc = doc_ref.get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail="Versão da matriz não encontrada.")
+
+    data = doc.to_dict() or {}
+    effective_from = _coerce_datetime(data.get("effective_from"))
+    if effective_from is None:
+        raise HTTPException(status_code=400, detail="Versão inválida: effective_from ausente.")
+    if _is_locked_billing_matrix_version(effective_from, now):
+        raise HTTPException(
+            status_code=409,
+            detail="Esta versão já entrou em vigor e não pode ser removida. Mantenha o histórico e crie nova versão.",
+        )
+
+    firebase_service.delete(BILLING_MATRIX_COLLECTION, normalized_version_id, user_id=user.get("uid", "owner"))
+    return {
+        "message": "Versão futura removida com sucesso.",
+        "id": normalized_version_id,
+    }
+
+
+@router.post("/billing-matrix/seed-defaults")
+async def seed_billing_matrix_defaults(owner: bool = Depends(is_owner), user: Dict[str, Any] = Depends(get_current_user)):
+    _ensure_owner(owner)
+    now = datetime.utcnow()
+    target_effective_from = _tomorrow_brt_midnight_utc()
+
+    catalog_today = list_billing_catalog(as_of=now)
+    created: List[Dict[str, Any]] = []
+
+    for code, plan in catalog_today.items():
+        normalized_code = normalize_plan_code(code)
+        versions = list_billing_matrix_versions(plan_code=normalized_code)
+        if any((_coerce_datetime(v.get("effective_from")) or datetime.min) >= target_effective_from for v in versions):
+            continue
+
+        doc_id = _build_billing_matrix_doc_id(normalized_code, target_effective_from)
+        doc_ref = firebase_service.db.collection(BILLING_MATRIX_COLLECTION).document(doc_id)
+        if doc_ref.get().exists:
+            continue
+
+        data = {
+            "id": doc_id,
+            "plan_code": normalized_code,
+            "effective_from": target_effective_from,
+            "plan_name": plan.get("plan_name") or normalized_code.upper(),
+            "subscription_amount": max(0.0, float(plan.get("subscription_amount") or plan.get("amount") or 0.0)),
+            "billing_cycle": str(plan.get("billing_cycle") or "monthly"),
+            "currency": str(plan.get("currency") or "BRL"),
+            "payment_mode": str(plan.get("payment_mode") or "mock"),
+            "payment_fee_included": bool(plan.get("payment_fee_included", False)),
+            "checkout_fee_percent": max(0.0, min(100.0, float(plan.get("checkout_fee_percent") or 0.0))),
+            "included_tokens_monthly": int(plan.get("included_tokens_monthly") or 0),
+            "token_overage_unit_price": float(plan.get("token_overage_unit_price") or 0.0),
+            "accountant_payout_fee_percent": max(0.0, min(100.0, float(plan.get("accountant_payout_fee_percent") or 0.0))),
+            "ai_feature_prices": plan.get("ai_feature_prices") or {},
+            "features_enabled": _normalize_features_enabled(plan.get("features_enabled") or []),
+            "feature_limits": _normalize_feature_limits(plan.get("feature_limits") or {}),
+            "note": plan.get("note"),
+            "created_by": user.get("uid", "owner"),
+            "updated_by": user.get("uid", "owner"),
+            "created_at": now,
+            "updated_at": now,
+        }
+
+        firebase_service.create(BILLING_MATRIX_COLLECTION, data, user_id=user.get("uid", "owner"))
+        created.append({"plan_code": normalized_code, "id": doc_id})
+
+    return {
+        "message": "Seed executado.",
+        "effective_from": target_effective_from.isoformat(),
+        "created": created,
+        "count": len(created),
+    }
+
+
+@router.get("/feature-grants")
+async def list_feature_grants(
+    user_id: Optional[str] = Query(default=None, max_length=200),
+    tenant_id: Optional[str] = Query(default=None, max_length=200),
+    feature_code: Optional[str] = Query(default=None, max_length=120),
+    active_only: bool = Query(default=False),
+    owner: bool = Depends(is_owner),
+):
+    _ensure_owner(owner)
+    query = firebase_service.db.collection(FEATURE_GRANTS_COLLECTION)
+    if user_id:
+        query = query.where("user_id", "==", user_id)
+    if tenant_id:
+        query = query.where("tenant_id", "==", tenant_id)
+    if feature_code:
+        query = query.where("feature_code", "==", feature_code)
+
+    now = datetime.utcnow()
+    items: List[Dict[str, Any]] = []
+    for doc in query.stream():
+        payload = _feature_grant_doc_to_payload(doc)
+        if active_only:
+            expires_at = _coerce_datetime(payload.get("expires_at"))
+            if expires_at and expires_at < now:
+                continue
+        items.append(payload)
+
+    items.sort(key=lambda item: item.get("expires_at") or "", reverse=False)
+    return {"items": items, "count": len(items)}
+
+
+@router.post("/feature-grants")
+async def create_feature_grant(
+    payload: FeatureGrantCreatePayload,
+    owner: bool = Depends(is_owner),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    _ensure_owner(owner)
+    now = datetime.utcnow()
+
+    expires_at = _coerce_datetime(payload.expires_at) if payload.expires_at else None
+    doc_ref = firebase_service.db.collection(FEATURE_GRANTS_COLLECTION).document()
+    data = {
+        "id": doc_ref.id,
+        "user_id": payload.user_id.strip(),
+        "tenant_id": payload.tenant_id.strip(),
+        "feature_code": payload.feature_code.strip(),
+        "grant_type": payload.grant_type,
+        "limit_value": payload.limit_value,
+        "expires_at": expires_at,
+        "granted_by": user.get("uid", "owner"),
+        "created_at": now,
+        "updated_at": now,
+    }
+    doc_ref.set(data, merge=True)
+    return {"message": "Grant criado.", "item": _feature_grant_doc_to_payload(doc_ref.get())}
+
+
+@router.put("/feature-grants/{grant_id}")
+async def update_feature_grant(
+    grant_id: str,
+    payload: FeatureGrantUpdatePayload,
+    owner: bool = Depends(is_owner),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    _ensure_owner(owner)
+    doc_ref = firebase_service.db.collection(FEATURE_GRANTS_COLLECTION).document(grant_id)
+    doc = doc_ref.get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail="Grant não encontrado.")
+
+    updates = payload.model_dump(exclude_unset=True)
+    patch: Dict[str, Any] = {}
+    if "grant_type" in updates and updates["grant_type"]:
+        patch["grant_type"] = updates["grant_type"]
+    if "limit_value" in updates:
+        patch["limit_value"] = updates.get("limit_value")
+    if "expires_at" in updates:
+        patch["expires_at"] = _coerce_datetime(updates.get("expires_at")) if updates.get("expires_at") else None
+
+    if not patch:
+        raise HTTPException(status_code=400, detail="Nenhuma alteração informada.")
+
+    patch["updated_at"] = datetime.utcnow()
+    patch["granted_by"] = user.get("uid", "owner")
+    doc_ref.set(patch, merge=True)
+    return {"message": "Grant atualizado.", "item": _feature_grant_doc_to_payload(doc_ref.get())}
+
+
+@router.delete("/feature-grants/{grant_id}")
+async def delete_feature_grant(
+    grant_id: str,
+    owner: bool = Depends(is_owner),
+):
+    _ensure_owner(owner)
+    doc_ref = firebase_service.db.collection(FEATURE_GRANTS_COLLECTION).document(grant_id)
+    doc = doc_ref.get()
+    if not doc.exists:
+        raise HTTPException(status_code=404, detail="Grant não encontrado.")
+    doc_ref.delete()
+    return {"message": "Grant removido.", "id": grant_id}
+
+
+@router.get("/feature-access/resolve")
+async def resolve_feature_access_admin(
+    user_id: str = Query(..., max_length=200),
+    tenant_id: str = Query(..., max_length=200),
+    feature_code: str = Query(..., max_length=120),
+    at: Optional[str] = Query(default=None, max_length=40),
+    owner: bool = Depends(is_owner),
+):
+    _ensure_owner(owner)
+    resolved_at = _coerce_datetime(at) or datetime.utcnow()
+    grant_result = resolve_feature_access(user_id=user_id, tenant_id=tenant_id, feature_code=feature_code, at=resolved_at)
+    if grant_result.get("source") != "grant":
+        plan = _resolve_plan_for_tenant(tenant_id, resolved_at)
+        allowed = feature_code in (plan.get("features_enabled") or [])
+        limit_value = (plan.get("feature_limits") or {}).get(feature_code)
+        if allowed or limit_value is not None:
+            grant_result = {
+                "allowed": allowed or limit_value is not None,
+                "limit_value": limit_value,
+                "source": "plan",
+            }
+        else:
+            grant_result = {"allowed": False, "limit_value": None, "source": "plan"}
+    return {
+        "as_of": resolved_at.isoformat(),
+        "feature_code": feature_code,
+        **grant_result,
+    }
+
+
+@router.get("/ai-tool-calls")
+async def list_ai_tool_calls(
+    tenant_id: Optional[str] = Query(default=None, max_length=120),
+    agent_name: Optional[str] = Query(default=None, max_length=120),
+    tool_name: Optional[str] = Query(default=None, max_length=120),
+    success: Optional[bool] = Query(default=None),
+    page_size: int = Query(default=50, ge=1, le=200),
+    cursor: Optional[str] = Query(default=None, max_length=1024),
+    owner: bool = Depends(is_owner),
+):
+    _ensure_owner(owner)
+
+    query = firebase_service.db.collection("ai_tool_calls")
+    normalized_agent = (agent_name or "").strip().lower()
+    normalized_tool = (tool_name or "").strip().lower()
+
+    if tenant_id:
+        query = query.where("tenant_id", "==", tenant_id)
+    if normalized_agent:
+        query = query.where("agent_name", "==", normalized_agent)
+    if normalized_tool:
+        query = query.where("tool_name", "==", normalized_tool)
+    if success is not None:
+        query = query.where("success", "==", bool(success))
+
+    query = query.order_by("timestamp", direction=firebase_firestore.Query.DESCENDING)
+    query = query.order_by("id", direction=firebase_firestore.Query.DESCENDING)
+
+    decoded_cursor = _decode_cursor(cursor)
+    if decoded_cursor:
+        cursor_ts = _coerce_datetime(decoded_cursor.get("ts"))
+        cursor_id = str(decoded_cursor.get("id") or "").strip()
+        if cursor_ts and cursor_id:
+            query = query.start_after({"timestamp": cursor_ts, "id": cursor_id})
+
+    docs = list(query.limit(page_size + 1).stream())
+    has_more = len(docs) > page_size
+    docs = docs[:page_size]
+
+    items: List[Dict[str, Any]] = []
+
+    for doc in docs:
+        data = doc.to_dict() or {}
+
+        items.append(
+            {
+                "id": data.get("id") or doc.id,
+                "tenant_id": data.get("tenant_id"),
+                "user_id": data.get("user_id"),
+                "agent_name": data.get("agent_name"),
+                "tool_name": data.get("tool_name"),
+                "tool_args_preview": data.get("tool_args_preview"),
+                "result_preview": data.get("result_preview"),
+                "duration_ms": data.get("duration_ms"),
+                "success": data.get("success"),
+                "error_message": data.get("error_message"),
+                "trace_id": data.get("trace_id"),
+                "metadata": _to_iso_deep(data.get("metadata")),
+                "timestamp": data.get("timestamp"),
+            }
+        )
+
+    next_cursor = _build_next_cursor(item=items[-1], timestamp_field="timestamp") if items and has_more else None
+
+    return {
+        "items": [
+            {
+                **item,
+                "timestamp": _to_iso(item.get("timestamp")),
+            }
+            for item in items
+        ],
+        "page_size": page_size,
+        "has_more": has_more,
+        "next_cursor": next_cursor,
+        "filters": {
+            "tenant_id": tenant_id,
+            "agent_name": agent_name,
+            "tool_name": tool_name,
+            "success": success,
+            "cursor": cursor,
+        },
+    }
+
+
+@router.get("/approvals")
+async def list_approval_tasks(
+    tenant_id: Optional[str] = Query(default=None, max_length=120),
+    requester_id: Optional[str] = Query(default=None, max_length=120),
+    status: Optional[str] = Query(default=None, max_length=20),
+    page_size: int = Query(default=50, ge=1, le=200),
+    cursor: Optional[str] = Query(default=None, max_length=1024),
+    owner: bool = Depends(is_owner),
+):
+    _ensure_owner(owner)
+
+    query = firebase_service.db.collection(approval_manager.COLLECTION)
+    normalized_status = (status or "").strip().lower()
+
+    if tenant_id:
+        query = query.where("tenant_id", "==", tenant_id)
+    if requester_id:
+        query = query.where("requester_id", "==", requester_id)
+    if normalized_status:
+        query = query.where("status", "==", normalized_status)
+
+    query = query.order_by("created_at", direction=firebase_firestore.Query.DESCENDING)
+    query = query.order_by("id", direction=firebase_firestore.Query.DESCENDING)
+
+    decoded_cursor = _decode_cursor(cursor)
+    if decoded_cursor:
+        cursor_ts = _coerce_datetime(decoded_cursor.get("ts"))
+        cursor_id = str(decoded_cursor.get("id") or "").strip()
+        if cursor_ts and cursor_id:
+            query = query.start_after({"created_at": cursor_ts, "id": cursor_id})
+
+    docs = list(query.limit(page_size + 1).stream())
+    has_more = len(docs) > page_size
+    docs = docs[:page_size]
+
+    items: List[Dict[str, Any]] = []
+    for doc in docs:
+        data = doc.to_dict() or {}
+
+        items.append(
+            {
+                "id": data.get("id") or doc.id,
+                "tenant_id": data.get("tenant_id"),
+                "requester_id": data.get("requester_id"),
+                "approval_type": data.get("approval_type"),
+                "status": data.get("status"),
+                "source_agent": data.get("source_agent"),
+                "context_type": data.get("context_type"),
+                "context_id": data.get("context_id"),
+                "payload": _to_iso_deep(data.get("payload") or {}),
+                "reason": data.get("reason"),
+                "decision_by": data.get("decision_by"),
+                "decision_note": data.get("decision_note"),
+                "decided_at": _to_iso(data.get("decided_at")),
+                "expires_at": _to_iso(data.get("expires_at")),
+                "created_at": data.get("created_at"),
+                "updated_at": _to_iso(data.get("updated_at")),
+            }
+        )
+
+    next_cursor = _build_next_cursor(item=items[-1], timestamp_field="created_at") if items and has_more else None
+
+    return {
+        "items": [
+            {
+                **item,
+                "created_at": _to_iso(item.get("created_at")),
+            }
+            for item in items
+        ],
+        "page_size": page_size,
+        "has_more": has_more,
+        "next_cursor": next_cursor,
+        "filters": {
+            "tenant_id": tenant_id,
+            "requester_id": requester_id,
+            "status": status,
+            "cursor": cursor,
+        },
+    }
+
+
+@router.post("/approvals/{task_id}/decision")
+async def decide_approval_task(
+    task_id: str,
+    payload: HLApprovalDecisionPayload,
+    owner: bool = Depends(is_owner),
+    user: Dict[str, Any] = Depends(get_current_user),
+):
+    _ensure_owner(owner)
+
+    decision_by = str(user.get("uid") or "owner")
+    task = approval_manager.decide_task(
+        task_id=task_id,
+        decision=payload.decision,
+        decision_by=decision_by,
+        decision_note=payload.decision_note,
+    )
+    if not task:
+        raise HTTPException(status_code=404, detail="Tarefa de aprovação não encontrada.")
+
+    return {
+        "message": "Decisão registrada com sucesso.",
+        "task": _to_iso_deep(task.model_dump()),
+    }
+
+
+@router.post("/approvals/expire-pending")
+async def expire_pending_approvals(
+    owner: bool = Depends(is_owner),
+):
+    _ensure_owner(owner)
+    expired = approval_manager.expire_pending_tasks()
+    return {
+        "message": "Rotina de expiração executada.",
+        "expired": int(expired),
+    }
+
+
 @router.get("/ai-prompts/{prompt_id}")
 async def get_ai_prompt(prompt_id: str, owner: bool = Depends(is_owner)):
     _ensure_owner(owner)
@@ -1856,7 +3226,7 @@ async def brainstorm_onboarding_faq(
     model_id = (payload.model_id or os.getenv("ONBOARDING_FAQ_BRAINSTORM_MODEL_ID", "deepseek-chat")).strip()
 
     try:
-        provider, model = _build_model(model_id)
+        provider, model = create_ai_model(model_id=model_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -1884,7 +3254,11 @@ async def brainstorm_onboarding_faq(
             instructions=[instructions],
             markdown=False,
         )
-        response = await asyncio.to_thread(agent.run, prompt)
+        response = await run_sync_with_deadline(
+            operation="Admin.onboarding_faq_brainstorm",
+            fn=agent.run,
+            args=(prompt,),
+        )
         raw_output = str(getattr(response, "content", "") or "").strip()
         suggestions = _extract_json_array(raw_output)[:count]
         if not suggestions:

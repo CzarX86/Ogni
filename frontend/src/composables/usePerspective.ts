@@ -2,7 +2,7 @@ import { ref, computed, watch, effectScope, type Ref } from 'vue'
 import { useAuth } from './useAuth'
 import { useUIPreferences } from './useUIPreferences'
 import { api } from '../services/api'
-import { APP_STORAGE_KEYS, getSessionValue, setSessionValue } from '@/services/clientStorage'
+import { APP_STORAGE_KEYS, getSessionValue, migrateLocalToSession, setSessionValue } from '@/services/clientStorage'
 
 export type Perspective = 'owner' | 'psychologist' | 'patient' | 'accountant'
 
@@ -18,23 +18,33 @@ const isPerspective = (value: unknown): value is Perspective => {
 }
 
 const readSessionPerspective = (): Perspective | null => {
-  const raw = getSessionValue(APP_STORAGE_KEYS.userPerspective)
+  const raw = getSessionValue(APP_STORAGE_KEYS.userPerspective) || migrateLocalToSession(APP_STORAGE_KEYS.userPerspective)
   return isPerspective(raw) ? raw : null
 }
 
 const writeSessionPerspective = (perspective: Perspective) => {
   setSessionValue(APP_STORAGE_KEYS.userPerspective, perspective)
+  if (typeof window !== 'undefined') {
+    // Backup copy to survive rare browser/sessionStorage resets on refresh.
+    window.localStorage.setItem(APP_STORAGE_KEYS.userPerspective, perspective)
+  }
 }
 
-const currentPerspective = ref<Perspective>(readSessionPerspective() || 'psychologist')
-const verifiedIsOwner = ref(false)
-const verifiedIsAccountant = ref(false)
+const bootSessionPerspective = readSessionPerspective()
+const currentPerspective = ref<Perspective>(bootSessionPerspective || 'psychologist')
+const verifiedIsOwner = ref(bootSessionPerspective === 'owner' || bootSessionPerspective === 'patient')
+const verifiedIsAccountant = ref(bootSessionPerspective === 'accountant')
 const permissionsReady = ref(false)
 const hasManualPerspectiveSelection = ref(false)
 
 let perspectiveRuntimeInitialized = false
 let permissionsRequestSeq = 0
 const runtimeScope = effectScope(true)
+
+const getErrorStatusCode = (error: unknown): number | null => {
+  const status = Number((error as any)?.response?.status)
+  return Number.isFinite(status) ? status : null
+}
 
 const normalizePerspectiveForUser = (candidate: Perspective): Perspective => {
   if (verifiedIsOwner.value) return candidate
@@ -65,6 +75,16 @@ const initPerspectiveRuntime = ({
     watch(
       () => preferredPerspective.value,
       (nextPreference) => {
+        const storedPerspective = readSessionPerspective()
+        // Session perspective is the active view for the current tab and should
+        // not be overridden by backend/default preferences during bootstrap.
+        if (
+          storedPerspective &&
+          !hasManualPerspectiveSelection.value &&
+          storedPerspective !== nextPreference
+        ) {
+          return
+        }
         syncPerspectiveFromPreference(nextPreference)
       },
       { immediate: true },
@@ -127,13 +147,22 @@ const initPerspectiveRuntime = ({
           } catch (error) {
             if (requestId !== permissionsRequestSeq) return
             console.error('Failed to verify owner status:', error)
-            verifiedIsOwner.value = false
-            verifiedIsAccountant.value = false
-            permissionsReady.value = true
-            currentPerspective.value = 'psychologist'
-            writeSessionPerspective('psychologist')
-            if (preferredPerspective.value !== 'psychologist') {
-              preferredPerspective.value = 'psychologist'
+            const statusCode = getErrorStatusCode(error)
+            const isAuthDenied = statusCode === 401 || statusCode === 403
+            if (isAuthDenied) {
+              verifiedIsOwner.value = false
+              verifiedIsAccountant.value = false
+              permissionsReady.value = true
+              currentPerspective.value = 'psychologist'
+              writeSessionPerspective('psychologist')
+              if (preferredPerspective.value !== 'psychologist') {
+                preferredPerspective.value = 'psychologist'
+              }
+            } else {
+              // Preserve current perspective on transient failures (network, timeout, etc).
+              permissionsReady.value = false
+              verifiedIsOwner.value = currentPerspective.value === 'owner' || currentPerspective.value === 'patient'
+              verifiedIsAccountant.value = currentPerspective.value === 'accountant'
             }
           }
           return

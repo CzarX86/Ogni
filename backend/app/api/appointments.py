@@ -1,6 +1,8 @@
 from fastapi import APIRouter, HTTPException, Depends
 from app.services.firebase import firebase_service
 from app.services.auth import get_psychologist_id
+from app.services.billing_catalog import apply_plan_defaults
+from app.services.mock_payments import MockParty, create_mock_payment_transaction
 from typing import List, Optional
 from datetime import datetime, timezone, timedelta
 
@@ -285,6 +287,52 @@ async def update_appointment_status(
                 amount = appointment.amount
                 if amount <= 0:
                     amount = patient.value_per_session
+
+                raw_psychologist_doc = firebase_service.db.collection("psychologists").document(psychologist_id).get()
+                raw_psychologist = raw_psychologist_doc.to_dict() if raw_psychologist_doc.exists else {}
+                psychologist_name = str(raw_psychologist.get("name") or "Psicólogo").strip() or "Psicólogo"
+                subscription = raw_psychologist.get("subscription") if isinstance(raw_psychologist.get("subscription"), dict) else {}
+                effective_subscription = apply_plan_defaults(subscription)
+                fee_included = bool(effective_subscription.get("payment_fee_included"))
+                raw_fee_percent = effective_subscription.get("checkout_fee_percent")
+                try:
+                    parsed_fee_percent = float(raw_fee_percent) if raw_fee_percent is not None else 2.99
+                except Exception:
+                    parsed_fee_percent = 2.99
+                fee_percent = 0.0 if fee_included else max(0.0, min(parsed_fee_percent, 100.0))
+
+                payment_transaction = create_mock_payment_transaction(
+                    psychologist_id=psychologist_id,
+                    flow_type="patient_session_payment",
+                    amount=amount,
+                    currency="BRL",
+                    payer=MockParty(
+                        entity_type="patient",
+                        entity_id=appointment.patient_id,
+                        display_name=patient.name or "Paciente",
+                    ),
+                    payee=MockParty(
+                        entity_type="psychologist",
+                        entity_id=psychologist_id,
+                        display_name=psychologist_name,
+                    ),
+                    description=f"Pagamento de sessão ({appointment.id}) em modo de teste",
+                    fee_percent=fee_percent,
+                    metadata={
+                        "appointment_id": appointment.id,
+                        "patient_id": appointment.patient_id,
+                        "payment_flow": "patient_to_platform_to_psychologist",
+                        "plan_code": effective_subscription.get("platform_plan_code"),
+                        "test_mode": True,
+                    },
+                    reference_key=f"appointment:{appointment.id}",
+                    force_status="succeeded",
+                )
+
+                security = payment_transaction.get("security") if isinstance(payment_transaction.get("security"), dict) else {}
+                confirmation_hash = str(security.get("chain_hash") or "").strip() or None
+                signature = str(security.get("signature") or "").strip() or None
+                confirmed_at = security.get("confirmed_at")
                 
                 financial_record = FinancialRecord(
                     psychologist_id=psychologist_id,
@@ -293,7 +341,15 @@ async def update_appointment_status(
                     amount=amount,
                     description=record_desc,
                     date=datetime.now(timezone.utc),
-                    type=FinancialRecordType.REVENUE
+                    type=FinancialRecordType.REVENUE,
+                    payment_transaction_id=payment_transaction.get("id"),
+                    payment_flow_type=payment_transaction.get("flow_type"),
+                    payment_mode=payment_transaction.get("mode"),
+                    payment_status=payment_transaction.get("status"),
+                    payment_confirmed_at=confirmed_at,
+                    payment_confirmation_hash=confirmation_hash,
+                    payment_signature=signature,
+                    payment_integrity_ok=True if confirmation_hash and signature else None,
                 )
                 firebase_service.create("financial_records", financial_record, user_id=psychologist_id)
     

@@ -3,8 +3,10 @@ from fastapi.middleware.cors import CORSMiddleware
 import logging
 import json
 import time
+import os
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
 from app.api.usage import router as usage_router
 from app.api.patients import router as patient_router
@@ -22,6 +24,7 @@ from app.api.auth_public import router as auth_public_router
 from app.api.accountants_public import router as accountants_public_router
 
 from app.services.health_check import get_health_check_service
+from app.services.whatsapp_dispatcher import whatsapp_dispatcher
 
 app = FastAPI(title="RorschApp API", version="0.1.0", redirect_slashes=False)
 
@@ -32,6 +35,16 @@ scheduler = AsyncIOScheduler()
 logger = logging.getLogger("psicosecretary")
 if not logger.handlers:
     logging.basicConfig(level=logging.INFO)
+
+
+async def process_whatsapp_retry_queue_job():
+    try:
+        limit = max(1, int(os.getenv("WHATSAPP_OUTBOX_RETRY_BATCH_SIZE", "30")))
+        summary = await whatsapp_dispatcher.process_retry_queue(limit=limit)
+        if summary.get("processed", 0) > 0 or summary.get("dead_letter", 0) > 0:
+            logger.info(json.dumps({"job": "whatsapp_retry_queue", **summary}))
+    except Exception as exc:
+        logger.error(f"Failed to process WhatsApp retry queue: {exc}")
 
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
@@ -46,17 +59,37 @@ async def log_requests(request: Request, call_next):
     }))
     return response
 
-# CORS Configuration
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
+def _cors_allow_origins() -> list[str]:
+    defaults = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
         "http://localhost:8000",
         "http://localhost:4173",
         "https://gestio-digital.web.app",
         "https://gestio-digital.firebaseapp.com",
-    ],
+        # Production frontends used in docs/envs
+        "https://psicosecretary.web.app",
+        "https://psicosecretary.firebaseapp.com",
+    ]
+
+    extra_raw = str(os.getenv("CORS_ALLOW_ORIGINS", "")).strip()
+    extras = []
+    if extra_raw:
+        for part in extra_raw.split(","):
+            value = part.strip()
+            if value:
+                extras.append(value)
+
+    merged: list[str] = []
+    for origin in [*defaults, *extras]:
+        if origin not in merged:
+            merged.append(origin)
+    return merged
+
+# CORS Configuration
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_allow_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -80,7 +113,10 @@ app.include_router(auth_public_router)
 app.include_router(accountants_public_router)
 
 
-# Configurar health check a cada 8 horas (somente quando habilitado)
+# Configurar jobs periódicos
+jobs_registered = False
+
+# Health check a cada 8 horas (somente quando habilitado)
 health_service = get_health_check_service()
 if health_service and health_service.is_enabled():
     scheduler.add_job(
@@ -89,10 +125,32 @@ if health_service and health_service.is_enabled():
         id="health_check",
         name="Evolution API Health Check"
     )
-    scheduler.start()
+    jobs_registered = True
     logger.info("Evolution health-check scheduler enabled.")
 else:
     logger.info("Evolution health-check scheduler disabled (missing EVOLUTION_API_URL or EVOLUTION_API_KEY).")
+
+retry_scheduler_enabled = os.getenv("WHATSAPP_OUTBOX_RETRY_SCHEDULER_ENABLED", "1") != "0"
+if retry_scheduler_enabled:
+    retry_interval_minutes = max(1, int(os.getenv("WHATSAPP_OUTBOX_RETRY_INTERVAL_MINUTES", "1")))
+    scheduler.add_job(
+        process_whatsapp_retry_queue_job,
+        IntervalTrigger(minutes=retry_interval_minutes),
+        id="whatsapp_retry_queue",
+        name="WhatsApp Retry Queue Processor",
+    )
+    jobs_registered = True
+    logger.info(
+        f"WhatsApp retry scheduler enabled (interval: {retry_interval_minutes} minute(s))."
+    )
+else:
+    logger.info("WhatsApp retry scheduler disabled by config.")
+
+if jobs_registered:
+    scheduler.start()
+    logger.info("Background scheduler started.")
+else:
+    logger.info("Background scheduler disabled (no jobs registered).")
 
 
 @app.get("/")
@@ -131,7 +189,6 @@ async def get_system_health():
 
 if __name__ == "__main__":
     import uvicorn
-    import os
     port = int(os.environ.get("PORT", 8000))
     # Note: reload=True only works if passed as a string "app.main:app"
     # For now, we'll suggest the user use uvicorn --reload if they want automatic restarts

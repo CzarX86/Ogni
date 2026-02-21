@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
+import { toast } from '@/components/ui/sonner'
 import { Sparkles, CalendarRange, Filter, Eye, EyeOff } from 'lucide-vue-next'
 
 const items = ref<any[]>([])
@@ -48,6 +49,12 @@ const fetchStatement = async () => {
     items.value = response.items || []
   } catch (error) {
     console.error('Failed to fetch usage statement:', error)
+    const message = String((error as any)?.message || '')
+    if (message.includes('Invalid API response format')) {
+      toast.error('Falha ao conectar no backend. Verifique VITE_API_URL (prod) ou rewrites do Hosting para /usage/*.')
+    } else {
+      toast.error(message || 'Falha ao carregar extrato de IA.')
+    }
   } finally {
     isLoading.value = false
   }
@@ -64,15 +71,15 @@ onMounted(fetchStatement)
 </script>
 
 <template>
-  <div class="flex flex-col gap-6 w-full max-w-5xl mx-auto pb-16">
+  <div class="app-page">
     <header class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
       <div class="flex items-center gap-3">
         <div class="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center shadow-lg">
           <Sparkles class="w-6 h-6" />
         </div>
         <div>
-          <h2 class="text-3xl font-bold text-slate-800 tracking-tight">Extrato de IA</h2>
-          <p class="text-slate-500 text-sm">Transparência do consumo e valor entregue pela automação</p>
+          <h2 class="app-title">Extrato de IA</h2>
+          <p class="app-subtitle mt-0">Transparência do consumo e valor entregue pela automação</p>
         </div>
       </div>
       <div class="flex items-center gap-3">
@@ -83,7 +90,7 @@ onMounted(fetchStatement)
       </div>
     </header>
 
-    <Card class="rounded-[2rem] border-none shadow-none neu-card bg-paper">
+    <Card class="app-card">
       <CardHeader class="pb-4">
         <CardTitle class="text-xl font-bold text-slate-800">Filtros</CardTitle>
         <CardDescription>Refine por período e tipo de chamada</CardDescription>
@@ -121,7 +128,7 @@ onMounted(fetchStatement)
         Nenhuma chamada encontrada para os filtros atuais.
       </div>
 
-      <Card v-for="item in items" :key="item.id" class="rounded-[2rem] border-none shadow-none neu-card bg-white/60">
+      <Card v-for="item in items" :key="item.id" class="app-card bg-white/60">
         <CardContent class="p-6 space-y-4">
           <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
             <div>

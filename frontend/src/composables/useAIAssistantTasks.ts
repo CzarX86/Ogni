@@ -333,8 +333,8 @@ const registerTaskRequest = (taskId: string, controller: AbortController) => {
     clearTaskRequest(taskId)
     updateTask(taskId, {
       status: 'failed',
-      latestUpdate: 'Ação interrompida por tempo limite.',
-      summary: 'A requisição excedeu o tempo limite e foi interrompida automaticamente.',
+      latestUpdate: 'Nao foi possivel executar a tarefa dentro do prazo.',
+      summary: 'A execucao atingiu o deadline configurado e foi interrompida automaticamente.',
     })
   }, TASK_REQUEST_TIMEOUT_MS)
   inFlightTimeouts.set(taskId, timeout)

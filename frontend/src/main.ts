@@ -8,4 +8,8 @@ setupPwaAutoUpdate()
 
 const app = createApp(App)
 app.use(router)
-app.mount('#app')
+
+// Wait for initial route resolution to avoid layout flashes on refresh.
+router.isReady().then(() => {
+  app.mount('#app')
+})

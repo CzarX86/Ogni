@@ -33,12 +33,13 @@ import { toast } from '@/components/ui/sonner'
 import { resolveAvatarUrl, avatarInitials, imageFileToAvatarDataUrl } from '@/lib/avatar'
 
 
-const { preferences, setOrbStyle, setOrbPosition, setDensity } = useUIPreferences()
+const { preferences, setOrbStyle, setOrbPosition, setDensity, savePreferencesNow } = useUIPreferences()
 
 // Active tab state
-const activeCategory = ref('atendimento')
+const activeCategory = ref('perfil')
 
 const categories = [
+  { id: 'perfil', name: 'Perfil', icon: User, description: 'Identificação Profissional' },
   { id: 'atendimento', name: 'Atendimento', icon: Calendar, description: 'Horários e Disponibilidade' },
   { id: 'interface', name: 'Aparência', icon: Palette, description: 'Efeitos e Interface' },
   { id: 'ia', name: 'IA & Motor', icon: Bot, description: 'Modelos e Inteligência' },
@@ -136,9 +137,10 @@ const handleSave = async () => {
     isSaving.value = true
     await Promise.all([
       api.post('/psychologists/settings', settings.value),
+      savePreferencesNow(),
       api.post('/psychologists/profile', {
         name: profile.value.name,
-        phone: profile.value.phone,
+        phone: profile.value.phone?.trim(),
         crp: profile.value.crp,
         bio: profile.value.bio,
       }),
@@ -146,6 +148,11 @@ const handleSave = async () => {
     toast.success('Configurações salvas com sucesso!')
   } catch (error) {
     console.error('Failed to save settings:', error)
+    const message =
+      (error as any)?.response?.data?.detail ||
+      (error as any)?.message ||
+      'Não foi possível salvar suas configurações agora. Tente novamente.'
+    toast.error(message)
   } finally {
     isSaving.value = false
   }
@@ -159,18 +166,31 @@ const removeSection = (index: number) => {
   settings.value.base_contract.splice(index, 1)
 }
 
+const CHAT_DRAFT_TIMEOUT_MS = 95_000
+
 const generateDraft = async () => {
   try {
     isDrafting.value = true
-    const response: any = await api.post('/chat/', { 
-      message: "Gere um modelo de contrato terapêutico básico dividido em seções. Foco em honorários, faltas e sigilo." 
-    })
+    const controller = new AbortController()
+    const timeoutId = window.setTimeout(() => controller.abort('Chat request timeout'), CHAT_DRAFT_TIMEOUT_MS)
+    let response: any
+    try {
+      response = await api.post('/chat/', { 
+        message: "Gere um modelo de contrato terapêutico básico dividido em seções. Foco em honorários, faltas e sigilo." 
+      }, {
+        signal: controller.signal,
+      })
+    } finally {
+      window.clearTimeout(timeoutId)
+    }
     settings.value.base_contract.push({ 
       title: 'Sugestão da IA', 
       content: response.response 
     })
   } catch (error) {
     console.error('Failed to draft contract:', error)
+    const detail = (error as any)?.response?.data?.detail || (error as any)?.message
+    toast.error(typeof detail === 'string' && detail.trim().length > 0 ? detail : 'Não foi possível gerar o rascunho no prazo.')
   } finally {
     isDrafting.value = false
   }
@@ -240,7 +260,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-6 w-full max-w-7xl mx-auto pb-12">
+  <div class="app-page-wide">
     <!-- Header -->
     <header class="animate-fade-in-up flex flex-col md:flex-row justify-between items-start md:items-end gap-4 px-4 md:px-0">
       <div>
@@ -248,9 +268,9 @@ onMounted(async () => {
           <div class="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center">
             <SettingsIcon class="w-5 h-5" />
           </div>
-          <h2 class="text-3xl font-bold text-slate-800 tracking-tight">Painel de Controle</h2>
+          <h2 class="app-title">Painel de Controle</h2>
         </div>
-        <p class="text-slate-500 text-sm ml-10">Configure o comportamento e a estética do RorschApp.</p>
+        <p class="app-subtitle ml-10">Configure o comportamento e a estética do RorschApp.</p>
       </div>
       <Button @click="handleSave" :disabled="isSaving" variant="neu" class="rounded-2xl px-8 bg-slate-900 text-white h-12 shadow-lg hover:shadow-xl hover:-translate-y-0.5 active:scale-95 transition-all duration-300 w-full md:w-auto">
         <Save v-if="!isSaving" class="w-4 h-4 mr-2" />
@@ -294,75 +314,78 @@ onMounted(async () => {
 
       <!-- Content Area -->
       <main class="flex-1 w-full min-h-[500px] animate-fade-in-up delay-100">
-        <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden mb-6">
-          <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-50/30">
-            <div class="flex items-center gap-4">
-              <div class="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center">
-                <User class="w-6 h-6" />
-              </div>
-              <div>
-                <CardTitle class="text-xl font-bold text-slate-800">Perfil do Psicólogo</CardTitle>
-                <CardDescription class="text-slate-500">Defina sua identificação e imagem de perfil.</CardDescription>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent class="p-8">
-            <div class="flex flex-col lg:flex-row gap-8">
+        <!-- PERFIL -->
+        <div v-if="activeCategory === 'perfil'">
+          <Card class="app-card-soft mb-6">
+            <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-50/30">
               <div class="flex items-center gap-4">
-                <Avatar class="w-20 h-20 rounded-[1.5rem] shadow-md">
-                  <AvatarImage :src="profileAvatar" />
-                  <AvatarFallback class="bg-slate-900 text-white text-xl font-bold">{{ profileInitials }}</AvatarFallback>
-                </Avatar>
+                <div class="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center">
+                  <User class="w-6 h-6" />
+                </div>
                 <div>
-                  <p class="text-sm font-bold text-slate-800">{{ profile.name || 'Seu perfil' }}</p>
-                  <p class="text-[11px] text-slate-500">Origem do avatar: {{ profile.avatar_source || 'none' }}</p>
+                  <CardTitle class="text-xl font-bold text-slate-800">Perfil do Psicólogo</CardTitle>
+                  <CardDescription class="text-slate-500">Defina sua identificação e imagem de perfil.</CardDescription>
                 </div>
               </div>
-              <div class="flex flex-wrap gap-2 lg:ml-auto">
-                <input ref="avatarInput" type="file" accept="image/*" class="hidden" @change="onAvatarSelected" />
-                <Button type="button" variant="outline" class="rounded-full" :disabled="isUploadingAvatar" @click="openAvatarPicker">
-                  {{ isUploadingAvatar ? 'Enviando...' : 'Enviar Foto Manual' }}
-                </Button>
-                <Button type="button" variant="outline" class="rounded-full" :disabled="isRefreshingAvatar" @click="refreshAutomaticAvatar">
-                  {{ isRefreshingAvatar ? 'Atualizando...' : 'Reprocessar Automático' }}
-                </Button>
-                <Button
-                  v-if="profile.avatar_custom_url"
-                  type="button"
-                  variant="outline"
-                  class="rounded-full text-rose-600 border-rose-200 hover:bg-rose-50"
-                  :disabled="isRefreshingAvatar"
-                  @click="clearManualAvatar"
-                >
-                  Remover Manual
-                </Button>
+            </CardHeader>
+            <CardContent class="p-8">
+              <div class="flex flex-col lg:flex-row gap-8">
+                <div class="flex items-center gap-4">
+                  <Avatar class="w-20 h-20 rounded-[1.5rem] shadow-md">
+                    <AvatarImage :src="profileAvatar" />
+                    <AvatarFallback class="bg-slate-900 text-white text-xl font-bold">{{ profileInitials }}</AvatarFallback>
+                  </Avatar>
+                  <div>
+                    <p class="text-sm font-bold text-slate-800">{{ profile.name || 'Seu perfil' }}</p>
+                    <p class="text-[11px] text-slate-500">Origem do avatar: {{ profile.avatar_source || 'none' }}</p>
+                  </div>
+                </div>
+                <div class="flex flex-wrap gap-2 lg:ml-auto">
+                  <input ref="avatarInput" type="file" accept="image/*" class="hidden" @change="onAvatarSelected" />
+                  <Button type="button" variant="outline" class="rounded-full" :disabled="isUploadingAvatar" @click="openAvatarPicker">
+                    {{ isUploadingAvatar ? 'Enviando...' : 'Enviar Foto Manual' }}
+                  </Button>
+                  <Button type="button" variant="outline" class="rounded-full" :disabled="isRefreshingAvatar" @click="refreshAutomaticAvatar">
+                    {{ isRefreshingAvatar ? 'Atualizando...' : 'Reprocessar Automático' }}
+                  </Button>
+                  <Button
+                    v-if="profile.avatar_custom_url"
+                    type="button"
+                    variant="outline"
+                    class="rounded-full text-rose-600 border-rose-200 hover:bg-rose-50"
+                    :disabled="isRefreshingAvatar"
+                    @click="clearManualAvatar"
+                  >
+                    Remover Manual
+                  </Button>
+                </div>
               </div>
-            </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-8">
-              <div class="grid gap-2">
-                <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Nome Completo</Label>
-                <Input v-model="profile.name" class="rounded-2xl bg-white/60 border border-slate-100 h-12 shadow-sm" />
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-8">
+                <div class="grid gap-2">
+                  <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Nome Completo</Label>
+                  <Input v-model="profile.name" class="rounded-2xl bg-white/60 border border-slate-100 h-12 shadow-sm" />
+                </div>
+                <div class="grid gap-2">
+                  <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">WhatsApp</Label>
+                  <Input v-model="profile.phone" placeholder="(11) 99999-9999" class="rounded-2xl bg-white/60 border border-slate-100 h-12 shadow-sm" />
+                </div>
+                <div class="grid gap-2">
+                  <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">CRP</Label>
+                  <Input v-model="profile.crp" class="rounded-2xl bg-white/60 border border-slate-100 h-12 shadow-sm" />
+                </div>
+                <div class="grid gap-2 md:col-span-2">
+                  <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Bio</Label>
+                  <Textarea v-model="profile.bio" class="rounded-2xl bg-white/60 border border-slate-100 min-h-[80px] shadow-sm" />
+                </div>
               </div>
-              <div class="grid gap-2">
-                <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">WhatsApp</Label>
-                <Input v-model="profile.phone" placeholder="(11) 99999-9999" class="rounded-2xl bg-white/60 border border-slate-100 h-12 shadow-sm" />
-              </div>
-              <div class="grid gap-2">
-                <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">CRP</Label>
-                <Input v-model="profile.crp" class="rounded-2xl bg-white/60 border border-slate-100 h-12 shadow-sm" />
-              </div>
-              <div class="grid gap-2 md:col-span-2">
-                <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Bio</Label>
-                <Textarea v-model="profile.bio" class="rounded-2xl bg-white/60 border border-slate-100 min-h-[80px] shadow-sm" />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+            </CardContent>
+          </Card>
+        </div>
         
         <!-- ATENDIMENTO -->
         <div v-if="activeCategory === 'atendimento'" class="space-y-6">
-          <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden flex flex-col hover:shadow-md transition-all duration-500">
+          <Card class="app-card-soft flex flex-col hover:shadow-md transition-all duration-500">
             <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-50/30">
               <div class="flex items-center gap-4">
                 <div class="w-12 h-12 rounded-2xl bg-orange-100 text-orange-600 flex items-center justify-center">
@@ -388,7 +411,7 @@ onMounted(async () => {
             </CardContent>
           </Card>
 
-          <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden flex flex-col hover:shadow-md transition-all duration-500">
+          <Card class="app-card-soft flex flex-col hover:shadow-md transition-all duration-500">
             <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-50/30">
               <div class="flex items-center gap-4">
                 <div class="w-12 h-12 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center">
@@ -421,7 +444,7 @@ onMounted(async () => {
 
         <!-- INTERFACE -->
         <div v-if="activeCategory === 'interface'" class="grid grid-cols-1 gap-6">
-          <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden flex flex-col hover:shadow-md transition-all duration-500">
+          <Card class="app-card-soft flex flex-col hover:shadow-md transition-all duration-500">
             <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-100/30">
               <div class="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center mb-4 shadow-lg shadow-slate-900/20">
                 <Bot class="w-6 h-6" />
@@ -478,7 +501,7 @@ onMounted(async () => {
 
         <!-- IA -->
         <div v-if="activeCategory === 'ia'">
-          <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden flex flex-col hover:shadow-md transition-all duration-500 max-w-2xl">
+          <Card class="app-card-soft flex flex-col hover:shadow-md transition-all duration-500 max-w-2xl">
             <CardHeader class="border-b border-slate-200/20 pb-8 bg-slate-50/30">
               <div class="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center mb-6">
                 <Wand2 class="w-8 h-8" />
@@ -539,7 +562,7 @@ onMounted(async () => {
 
           <div class="grid grid-cols-1 gap-6">
             <div v-for="(section, idx) in settings.base_contract" :key="idx" class="group relative animate-fade-in-up" :style="{ animationDelay: `${idx * 50}ms` }">
-               <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden hover:shadow-md transition-all duration-300">
+               <Card class="app-card-soft hover:shadow-md transition-all duration-300">
                  <CardHeader class="pb-2 flex flex-row items-center justify-between">
                     <Input v-model="section.title" class="bg-transparent border-none p-0 h-auto font-bold text-lg text-slate-800 focus-visible:ring-0 w-full" placeholder="Título da Seção..." />
                     <Button variant="ghost" size="icon" class="h-10 w-10 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-full shrink-0" @click="removeSection(idx)">

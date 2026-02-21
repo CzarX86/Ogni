@@ -1,11 +1,11 @@
 from typing import Optional, Dict
 import os
 from agno.agent import Agent
-from agno.models.openai import OpenAIChat
-from agno.models.deepseek import DeepSeek
+from app.services.ai_model_factory import create_ai_model
 from app.services.usage_tracker import usage_tracker
 from app.services.agent_manager import get_agent_manager
 from app.services.prompt_registry import get_prompt_lines, render_prompt_template
+from app.services.ai_execution import run_sync_with_deadline
 
 class BioGeneratorService:
     """
@@ -17,20 +17,8 @@ class BioGeneratorService:
         self.agent_manager = get_agent_manager(tenant_id)
         self.prompt_version = os.getenv("BIO_PROMPT_VERSION", "bio-v1")
         
-        # Configuration
-        if model_id:
-            self.provider = "deepseek" if "deepseek" in model_id.lower() else "openai"
-        else:
-            self.provider = os.getenv("AI_PROVIDER", "openai").lower()
-            
-        if self.provider == "deepseek":
-            model_id = model_id or os.getenv("AI_MODEL_ID", "deepseek-chat")
-            api_key = os.getenv("DEEPSEEK_API_KEY")
-            model = DeepSeek(id=model_id, api_key=api_key)
-        else:
-            model_id = model_id or os.getenv("AI_MODEL_ID", "gpt-4o-mini")
-            api_key = os.getenv("OPENAI_API_KEY")
-            model = OpenAIChat(id=model_id, api_key=api_key)
+        # Create AI model using factory
+        self.provider, model = create_ai_model(model_id=model_id)
 
         instructions = get_prompt_lines("bio.instructions")
 
@@ -71,7 +59,11 @@ class BioGeneratorService:
         )
         
         with self.agent_manager.track("BioGenerator"):
-            response = self.agent.run(prompt)
+            response = await run_sync_with_deadline(
+                operation="BioGenerator.generate_bio",
+                fn=self.agent.run,
+                args=(prompt,),
+            )
         
         # Logging usage
         input_tokens, output_tokens = usage_tracker.extract_token_usage(response=response)

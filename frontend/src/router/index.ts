@@ -23,9 +23,16 @@ const Docs = () => import('../views/Docs.vue')
 const Onboarding = () => import('../views/Onboarding.vue')
 const PatientInvitation = () => import('../views/PatientInvitation.vue')
 const PatientStatement = () => import('../views/PatientStatement.vue')
+const PatientAgenda = () => import('../views/PatientAgenda.vue')
+const PatientContracts = () => import('../views/PatientContracts.vue')
 const UsageStatement = () => import('../views/UsageStatement.vue')
 const Login = () => import('../views/Login.vue')
 const CuratorDashboard = () => import('../views/CuratorDashboard.vue')
+const AdminDashboard = () => import('../views/AdminDashboard.vue')
+const AdminAIInsights = () => import('../views/AdminAIInsights.vue')
+const AdminBillingMatrix = () => import('../views/AdminBillingMatrix.vue')
+const AdminApprovalTasks = () => import('../views/AdminApprovalTasks.vue')
+const AdminAIToolLogs = () => import('../views/AdminAIToolLogs.vue')
 const AdminOrbStudio = () => import('../views/AdminOrbStudio.vue')
 const OrbTest = () => import('../views/OrbTest.vue')
 const NeumorphicBento = () => import('../views/NeumorphicBento.vue')
@@ -55,7 +62,134 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
+    path: '/admin/overview',
+    name: 'AdminOverview',
+    component: AdminDashboard,
+    meta: {
+      requiresAuth: true,
+      inventory: {
+        title: 'Admin - Visão Geral',
+        description: 'Painel operacional da plataforma para owners.',
+        group: 'Superfícies administrativas',
+        access: 'owner',
+      },
+    },
+  },
+  {
+    path: '/admin/operations',
+    name: 'AdminOperations',
+    component: AdminDashboard,
+    meta: {
+      requiresAuth: true,
+      inventory: {
+        title: 'Admin - Operação & Suporte',
+        description: 'Fila e ações operacionais com foco em suporte.',
+        group: 'Superfícies administrativas',
+        access: 'owner',
+      },
+    },
+  },
+  {
+    path: '/admin/integrations',
+    name: 'AdminIntegrations',
+    component: AdminDashboard,
+    meta: {
+      requiresAuth: true,
+      inventory: {
+        title: 'Admin - Integrações',
+        description: 'Status de integrações e conectividade da plataforma.',
+        group: 'Superfícies administrativas',
+        access: 'owner',
+      },
+    },
+  },
+  {
+    path: '/admin/accounting',
+    name: 'AdminAccounting',
+    component: AdminDashboard,
+    meta: {
+      requiresAuth: true,
+      inventory: {
+        title: 'Admin - Operação Contábil',
+        description: 'Vínculos e operação entre psicólogos e contadores.',
+        group: 'Superfícies administrativas',
+        access: 'owner',
+      },
+    },
+  },
+  {
+    path: '/admin/onboarding',
+    name: 'AdminOnboarding',
+    component: AdminDashboard,
+    meta: {
+      requiresAuth: true,
+      inventory: {
+        title: 'Admin - Onboarding',
+        description: 'Acompanhamento e conteúdo de onboarding.',
+        group: 'Superfícies administrativas',
+        access: 'owner',
+      },
+    },
+  },
+  {
+    path: '/admin/ai',
+    name: 'AdminAIInsights',
+    component: AdminAIInsights,
+    meta: {
+      requiresAuth: true,
+      inventory: {
+        title: 'Admin - Inteligência IA',
+        description: 'Indicadores de uso, custo e risco operacional da IA.',
+        group: 'Superfícies administrativas',
+        access: 'owner',
+      },
+    },
+  },
+  {
+    path: '/admin/billing-matrix',
+    name: 'AdminBillingMatrix',
+    component: AdminBillingMatrix,
+    meta: {
+      requiresAuth: true,
+      inventory: {
+        title: 'Admin - Matriz de Pacotes',
+        description: 'Versionamento de preços e pacotes por vigência com histórico auditável.',
+        group: 'Superfícies administrativas',
+        access: 'owner',
+      },
+    },
+  },
+  {
+    path: '/admin/approvals',
+    name: 'AdminApprovals',
+    component: AdminApprovalTasks,
+    meta: {
+      requiresAuth: true,
+      inventory: {
+        title: 'Admin - Aprovações HL',
+        description: 'Fila de aprovações humanas para ações sensíveis da IA.',
+        group: 'Superfícies administrativas',
+        access: 'owner',
+      },
+    },
+  },
+  {
+    path: '/admin/ai-logs',
+    name: 'AdminAIToolLogs',
+    component: AdminAIToolLogs,
+    meta: {
+      requiresAuth: true,
+      inventory: {
+        title: 'Admin - Logs de Tool Calling',
+        description: 'Observabilidade das ferramentas chamadas pelos agentes de IA.',
+        group: 'Superfícies administrativas',
+        access: 'owner',
+      },
+    },
+  },
+  {
     path: '/patients',
+    alias: ['/pacientes'],
     name: 'Patients',
     component: Patients,
     meta: { requiresAuth: true }
@@ -69,6 +203,7 @@ const routes = [
   },
   {
     path: '/finance',
+    alias: ['/financeiro'],
     name: 'Finance',
     component: Finance,
     meta: { requiresAuth: true }
@@ -87,6 +222,7 @@ const routes = [
   },
   {
     path: '/settings',
+    alias: ['/ajustes', '/configuracoes'],
     name: 'Settings',
     component: Settings,
     meta: { requiresAuth: true }
@@ -160,6 +296,18 @@ const routes = [
     component: PatientStatement,
     meta: { requiresAuth: true },
     props: true
+  },
+  {
+    path: '/patient/agenda',
+    name: 'PatientAgenda',
+    component: PatientAgenda,
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/patient/contracts',
+    name: 'PatientContracts',
+    component: PatientContracts,
+    meta: { requiresAuth: true }
   },
   {
     path: '/ai/extrato',
@@ -247,12 +395,18 @@ const routes = [
 const router = createRouter({
   history: createWebHistory(),
   routes,
-  scrollBehavior(_to, _from, savedPosition) {
+  scrollBehavior(to, from, savedPosition) {
     if (savedPosition) {
       return savedPosition
-    } else {
-      return { top: 0, behavior: 'smooth' }
     }
+    
+    // If we are navigating between admin tabs, don't force scroll-to-top
+    // This allows the AdminDashboard component to handle its own internal scrolling
+    if (to.path.startsWith('/admin/') && from.path.startsWith('/admin/')) {
+      return false
+    }
+
+    return { top: 0, behavior: 'smooth' }
   }
 })
 
@@ -355,7 +509,7 @@ router.beforeEach(async (to, _from, next) => {
 
       if (isAccountantMode) return next()
 
-      if (to.path === '/curator' || to.path === '/admin/orb') {
+      if (to.path === '/curator' || to.path.startsWith('/admin/')) {
         if (!isOwner) {
           return next('/dashboard')
         }

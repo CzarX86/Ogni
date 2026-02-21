@@ -58,9 +58,111 @@ class WhatsAppDispatcher:
         self.db = get_firestore_client()
         self.max_attempts = int(os.getenv("WHATSAPP_OUTBOX_MAX_ATTEMPTS", "5"))
         self.base_retry_seconds = int(os.getenv("WHATSAPP_OUTBOX_BASE_RETRY_SECONDS", "30"))
+        self.retry_deadline_seconds = int(os.getenv("WHATSAPP_OUTBOX_RETRY_DEADLINE_SECONDS", "900"))
 
     def _message_ref(self, message_id: str):
         return self.db.collection("whatsapp_messages").document(message_id)
+
+    @staticmethod
+    def _coerce_utc_datetime(value: Any) -> Optional[datetime]:
+        if not isinstance(value, datetime):
+            return None
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+    @staticmethod
+    def _extract_tenant_id(instance_name: str, metadata: Optional[Dict[str, Any]]) -> Optional[str]:
+        if isinstance(metadata, dict):
+            candidate = metadata.get("tenant_id")
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip()
+        if instance_name.startswith("tenant_") and len(instance_name) > len("tenant_"):
+            return instance_name[len("tenant_") :]
+        return None
+
+    def _notify_dispatch_deadline(
+        self,
+        *,
+        tenant_id: Optional[str],
+        message_id: str,
+        context_type: str,
+        context_id: Optional[str],
+        reason: str,
+        metadata: Optional[Dict[str, Any]],
+    ) -> None:
+        if not tenant_id:
+            return
+        now = _utc_now()
+        payload = {
+            "tenant_id": tenant_id,
+            "title": "Falha no envio pelo WhatsApp",
+            "message": "Nao foi possivel concluir o envio dentro do prazo configurado.",
+            "type": "whatsapp_dispatch_failed",
+            "status": "unread",
+            "metadata": {
+                "message_id": message_id,
+                "context_type": context_type,
+                "context_id": context_id,
+                "reason": reason,
+                "dispatcher_metadata": metadata or {},
+            },
+            "created_at": now,
+            "updated_at": now,
+        }
+        self.db.collection("clinic_notifications").document(
+            f"wa_deadline_{message_id}"
+        ).set(payload, merge=True)
+
+    async def _mark_dead_letter(
+        self,
+        *,
+        ref: Any,
+        message_id: str,
+        attempt_count: int,
+        send_sanitized: Dict[str, Any],
+        context_type: str,
+        context_id: Optional[str],
+        instance_name: str,
+        metadata: Optional[Dict[str, Any]],
+        reason: str,
+    ) -> Dict[str, Any]:
+        ref.set(
+            {
+                "status": "dead_letter",
+                "attempt_count": attempt_count,
+                "last_error": str(send_sanitized.get("error") or reason),
+                "last_result": send_sanitized,
+                "dead_letter_reason": reason,
+                "updated_at": _utc_now(),
+            },
+            merge=True,
+        )
+        await send_ops_alert(
+            "whatsapp_dead_letter",
+            {
+                "message_id": message_id,
+                "context_type": context_type,
+                "context_id": context_id,
+                "instance_name": instance_name,
+                "error": str(send_sanitized.get("error") or reason),
+                "reason": reason,
+            },
+        )
+        tenant_id = self._extract_tenant_id(instance_name, metadata)
+        self._notify_dispatch_deadline(
+            tenant_id=tenant_id,
+            message_id=message_id,
+            context_type=context_type,
+            context_id=context_id,
+            reason=reason,
+            metadata=metadata,
+        )
+        return {
+            "ok": False,
+            "queued_retry": False,
+            "message_id": message_id,
+            "status": "dead_letter",
+            "result": send_sanitized,
+        }
 
     async def send_text_reliable(
         self,
@@ -112,11 +214,41 @@ class WhatsAppDispatcher:
                     "status": status,
                     "provider_message_id": data.get("provider_message_id"),
                 }
+            if status == "dead_letter":
+                last_result = data.get("last_result")
+                return {
+                    "ok": False,
+                    "queued_retry": False,
+                    "message_id": message_id,
+                    "status": "dead_letter",
+                    "result": last_result if isinstance(last_result, dict) else {"error": str(data.get("last_error") or "dead_letter")},
+                }
 
         payload = {
             "number": number,
             "text": text,
         }
+        existing_data = existing.to_dict() if existing.exists else {}
+        current_attempt_count = int(existing_data.get("attempt_count", 0))
+        created_at = self._coerce_utc_datetime(existing_data.get("created_at")) or now
+        retry_deadline_at = (
+            self._coerce_utc_datetime(existing_data.get("retry_deadline_at"))
+            or (created_at + timedelta(seconds=self.retry_deadline_seconds))
+        )
+
+        if retry_deadline_at <= now:
+            return await self._mark_dead_letter(
+                ref=ref,
+                message_id=message_id,
+                attempt_count=current_attempt_count,
+                send_sanitized={"error": "Retry deadline exceeded."},
+                context_type=context_type,
+                context_id=context_id,
+                instance_name=instance_name,
+                metadata=metadata,
+                reason="retry_deadline_exceeded",
+            )
+
         base_doc = {
             "id": message_id,
             "idempotency_key": idempotency_key,
@@ -124,13 +256,14 @@ class WhatsAppDispatcher:
             "payload": payload,
             "context_type": context_type,
             "context_id": context_id,
-            "metadata": metadata or {},
-            "attempt_count": 0,
+            "metadata": metadata or (existing_data.get("metadata") if isinstance(existing_data.get("metadata"), dict) else {}),
+            "attempt_count": current_attempt_count,
             "max_attempts": self.max_attempts,
             "status": "created",
-            "created_at": now,
+            "created_at": created_at,
             "updated_at": now,
             "next_attempt_at": now,
+            "retry_deadline_at": retry_deadline_at,
         }
         ref.set(base_doc, merge=True)
 
@@ -142,7 +275,7 @@ class WhatsAppDispatcher:
             ref.set(
                 {
                     "status": "sent_pending_ack",
-                    "attempt_count": int((existing.to_dict() or {}).get("attempt_count", 0)) + 1 if existing.exists else 1,
+                    "attempt_count": current_attempt_count + 1,
                     "provider_message_id": provider_message_id,
                     "last_result": send_sanitized,
                     "updated_at": _utc_now(),
@@ -160,55 +293,52 @@ class WhatsAppDispatcher:
             }
 
         retryable = _is_retryable_error(send_result)
-        attempt_count = int((existing.to_dict() or {}).get("attempt_count", 0)) + 1 if existing.exists else 1
+        attempt_count = current_attempt_count + 1
         if retryable and attempt_count < self.max_attempts:
             next_retry = _utc_now() + timedelta(seconds=self.base_retry_seconds * (2 ** (attempt_count - 1)))
-            ref.set(
-                {
+            if next_retry < retry_deadline_at:
+                ref.set(
+                    {
+                        "status": "retry_scheduled",
+                        "attempt_count": attempt_count,
+                        "last_error": str(send_result.get("error")),
+                        "last_result": send_sanitized,
+                        "next_attempt_at": next_retry,
+                        "retry_deadline_at": retry_deadline_at,
+                        "updated_at": _utc_now(),
+                    },
+                    merge=True,
+                )
+                return {
+                    "ok": False,
+                    "queued_retry": True,
+                    "message_id": message_id,
                     "status": "retry_scheduled",
-                    "attempt_count": attempt_count,
-                    "last_error": str(send_result.get("error")),
-                    "last_result": send_sanitized,
-                    "next_attempt_at": next_retry,
-                    "updated_at": _utc_now(),
-                },
-                merge=True,
+                    "result": send_sanitized,
+                }
+            return await self._mark_dead_letter(
+                ref=ref,
+                message_id=message_id,
+                attempt_count=attempt_count,
+                send_sanitized=send_sanitized,
+                context_type=context_type,
+                context_id=context_id,
+                instance_name=instance_name,
+                metadata=metadata,
+                reason="retry_deadline_exceeded",
             )
-            return {
-                "ok": False,
-                "queued_retry": True,
-                "message_id": message_id,
-                "status": "retry_scheduled",
-                "result": send_sanitized,
-            }
 
-        ref.set(
-            {
-                "status": "dead_letter",
-                "attempt_count": attempt_count,
-                "last_error": str(send_result.get("error")),
-                "last_result": send_sanitized,
-                "updated_at": _utc_now(),
-            },
-            merge=True,
+        return await self._mark_dead_letter(
+            ref=ref,
+            message_id=message_id,
+            attempt_count=attempt_count,
+            send_sanitized=send_sanitized,
+            context_type=context_type,
+            context_id=context_id,
+            instance_name=instance_name,
+            metadata=metadata,
+            reason="max_attempts_exhausted",
         )
-        await send_ops_alert(
-            "whatsapp_dead_letter",
-            {
-                "message_id": message_id,
-                "context_type": context_type,
-                "context_id": context_id,
-                "instance_name": instance_name,
-                "error": str(send_result.get("error")),
-            },
-        )
-        return {
-            "ok": False,
-            "queued_retry": False,
-            "message_id": message_id,
-            "status": "dead_letter",
-            "result": send_sanitized,
-        }
 
     async def process_retry_queue(self, limit: int = 30) -> Dict[str, Any]:
         now = _utc_now()

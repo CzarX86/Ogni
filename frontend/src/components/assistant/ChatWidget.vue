@@ -183,6 +183,7 @@ const expandedTaskId = ref<string | null>(null)
 const hoveredOrbTaskId = ref<string | null>(null)
 const showAllTasks = ref(false)
 const TASK_PANEL_VISIBLE_LIMIT = 8
+const CHAT_REQUEST_TIMEOUT_MS = 95_000
 const {
   recentTasks,
   activeTasksCount,
@@ -297,7 +298,7 @@ const orbTriggerWrapperStyle = computed(() => {
     Object.assign(style, orbPinnedStyle.value)
   }
   if (orbOffset.value.x !== 0 || orbOffset.value.y !== 0) {
-    style.transform = `translate3d(${orbOffset.value.x}px, ${orbOffset.value.y}px, 0)`
+    style.translate = `${orbOffset.value.x}px ${orbOffset.value.y}px`
   }
   return style
 })
@@ -433,6 +434,7 @@ const armOrbTempMode = () => {
 
 const onOrbPointerDown = (e: PointerEvent) => {
   if (!showOrbTrigger.value) return
+  if (preferences.value.orbPosition !== 'bottom-right') return
   if (!isDragCapableDesktop()) return
   if (e.button !== 0) return
 
@@ -450,12 +452,6 @@ const onOrbPointerDown = (e: PointerEvent) => {
 
   orbDragBaselineRect.value = root.getBoundingClientRect()
   orbExclusionRect.value = inflateRect(orbDragBaselineRect.value, EXCLUSION_PADDING_PX)
-
-  try {
-    root.setPointerCapture(e.pointerId)
-  } catch {
-    // Ignore pointer-capture failures.
-  }
 }
 
 const onOrbPointerMove = (e: PointerEvent) => {
@@ -472,6 +468,14 @@ const onOrbPointerMove = (e: PointerEvent) => {
     orbPinVisible.value = false
     disableOrbAutoReturnListeners()
     clearOrbTimers()
+    const root = orbTriggerRootRef.value
+    if (root) {
+      try {
+        root.setPointerCapture(e.pointerId)
+      } catch {
+        // Ignore pointer-capture failures.
+      }
+    }
   }
 
   const next = clampOrbOffset(orbDragStartOffset.value.x + dx, orbDragStartOffset.value.y + dy)
@@ -518,12 +522,15 @@ const onOrbPin = async () => {
   const centerY = rect.top + rect.height / 2
   const edge = centerX < viewportW / 2 ? 'left' : 'right'
   const offsetY = clamp(centerY / viewportH, 0, 1)
-
+  const previousPinned = preferences.value.orbFloatingDesktop
+    ? { ...preferences.value.orbFloatingDesktop }
+    : null
   setOrbFloatingDesktopPinned({ edge, offsetY })
   try {
     await savePreferencesNow()
     toast.success('Posição da Orb fixada.')
   } catch (error) {
+    setOrbFloatingDesktopPinned(previousPinned)
     console.error('Failed to persist orb floating position', error)
     toast.error('Não foi possível fixar a posição agora.')
   } finally {
@@ -725,7 +732,7 @@ const fetchOnboardingHelp = async (step: number) => {
       }
     }
   } catch (error) {
-    console.error('Failed to load onboarding FAQ:', error)
+    console.error('Failed to load onboarding help:', error)
   }
 }
 
@@ -760,7 +767,7 @@ const resolveOnboardingFaqAnswer = async (question: string): Promise<string | nu
       return String(resolved.answer)
     }
   } catch (error) {
-    console.error('Failed to resolve onboarding FAQ via backend:', error)
+    console.error('Failed to resolve onboarding help via backend:', error)
   }
 
   const help = onboardingHelpCache.value[step] || onboardingHelpByStep[step] || defaultOnboardingHelp
@@ -801,6 +808,24 @@ faq:
 ${faqBlock}`
 }
 
+const isAbortError = (error: unknown) => {
+  if (!error || typeof error !== 'object') return false
+  const name = String((error as any)?.name || '')
+  const message = String((error as any)?.message || '').toLowerCase()
+  return name === 'AbortError' || message.includes('abort') || message.includes('timeout')
+}
+
+const resolveChatErrorMessage = (error: unknown) => {
+  if (isAbortError(error)) {
+    return 'Nao foi possivel executar sua solicitacao no prazo. Tente novamente.'
+  }
+  const detail = (error as any)?.response?.data?.detail || (error as any)?.message
+  if (typeof detail === 'string' && detail.trim().length > 0) {
+    return detail.trim()
+  }
+  return 'Erro ao processar mensagem.'
+}
+
 const scrollToBottom = async () => {
   await nextTick()
   if (chatContainer.value) {
@@ -838,15 +863,27 @@ const sendMessage = async () => {
       return
     }
 
-    const response: any = await api.post('/chat/', {
-      message: userMsg,
-      context: {
-        page: pageContext.value,
-        path: route.path,
-        onboarding_step: isOnboardingRoute.value ? onboardingStep.value : undefined,
-        dom_context: buildDomContext(),
-      },
-    })
+    const controller = new AbortController()
+    const timeoutId = window.setTimeout(() => {
+      controller.abort('Chat request timeout')
+    }, CHAT_REQUEST_TIMEOUT_MS)
+    let response: any
+    try {
+      response = await api.post('/chat/', {
+        message: userMsg,
+        context: {
+          page: pageContext.value,
+          path: route.path,
+          onboarding_step: isOnboardingRoute.value ? onboardingStep.value : undefined,
+          dom_context: buildDomContext(),
+        },
+      }, {
+        signal: controller.signal,
+      })
+    } finally {
+      window.clearTimeout(timeoutId)
+    }
+
     messages.value.push({
       id: response.message_id || Math.random().toString(36).substring(7),
       role: 'assistant',
@@ -868,7 +905,9 @@ const sendMessage = async () => {
     setSpeaking(response.response)
     setSuccess()
   } catch (error) {
-    messages.value.push({ role: 'assistant', content: 'Erro ao processar mensagem.' })
+    const failureMessage = resolveChatErrorMessage(error)
+    messages.value.push({ role: 'assistant', content: failureMessage })
+    toast.error(failureMessage)
     setError()
   } finally {
     isLoading.value = false
@@ -1015,7 +1054,7 @@ onUnmounted(() => {
         </button>
 
         <button
-          v-if="orbTempMoved && orbPinVisible"
+          v-if="orbTempMoved && orbPinVisible && preferences.orbPosition === 'bottom-right'"
           type="button"
           data-orb-dot="true"
           class="absolute -top-2 -left-2 h-7 w-7 rounded-full border border-emerald-300/50 bg-slate-950/90 text-emerald-200 shadow-2xl flex items-center justify-center pointer-events-auto hover:bg-slate-900"
@@ -1276,32 +1315,32 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <div v-show="activeChannel === 'tasks'" class="flex-1 p-4 md:p-6 overflow-y-auto scrollbar-hide space-y-3">
-          <div class="rounded-2xl border border-slate-700/80 bg-slate-950/70 px-4 py-3">
-            <div class="flex items-center justify-between gap-3">
+        <div v-show="activeChannel === 'tasks'" class="flex-1 px-3 py-3 md:px-4 md:py-4 overflow-y-auto scrollbar-hide space-y-2.5">
+          <div class="rounded-xl border border-slate-700/70 bg-slate-950/65 px-3 py-2.5">
+            <div class="flex items-center justify-between gap-2">
               <div>
                 <p class="text-[10px] font-black uppercase tracking-[0.16em] text-emerald-300">Tarefas Delegadas</p>
-                <p class="mt-1 text-[11px] text-slate-300">Cada tarefa aparece em um único card com status, resumo e histórico.</p>
+                <p class="mt-0.5 text-[10px] text-slate-300">Status, resumo e histórico em cards compactos.</p>
               </div>
-              <div class="flex items-center gap-2">
-                <span class="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-1 text-[10px] font-bold text-emerald-200">
+              <div class="flex items-center gap-1.5">
+                <span class="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200">
                   {{ activeTasksCount }} ativa(s)
                 </span>
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  class="h-7 rounded-lg px-2 text-[10px] text-slate-300 hover:text-white hover:bg-slate-800/80"
+                  class="h-6 rounded-md px-1.5 text-[9px] text-slate-300 hover:text-white hover:bg-slate-800/80"
                   @click="clearTaskPanel"
                 >
-                  <Trash2 class="w-3 h-3 mr-1" />
+                  <Trash2 class="w-2.5 h-2.5 mr-1" />
                   Limpar
                 </Button>
               </div>
             </div>
           </div>
 
-          <div v-if="hiddenTaskCount > 0" class="rounded-xl border border-slate-700/70 bg-slate-900/55 px-3 py-2 text-[11px] text-slate-300 flex items-center justify-between gap-2">
+          <div v-if="hiddenTaskCount > 0" class="rounded-lg border border-slate-700/70 bg-slate-900/55 px-2.5 py-2 text-[10px] text-slate-300 flex items-center justify-between gap-2">
             <span>
               Mostrando {{ taskCards.length }} de {{ allTaskCards.length }} tarefas.
             </span>
@@ -1309,14 +1348,14 @@ onUnmounted(() => {
               type="button"
               variant="ghost"
               size="sm"
-              class="h-7 rounded-lg px-2 text-[10px] text-slate-200 hover:bg-slate-800/80"
+              class="h-6 rounded-md px-1.5 text-[9px] text-slate-200 hover:bg-slate-800/80"
               @click="showAllTasks = !showAllTasks"
             >
               {{ showAllTasks ? 'Ocultar histórico' : `Ver +${hiddenTaskCount}` }}
             </Button>
           </div>
 
-          <div v-if="taskCards.length === 0" class="rounded-xl border border-slate-700/70 bg-slate-900/50 px-3 py-3 text-[11px] text-slate-300">
+          <div v-if="taskCards.length === 0" class="rounded-lg border border-slate-700/70 bg-slate-900/50 px-2.5 py-2.5 text-[10px] text-slate-300">
             Nenhuma tarefa delegada ainda. Use as ações da timeline para começar.
           </div>
 
@@ -1324,60 +1363,60 @@ onUnmounted(() => {
             v-for="task in taskCards"
             :key="task.id"
             :class="[
-              'rounded-2xl border p-3 transition-colors',
+              'rounded-xl border p-2.5 transition-colors',
               expandedTaskId === task.id
                 ? 'border-emerald-400/60 bg-slate-800/90'
                 : 'border-slate-700/80 bg-slate-900/65 hover:bg-slate-800/80'
             ]"
           >
             <button type="button" class="w-full text-left" @click="toggleTaskCard(task.id)">
-              <div class="flex items-start justify-between gap-3">
+              <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
                   <div class="inline-flex items-center gap-1.5">
                     <component :is="getTaskStatusIcon(task.status)" :class="['w-3.5 h-3.5', getTaskStatusIconClass(task.status)]" />
-                    <p class="text-[10px] font-black uppercase tracking-[0.12em] text-slate-300">{{ getTaskTypeLabel(task.type) }}</p>
+                    <p class="text-[9px] font-black uppercase tracking-[0.1em] text-slate-300">{{ getTaskTypeLabel(task.type) }}</p>
                   </div>
-                  <p class="mt-1 text-sm font-semibold text-slate-100 truncate">{{ task.title }}</p>
+                  <p class="mt-0.5 text-[13px] font-semibold text-slate-100 truncate">{{ task.title }}</p>
                 </div>
-                <div class="flex items-center gap-1.5">
+                <div class="flex items-center gap-1">
                   <Button
                     v-if="canCancelTask(task.id)"
                     type="button"
                     variant="ghost"
                     size="sm"
-                    class="h-7 rounded-lg px-2 text-[10px] text-amber-200 hover:text-amber-100 hover:bg-amber-500/20"
+                    class="h-6 rounded-md px-1.5 text-[9px] text-amber-200 hover:text-amber-100 hover:bg-amber-500/20"
                     @click.stop="requestTaskCancel(task.id)"
                   >
-                    <Ban class="w-3 h-3 mr-1" />
+                    <Ban class="w-2.5 h-2.5 mr-1" />
                     Cancelar
                   </Button>
                   <span v-if="task.isUnread" class="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                  <span :class="['rounded-full border px-2 py-0.5 text-[10px] font-bold', getStatusMeta(task.status).chipClass]">
+                  <span :class="['rounded-full border px-1.5 py-0 text-[9px] font-bold', getStatusMeta(task.status).chipClass]">
                     {{ getStatusMeta(task.status).label }}
                   </span>
-                  <ChevronDown :class="['w-4 h-4 text-slate-400 transition-transform', expandedTaskId === task.id ? 'rotate-180' : '']" />
+                  <ChevronDown :class="['w-3.5 h-3.5 text-slate-400 transition-transform', expandedTaskId === task.id ? 'rotate-180' : '']" />
                 </div>
               </div>
 
-              <p class="mt-2 text-[11px] text-slate-300 leading-relaxed">{{ task.summary || compactTaskUpdate(task.latestUpdate) }}</p>
-              <p class="mt-1 text-[10px] text-slate-400">Atualizada em {{ formatTaskTimestamp(task.updatedAt) }}</p>
+              <p class="mt-1.5 text-[10px] text-slate-300 leading-relaxed">{{ task.summary || compactTaskUpdate(task.latestUpdate) }}</p>
+              <p class="mt-0.5 text-[9px] text-slate-400">Atualizada em {{ formatTaskTimestamp(task.updatedAt) }}</p>
             </button>
 
-            <div v-if="expandedTaskId === task.id" class="mt-3 space-y-3">
-              <div class="rounded-xl border border-slate-700/70 bg-slate-950/60 px-3 py-2.5">
-                <p class="text-[10px] font-black uppercase tracking-[0.12em] text-slate-300">Resumo</p>
-                <p class="mt-1 text-xs leading-relaxed text-slate-100">{{ task.summary || task.latestUpdate }}</p>
+            <div v-if="expandedTaskId === task.id" class="mt-2.5 space-y-2">
+              <div class="rounded-lg border border-slate-700/70 bg-slate-950/60 px-2.5 py-2">
+                <p class="text-[9px] font-black uppercase tracking-[0.12em] text-slate-300">Resumo</p>
+                <p class="mt-1 text-[11px] leading-relaxed text-slate-100">{{ task.summary || task.latestUpdate }}</p>
               </div>
 
-              <div class="rounded-xl border border-slate-700/70 bg-slate-950/60 px-3 py-2.5">
-                <p class="text-[10px] font-black uppercase tracking-[0.12em] text-slate-300">Histórico</p>
-                <div class="mt-2 space-y-2">
-                  <div v-for="entry in getTaskHistory(task)" :key="entry.id" class="rounded-lg border border-slate-700/70 bg-slate-900/70 px-2.5 py-2">
+              <div class="rounded-lg border border-slate-700/70 bg-slate-950/60 px-2.5 py-2">
+                <p class="text-[9px] font-black uppercase tracking-[0.12em] text-slate-300">Histórico</p>
+                <div class="mt-1.5 max-h-36 space-y-1.5 overflow-y-auto pr-0.5">
+                  <div v-for="entry in getTaskHistory(task)" :key="entry.id" class="rounded-md border border-slate-700/70 bg-slate-900/70 px-2 py-1.5">
                     <div class="flex items-center justify-between gap-2">
-                      <span class="text-[10px] font-bold uppercase tracking-wider text-slate-300">{{ getHistoryLabel(entry.type) }}</span>
-                      <span class="text-[10px] text-slate-400">{{ formatTaskTimestamp(entry.at) }}</span>
+                      <span class="text-[9px] font-bold uppercase tracking-wider text-slate-300">{{ getHistoryLabel(entry.type) }}</span>
+                      <span class="text-[9px] text-slate-400">{{ formatTaskTimestamp(entry.at) }}</span>
                     </div>
-                    <p class="mt-1 text-[11px] text-slate-100 leading-relaxed">{{ entry.message }}</p>
+                    <p class="mt-0.5 text-[10px] text-slate-100 leading-relaxed">{{ entry.message }}</p>
                   </div>
                 </div>
               </div>

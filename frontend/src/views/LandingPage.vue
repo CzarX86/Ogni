@@ -11,13 +11,37 @@ import {
   ChevronDown,
   ChevronUp,
   ArrowRight,
-  Star
+  Star,
+  LogOut,
+  Settings,
+  LayoutDashboard
 } from 'lucide-vue-next'
 import OrbRenderer from '@/components/assistant/orb/OrbRenderer.vue'
 import { useOrbBranding } from '@/composables/useOrbBranding'
+import { useAuth } from '@/composables/useAuth'
+import { resolveAvatarUrl, avatarInitials } from '@/lib/avatar'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 
 const router = useRouter()
 const { orbBranding, fetchPublicOrbBranding } = useOrbBranding()
+const { user, logout } = useAuth()
+
+const profileName = computed(() => user.value?.displayName || user.value?.email || 'Usuário')
+const profileAvatar = computed(() => resolveAvatarUrl(null, user.value?.photoURL || ''))
+const profileInitials = computed(() => avatarInitials(profileName.value))
+
+const handleLogout = async () => {
+  await logout()
+  router.push('/login')
+}
 
 const landingVersion = computed(() => orbBranding.value.landing_version)
 const landingTuning = computed(() => orbBranding.value.versions[landingVersion.value]?.tuning)
@@ -108,13 +132,174 @@ const plans = computed(() => [
   }
 ])
 
-// --- Phase 2: INTERACTIVE AI DEMO ---
-const chatMessages = ref([
-  { id: 1, text: 'Olá! Gostaria de agendar uma consulta com a Dra. Mariana.', sender: 'patient' },
-  { id: 2, text: 'Olá! Consultando a agenda e suas regras... Temos disponibilidade amanhã às 14h ou 16h. Qual horário prefere?', sender: 'ai' },
-  { id: 3, text: 'Às 14h está ótimo!', sender: 'patient' },
-  { id: 4, text: 'Perfeito. Consulta confirmada para amanhã às 14h. Também envio agora o link de pré-cadastro.', sender: 'ai' }
+// --- Phase 2: "Ver Em Ação" Demo (Mocked) ---
+type DemoSender = 'patient' | 'ai'
+type DemoChatMessage = { id: number; text: string; sender: DemoSender }
+type DemoApptStatus = 'draft' | 'confirmed' | 'canceled'
+type DemoAppointment = { id: string; timeLabel: string; patient: string; status: DemoApptStatus }
+type DemoLogTone = 'info' | 'ok' | 'warn'
+type DemoLogItem = { id: number; text: string; tone: DemoLogTone }
+
+const demoRunning = ref(false)
+const demoHasPlayed = ref(false)
+
+const demoAppointments = ref<DemoAppointment[]>([
+  { id: 'a1', timeLabel: 'Hoje, 11:00', patient: 'Carlos M.', status: 'confirmed' },
+  { id: 'a2', timeLabel: 'Hoje, 14:00', patient: 'Bruna S.', status: 'draft' },
 ])
+
+const demoLog = ref<DemoLogItem[]>([
+  { id: 1, tone: 'info', text: 'Simulador mocado. Nenhum dado financeiro é solicitado.' },
+])
+
+const demoChat = ref<DemoChatMessage[]>([
+  { id: 1, sender: 'patient', text: 'Oi! Quero marcar uma sessão esta semana.' },
+  { id: 2, sender: 'ai', text: 'Claro. Consultando a agenda e suas regras... Tenho hoje às 14h ou amanhã às 16h. Qual prefere?' },
+])
+
+const isDemoModalOpen = ref(false)
+
+const openDemoModal = () => {
+  isDemoModalOpen.value = true
+  runDemo({ force: true }).catch(() => {})
+}
+
+const closeDemoModal = () => {
+  isDemoModalOpen.value = false
+  stopDemo()
+}
+
+const demoStatusLabel = (status: DemoApptStatus) => {
+  if (status === 'confirmed') return 'Confirmada'
+  if (status === 'canceled') return 'Cancelada'
+  return 'Pré-reserva'
+}
+
+const demoStatusPillClass = (status: DemoApptStatus) => {
+  if (status === 'confirmed') return 'bg-emerald-100 text-emerald-700'
+  if (status === 'canceled') return 'bg-rose-100 text-rose-700'
+  return 'bg-amber-100 text-amber-700'
+}
+
+let demoRunToken = 0
+
+const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms))
+const nextDemoId = () => Math.floor(Date.now() + Math.random() * 1000)
+
+const resetDemo = () => {
+  demoAppointments.value = [
+    { id: 'a1', timeLabel: 'Hoje, 11:00', patient: 'Carlos M.', status: 'confirmed' },
+    { id: 'a2', timeLabel: 'Hoje, 14:00', patient: 'Bruna S.', status: 'draft' },
+  ]
+  demoLog.value = [{ id: 1, tone: 'info', text: 'Simulador mocado. Nenhum dado financeiro é solicitado.' }]
+  demoChat.value = [
+    { id: 1, sender: 'patient', text: 'Oi! Quero marcar uma sessão esta semana.' },
+    { id: 2, sender: 'ai', text: 'Claro. Consultando a agenda e suas regras... Tenho hoje às 14h ou amanhã às 16h. Qual prefere?' },
+  ]
+}
+
+const pushDemoLog = (tone: DemoLogTone, text: string) => {
+  demoLog.value = [{ id: nextDemoId(), tone, text }, ...demoLog.value].slice(0, 8)
+}
+
+const pushDemoChat = (sender: DemoSender, text: string) => {
+  demoChat.value = [...demoChat.value, { id: nextDemoId(), sender, text }].slice(-10)
+}
+
+const demoActionAddAppointment = () => {
+  const id = `a-${Math.random().toString(16).slice(2, 8)}`
+  demoAppointments.value = [
+    ...demoAppointments.value,
+    { id, timeLabel: 'Amanhã, 16:00', patient: 'Novo paciente', status: 'draft' },
+  ]
+  pushDemoLog('info', 'Nova consulta inserida (pré-reserva).')
+}
+
+const demoActionConfirmFirstDraft = () => {
+  const idx = demoAppointments.value.findIndex((a) => a.status === 'draft')
+  if (idx < 0) return
+  const appt = demoAppointments.value[idx]!
+  demoAppointments.value = demoAppointments.value.map((a, i) =>
+    i === idx ? { ...appt, status: 'confirmed' } : a,
+  )
+  pushDemoLog('ok', `Consulta confirmada: ${appt.patient}.`)
+}
+
+const stopDemo = () => {
+  demoRunToken += 1
+  demoRunning.value = false
+}
+
+const runDemo = async (opts?: { force?: boolean }) => {
+  const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (prefersReducedMotion) return
+  if (demoRunning.value) return
+  if (demoHasPlayed.value && !opts?.force) return
+
+  demoRunning.value = true
+  const token = ++demoRunToken
+  resetDemo()
+
+  const guard = () => token === demoRunToken
+
+  try {
+    // 1. New request
+    pushDemoLog('info', 'Processando nova solicitação via WhatsApp...')
+    await sleep(800)
+    if (!guard()) return
+
+    pushDemoChat('patient', 'Olá! Preciso de uma consulta para esta semana.')
+    await sleep(600)
+    if (!guard()) return
+
+    pushDemoChat('ai', `Claro. Consultando a agenda... Tenho hoje às 14h ou amanhã às 16h.`)
+    await sleep(800)
+    if (!guard()) return
+
+    pushDemoChat('patient', 'Pode ser amanhã às 16h.')
+    await sleep(600)
+    if (!guard()) return
+
+    demoActionAddAppointment() // Patient confirmed draft
+    pushDemoLog('ok', 'Agendamento pré-reservado no sistema.')
+    await sleep(1200)
+    if (!guard()) return
+
+    // 2. Cancellation
+    pushDemoChat('patient', 'Acabei de ter um imprevisto. Posso cancelar amanhã?')
+    await sleep(700)
+    if (!guard()) return
+
+    pushDemoLog('warn', 'Solicitação de cancelamento detectada.')
+    await sleep(400)
+    if (!guard()) return
+
+    // 3. Negotiation/Auto-Confirm
+    pushDemoChat('ai', 'Sem problemas. Já cancelei aqui. Deseja remarcar para o mesmo horário na próxima semana?')
+    await sleep(900)
+    if (!guard()) return
+
+    pushDemoChat('patient', 'Sim, por favor.')
+    await sleep(600)
+    if (!guard()) return
+
+    demoActionConfirmFirstDraft() // Logic to confirm/move
+    pushDemoLog('ok', 'Sessão remarcada e confirmada automaticamente.')
+    await sleep(1000)
+    if (!guard()) return
+
+    // 4. Invite/Completion
+    pushDemoLog('info', 'Enviando convite de pré-cadastro para o paciente...')
+    await sleep(800)
+    if (!guard()) return
+
+    pushDemoChat('ai', 'Tudo pronto! Agenda atualizada. Te enviei o link para o cadastro inicial.')
+    
+    demoHasPlayed.value = true
+  } finally {
+    if (guard()) demoRunning.value = false
+  }
+}
 
 // --- Phase 2: HOW IT WORKS ---
 const steps = [
@@ -225,6 +410,13 @@ const heroOrbAnchorRef = ref<HTMLElement | null>(null)
 const logoOrbAnchorRef = ref<HTMLElement | null>(null)
 const orbMorphLayerRef = ref<HTMLElement | null>(null)
 const inkDisplacementRef = ref<SVGElement | null>(null)
+
+// --- Horizontal Scroll for Features ---
+const featuresTrackRef = ref<HTMLElement | null>(null)
+const featuresScrollRef = ref<HTMLElement | null>(null)
+const horizontalProgress = ref(0)
+let syncingFeaturesScroll = false
+let syncingWindowFromHorizontal = false
 
 const activeSectionIndex = computed(() => {
   const index = sectionNav.findIndex((item) => item.id === activeSectionId.value)
@@ -363,7 +555,63 @@ let inkRipple = 0
 let targetTilt = 0
 let targetSheen = 0
 let targetRipple = 0
+let lastInkFrameTime = 0
 let anchorRefreshTimeout: number | null = null
+let revealObserver: IntersectionObserver | null = null
+const prefersReducedMotion = ref(false)
+
+const scheduleBackgroundTask = (task: () => void) => {
+  const requestIdle = (window as any).requestIdleCallback as ((cb: () => void, opts?: { timeout: number }) => number) | undefined
+  if (typeof requestIdle === 'function') {
+    requestIdle(task, { timeout: 1200 })
+    return
+  }
+  window.setTimeout(task, 140)
+}
+
+const setHorizontalProgress = (next: number) => {
+  const clamped = clamp(next, 0, 1)
+  if (Math.abs(clamped - horizontalProgress.value) < 0.002) return false
+  horizontalProgress.value = clamped
+  return true
+}
+
+const setupScrollReveals = () => {
+  if (revealObserver) {
+    revealObserver.disconnect()
+    revealObserver = null
+  }
+
+  const root = paperCanvasRef.value
+  if (!root) return
+
+  const elements = Array.from(root.querySelectorAll<HTMLElement>('[data-reveal]'))
+  if (!elements.length) return
+
+  const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (prefersReducedMotion || typeof (window as any).IntersectionObserver === 'undefined') {
+    elements.forEach((el) => el.classList.add('is-inview'))
+    return
+  }
+
+  revealObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        const el = entry.target as HTMLElement
+        if (entry.isIntersecting) {
+          el.classList.add('is-inview')
+          revealObserver?.unobserve(el)
+        }
+      }
+    },
+    {
+      threshold: 0.1,
+      rootMargin: '0px 0px -5% 0px',
+    },
+  )
+
+  elements.forEach((el) => revealObserver?.observe(el))
+}
 
 const captureScrollEnergy = () => {
   scrollQueued = false
@@ -372,11 +620,89 @@ const captureScrollEnergy = () => {
   lastScrollY = currentY
   const velocity = clamp(delta / 22, -1, 1)
 
-  targetTilt = velocity
-  targetSheen = velocity * 0.85
-  targetRipple = Math.max(targetRipple, Math.abs(velocity))
+  if (!prefersReducedMotion.value) {
+    targetTilt = velocity
+    targetSheen = velocity * 0.85
+    targetRipple = Math.max(targetRipple, Math.abs(velocity))
+  }
+  
+  // Update horizontal progress from vertical scroll while inside features section
+  if (featuresTrackRef.value) {
+    const rect = featuresTrackRef.value.getBoundingClientRect()
+    const containerHeight = window.innerHeight
+    
+    // We only care about the scroll range within the #features section itself
+    // featuresTrackRef is the container with h-[600vh]
+    const totalScrollableHeight = rect.height - containerHeight
+    const currentScrollYWithinSection = Math.abs(rect.top)
+    
+    if (rect.top <= 0 && rect.bottom >= containerHeight) {
+      const progress = currentScrollYWithinSection / totalScrollableHeight
+      if (setHorizontalProgress(progress)) syncFeaturesScrollFromProgress()
+    } else if (rect.top > 0) {
+      if (setHorizontalProgress(0)) syncFeaturesScrollFromProgress()
+    } else {
+      if (setHorizontalProgress(1)) syncFeaturesScrollFromProgress()
+    }
+  }
+
   updateOrbTravel()
   updateActiveSection()
+}
+
+const syncFeaturesScrollFromProgress = () => {
+  const element = featuresScrollRef.value
+  if (!element) return
+
+  const maxScrollLeft = element.scrollWidth - element.clientWidth
+  if (maxScrollLeft <= 0) return
+
+  const targetScrollLeft = horizontalProgress.value * maxScrollLeft
+  if (Math.abs(element.scrollLeft - targetScrollLeft) < 1) return
+
+  syncingFeaturesScroll = true
+  element.scrollLeft = targetScrollLeft
+  window.requestAnimationFrame(() => {
+    syncingFeaturesScroll = false
+  })
+}
+
+const syncWindowScrollFromHorizontal = () => {
+  const track = featuresTrackRef.value
+  if (!track) return
+
+  const rect = track.getBoundingClientRect()
+  if (!(rect.top <= 0 && rect.bottom >= window.innerHeight)) return
+
+  const sectionTop = window.scrollY + rect.top
+  const totalScrollableHeight = Math.max(1, rect.height - window.innerHeight)
+  const targetY = sectionTop + horizontalProgress.value * totalScrollableHeight
+
+  if (Math.abs(targetY - window.scrollY) < 2) return
+
+  syncingWindowFromHorizontal = true
+  lastScrollY = targetY
+  window.scrollTo({ top: targetY, behavior: 'auto' })
+  window.requestAnimationFrame(() => {
+    syncingWindowFromHorizontal = false
+  })
+}
+
+const onFeaturesHorizontalScroll = () => {
+  if (syncingFeaturesScroll) return
+  const element = featuresScrollRef.value
+  if (!element) return
+
+  const maxScrollLeft = element.scrollWidth - element.clientWidth
+  if (maxScrollLeft <= 0) {
+    setHorizontalProgress(0)
+    return
+  }
+
+  if (!setHorizontalProgress(element.scrollLeft / maxScrollLeft)) return
+  if (!syncingWindowFromHorizontal) {
+    syncWindowScrollFromHorizontal()
+  }
 }
 
 const onScroll = () => {
@@ -389,9 +715,21 @@ const onResize = () => {
   measureOrbAnchors()
   updateOrbTravel()
   updateActiveSection()
+  syncFeaturesScrollFromProgress()
 }
 
-const animateInkSurface = () => {
+const animateInkSurface = (timestamp: number) => {
+  if (document.hidden) {
+    inkRafId = window.requestAnimationFrame(animateInkSurface)
+    return
+  }
+
+  if (timestamp - lastInkFrameTime < 1000 / 30) {
+    inkRafId = window.requestAnimationFrame(animateInkSurface)
+    return
+  }
+
+  lastInkFrameTime = timestamp
   inkTilt += (targetTilt - inkTilt) * 0.12
   inkSheen += (targetSheen - inkSheen) * 0.1
   inkRipple += (targetRipple - inkRipple) * 0.16
@@ -405,8 +743,11 @@ const animateInkSurface = () => {
 }
 
 onMounted(() => {
-  fetchPublicOrbBranding().catch((error) => {
-    console.warn('Failed to load public orb branding:', error)
+  prefersReducedMotion.value = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  scheduleBackgroundTask(() => {
+    fetchPublicOrbBranding().catch((error) => {
+      console.warn('Failed to load public orb branding:', error)
+    })
   })
 
   nextTick(() => {
@@ -415,17 +756,22 @@ onMounted(() => {
     measureOrbAnchors()
     updateOrbTravel()
     updateActiveSection()
+    setupScrollReveals()
+    syncFeaturesScrollFromProgress()
   })
 
   lastScrollY = window.scrollY || 0
   window.addEventListener('scroll', onScroll, { passive: true })
   window.addEventListener('resize', onResize, { passive: true })
-  inkRafId = window.requestAnimationFrame(animateInkSurface)
+  if (!prefersReducedMotion.value) {
+    inkRafId = window.requestAnimationFrame(animateInkSurface)
+  }
 
   anchorRefreshTimeout = window.setTimeout(() => {
     measureOrbAnchors()
     updateOrbTravel()
     updateActiveSection()
+    setupScrollReveals()
   }, 240)
 })
 
@@ -437,6 +783,10 @@ onUnmounted(() => {
   }
   if (anchorRefreshTimeout !== null) {
     window.clearTimeout(anchorRefreshTimeout)
+  }
+  if (revealObserver) {
+    revealObserver.disconnect()
+    revealObserver = null
   }
 })
 </script>
@@ -469,13 +819,13 @@ onUnmounted(() => {
     <div class="pointer-events-none fixed inset-0 z-[52]">
       <div ref="orbMorphLayerRef" class="orb-morph-layer">
         <div class="orb-morph-shell">
-          <OrbRenderer :version="landingVersion" size="100%" state="idle" :audio-reactive="true" :tuning="landingTuning" :state-tuning="landingStateTuning" />
+          <OrbRenderer :version="landingVersion" size="100%" state="idle" :audio-reactive="false" :tuning="landingTuning" :state-tuning="landingStateTuning" />
         </div>
       </div>
     </div>
 
     <!-- Desktop Timeline Navigation -->
-    <aside class="fixed left-5 top-1/2 -translate-y-1/2 z-40 hidden xl:block">
+    <aside class="fixed left-1 top-1/2 -translate-y-1/2 z-40 hidden xl:block">
       <div class="timeline-float">
         <div class="timeline-float-line"></div>
         <button
@@ -519,7 +869,36 @@ onUnmounted(() => {
         </button>
       </div>
 
+      <div v-if="user" class="flex items-center gap-3">
+        <DropdownMenu>
+          <DropdownMenuTrigger>
+            <Avatar class="h-9 w-9 cursor-pointer hover:ring-2 hover:ring-slate-200 transition-all hover:scale-110 active:scale-90 hover:shadow-lg">
+              <AvatarImage :src="profileAvatar" />
+              <AvatarFallback>{{ profileInitials }}</AvatarFallback>
+            </Avatar>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" class="w-56 rounded-2xl p-2 bg-white/95 backdrop-blur-xl border-slate-100 shadow-xl">
+            <DropdownMenuLabel class="font-bold text-slate-900">Minha Conta</DropdownMenuLabel>
+            <DropdownMenuSeparator class="bg-slate-100" />
+            <DropdownMenuItem @click="router.push('/dashboard')" class="rounded-xl cursor-pointer focus:bg-slate-50">
+              <LayoutDashboard class="mr-2 h-4 w-4" />
+              <span>Painel</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem @click="router.push('/settings')" class="rounded-xl cursor-pointer focus:bg-slate-50">
+              <Settings class="mr-2 h-4 w-4" />
+              <span>Configurações</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator class="bg-slate-100" />
+            <DropdownMenuItem @click="handleLogout" class="rounded-xl cursor-pointer focus:bg-red-50 focus:text-red-600">
+              <LogOut class="mr-2 h-4 w-4" />
+              <span>Sair</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
       <button
+        v-else
         @click="navigateToLogin"
         class="ink-button px-5 md:px-6 py-2 rounded-full text-sm font-bold tap-bounce transition-all duration-300"
       >
@@ -527,8 +906,9 @@ onUnmounted(() => {
       </button>
     </nav>
 
+    <div class="relative z-10 xl:pl-6">
     <!-- Hero Section (Split Layout) -->
-    <header id="hero" class="max-w-6xl mx-auto px-6 pt-24 md:pt-28 pb-14 md:pb-16 flex flex-col-reverse md:flex-row md:justify-between items-center gap-8 md:gap-10 relative z-10">
+    <header id="hero" class="max-w-6xl mx-auto px-6 pt-20 md:pt-24 pb-12 md:pb-14 flex flex-col-reverse md:flex-row md:justify-between items-center gap-8 md:gap-10">
       <!-- Left: Content -->
       <div class="flex-1 text-center md:text-left animate-fade-in-up">
         <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/5 border border-slate-900/10 mb-7 backdrop-blur-sm">
@@ -553,7 +933,10 @@ onUnmounted(() => {
             <ArrowRight class="w-5 h-5 group-hover:translate-x-1 transition-transform" />
           </button>
 
-          <button class="px-7 md:px-8 py-3.5 rounded-2xl text-base md:text-lg font-bold text-slate-600 hover:text-slate-900 transition-colors flex items-center gap-3">
+          <button 
+            @click="openDemoModal"
+            class="px-7 md:px-8 py-3.5 rounded-2xl text-base md:text-lg font-bold text-slate-600 hover:text-slate-900 transition-colors flex items-center gap-3"
+          >
             <div class="w-9 h-9 rounded-full bg-white flex items-center justify-center shadow-sm">
               <div class="w-0 h-0 border-t-4 border-t-transparent border-l-8 border-l-slate-900 border-b-4 border-b-transparent ml-1"></div>
             </div>
@@ -631,13 +1014,19 @@ onUnmounted(() => {
     </div>
 
     <!-- Flow -->
-    <section id="how-it-works" class="scroll-mt-28 md:scroll-mt-32 max-w-7xl mx-auto px-6 py-16 md:py-20 border-y border-slate-200/50 bg-paper-darker/40 rounded-[3rem]">
-      <div class="text-center mb-14 md:mb-16">
+    <section id="how-it-works" class="scroll-mt-[var(--app-section-padding)] max-w-7xl mx-auto px-6 py-[var(--app-section-padding)] border-y border-slate-200/50 bg-paper-darker/40 rounded-[3rem]">
+      <div data-reveal class="reveal text-center mb-10 md:mb-12">
         <h2 class="text-3xl md:text-4xl font-black tracking-tight mb-4">Fluxo operacional em três etapas</h2>
         <p class="text-slate-500">Antes, durante e depois da sessão com menos fricção administrativa.</p>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-8 md:gap-10">
-        <div v-for="(step, i) in steps" :key="i" class="text-center animate-fade-in-up neu-flat neu-card-lift rounded-[2rem] p-6 md:p-7" :style="{ animationDelay: `${i * 150}ms` }">
+        <div
+          v-for="(step, i) in steps"
+          :key="i"
+          data-reveal
+          class="reveal text-center neu-flat neu-card-lift rounded-[2rem] p-6 md:p-7"
+          :style="{ '--reveal-delay': `${i * 90}ms` }"
+        >
           <div class="w-16 h-16 bg-paper neu-flat rounded-2xl flex items-center justify-center mx-auto mb-5 text-slate-900">
             <component :is="step.icon" class="w-8 h-8" />
           </div>
@@ -647,120 +1036,180 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <!-- Modules -->
-    <section id="features" class="scroll-mt-28 md:scroll-mt-32 max-w-7xl mx-auto px-6 py-20 md:py-24">
-      <div class="text-center mb-12 md:mb-14">
-        <h2 class="text-3xl md:text-4xl font-black tracking-tight mb-4">Módulos que conversam entre si</h2>
-        <p class="text-slate-500">Agenda, atendimento administrativo, financeiro e prontuário em continuidade.</p>
-      </div>
+    <!-- Modules (Horizontal Scroll) -->
+    <section id="features" ref="featuresTrackRef" class="relative h-[520vh] scroll-mt-0">
+      <div class="sticky top-0 h-screen overflow-hidden flex flex-col justify-center">
+        <!-- Section Header (Fades out as we scroll horizontal) -->
+        <div 
+          class="text-center mb-6 md:mb-8 transition-opacity duration-300"
+          :style="{ opacity: horizontalProgress < 0.88 ? 1 : Math.max(0, 1 - (horizontalProgress - 0.88) / 0.12) }"
+        >
+          <h2 class="text-3xl md:text-5xl lg:text-5xl font-black tracking-tight mb-4">Módulos que conversam entre si</h2>
+          <p class="text-slate-500 text-lg max-w-2xl mx-auto px-6">Agenda, atendimento administrativo, financeiro e prontuário em continuidade total.</p>
+        </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-5">
-        <!-- Secretária IA + DEMO -->
-        <div class="md:col-span-8 bg-paper-darker rounded-[2.5rem] p-7 md:p-10 neu-flat neu-card-lift flex flex-col md:flex-row justify-between overflow-hidden relative group transition-all duration-500">
-          <div class="flex-1 z-10">
-            <!-- Replacing icon with mini Rorschach Orb -->
-            <div class="mb-6">
-               <OrbRenderer :version="landingVersion" :size="48" state="listening" :audio-reactive="false" :tuning="landingTuning" :state-tuning="landingStateTuning" />
-            </div>
-            <h3 class="text-2xl font-black mb-4">{{ featuresList[0]!.title }}</h3>
-            <p class="text-slate-500 max-w-sm leading-relaxed mb-8">
-              Conheça a <strong>{{ officialName }}</strong>, nossa secretária IA para atendimento administrativo com linguagem natural e políticas do consultório.
-            </p>
-            <div class="flex items-center gap-2 text-sm font-bold text-slate-900 transition-all group-hover:gap-4 cursor-pointer">
-              Ver demonstração completa <ArrowRight class="w-4 h-4" />
-            </div>
-          </div>
-          
-          <!-- Phase 2: Interactive Chat Demo -->
-          <div class="flex-1 mt-6 md:mt-0 max-w-md w-full bg-white/50 backdrop-blur rounded-[2rem] p-4 shadow-inner border border-white relative z-10 h-60 md:h-auto overflow-hidden">
-             <div class="flex items-center gap-2 mb-4 p-2 bg-paper/50 rounded-xl">
-               <!-- Orb in chat simulator -->
-               <OrbRenderer :version="landingVersion" :size="24" state="speaking" :audio-reactive="false" :tuning="landingTuning" :state-tuning="landingStateTuning" />
-               <span class="text-xs font-bold text-slate-600">{{ officialName }} AI Assistant</span>
-             </div>
-             <div class="space-y-3 overflow-y-auto max-h-[80%] pr-2">
-                <div 
-                  v-for="msg in chatMessages" 
-                  :key="msg.id" 
-                  :class="msg.sender === 'ai' ? 'bg-orange-50 text-slate-800' : 'bg-white text-slate-900 self-end ml-auto'"
-                  class="p-3 rounded-2xl text-xs max-w-[85%] shadow-sm leading-tight animate-fade-in-up relative overflow-hidden"
-                >
-                  <!-- Visual cue for AI message -->
-                  <div v-if="msg.sender === 'ai'" class="absolute left-0 top-0 bottom-0 w-1 bg-slate-900/10"></div>
-                  {{ msg.text }}
+        <div class="relative w-full">
+          <div 
+            ref="featuresScrollRef"
+            class="flex gap-8 px-[15vw] md:px-[25vw] overflow-x-auto snap-x snap-mandatory scroll-smooth"
+            @scroll.passive="onFeaturesHorizontalScroll"
+          >
+            <div 
+              v-for="(feature, i) in featuresList" 
+              :key="i"
+              class="flex-shrink-0 w-[85vw] md:w-[520px] snap-center"
+            >
+              <article 
+                class="h-full p-8 md:p-12 rounded-[3.5rem] bg-paper-darker/40 backdrop-blur-sm md:backdrop-blur-md neu-flat neu-card-lift group border border-white/50"
+              >
+                <div :class="[feature.color, 'w-16 h-16 rounded-2xl flex items-center justify-center mb-8 group-hover:scale-110 transition-transform duration-500 shadow-sm']">
+                  <component :is="feature.icon" class="w-8 h-8" />
                 </div>
-             </div>
-          </div>
-
-          <!-- Decorative element -->
-          <div class="absolute -right-8 -bottom-8 w-48 h-48 bg-slate-200/45 rounded-full blur-3xl"></div>
-        </div>
-
-        <!-- Financeiro -->
-        <div class="md:col-span-4 bg-paper-darker rounded-[2.5rem] p-7 neu-flat neu-card-lift flex flex-col justify-between transition-all duration-300">
-          <div :class="featuresList[1]!.color" class="w-12 h-12 rounded-2xl flex items-center justify-center mb-6">
-            <component :is="featuresList[1]!.icon" class="w-6 h-6" />
-          </div>
-          <div>
-            <h3 class="text-xl font-black mb-2">{{ featuresList[1]!.title }}</h3>
-            <p class="text-slate-500 text-sm leading-relaxed">
-              {{ featuresList[1]!.description }}
-            </p>
-          </div>
-        </div>
-
-        <!-- Prontuário -->
-        <div class="md:col-span-4 bg-paper-darker rounded-[2.5rem] p-7 neu-flat neu-card-lift flex flex-col justify-between transition-all duration-300">
-          <div :class="featuresList[2]!.color" class="w-12 h-12 rounded-2xl flex items-center justify-center mb-6">
-            <component :is="featuresList[2]!.icon" class="w-6 h-6" />
-          </div>
-          <div>
-            <h3 class="text-xl font-black mb-2">{{ featuresList[2]!.title }}</h3>
-            <p class="text-slate-500 text-sm leading-relaxed">
-              {{ featuresList[2]!.description }}
-            </p>
-          </div>
-        </div>
-
-        <!-- Agenda -->
-        <div class="md:col-span-8 bg-paper-darker rounded-[2.5rem] p-7 md:p-10 neu-flat neu-card-lift flex flex-col md:flex-row items-center gap-6 md:gap-8 overflow-hidden group transition-all duration-500">
-          <div class="flex-1">
-            <div :class="featuresList[3]!.color" class="w-12 h-12 rounded-2xl flex items-center justify-center mb-6">
-              <component :is="featuresList[3]!.icon" class="w-6 h-6" />
+                <h3 class="text-2xl md:text-3xl font-black text-slate-900 mb-4">{{ feature.title }}</h3>
+                <p class="text-slate-600 text-lg leading-relaxed">{{ feature.description }}</p>
+                
+                <div class="mt-8 pt-8 border-t border-slate-200/50 flex items-center gap-4 text-[11px] font-black uppercase tracking-widest text-slate-400">
+                  <span>Módulo {{ i + 1 }}</span>
+                  <div class="flex-1 h-px bg-slate-200/50"></div>
+                  <div class="w-2 h-2 rounded-full bg-slate-200"></div>
+                </div>
+              </article>
             </div>
-            <h3 class="text-2xl font-black mb-4">{{ featuresList[3]!.title }}</h3>
-            <p class="text-slate-500 max-sm leading-relaxed">
-              {{ featuresList[3]!.description }}
-            </p>
           </div>
-          <div class="flex-1 w-full h-48 md:h-full bg-paper rounded-2xl border-4 border-paper shadow-inner flex items-center justify-center overflow-hidden">
-             <div class="p-6 w-full space-y-4">
-               <div v-for="i in 3" :key="i" class="flex gap-4 items-center">
-                 <div class="w-12 text-[10px] font-black text-slate-300">0{{i+8}}:00</div>
-                 <div class="h-10 bg-paper-darker rounded-xl flex-1 animate-pulse" :style="{animationDelay: `${i*200}ms`}"></div>
-               </div>
-               <div class="flex gap-4 items-center">
-                 <div class="w-12 text-[10px] font-black text-slate-300">11:00</div>
-                 <div class="h-12 bg-orange-100 rounded-xl flex-1 border-l-4 border-orange-400 p-2 flex items-center gap-2">
-                   <div class="w-6 h-6 bg-orange-200 rounded-full"></div>
-                   <div class="h-2 w-20 bg-orange-300 rounded"></div>
-                 </div>
-               </div>
-             </div>
-          </div>
+        </div>
+
+        <!-- Progress Indicator Bar -->
+        <div class="absolute bottom-10 left-1/2 -translate-x-1/2 w-64 h-1.5 bg-slate-200/50 rounded-full overflow-hidden">
+          <div 
+            class="h-full bg-slate-900 transition-all duration-100 ease-out"
+            :style="{ width: `${horizontalProgress * 100}%` }"
+          ></div>
         </div>
       </div>
     </section>
 
+    <!-- Full-screen Mocked System Demo Modal -->
+    <Teleport to="body">
+      <transition 
+        enter-active-class="transition duration-500 ease-out"
+        enter-from-class="opacity-0 backdrop-blur-0"
+        enter-to-class="opacity-100 backdrop-blur-md"
+        leave-active-class="transition duration-300 ease-in"
+        leave-from-class="opacity-100 backdrop-blur-md"
+        leave-to-class="opacity-0 backdrop-blur-0"
+      >
+        <div v-if="isDemoModalOpen" class="fixed inset-0 z-[100] bg-slate-900/40 flex items-center justify-center p-4 md:p-8">
+          <div 
+            class="bg-paper w-full max-w-6xl h-full max-h-[90vh] rounded-[3rem] shadow-2xl overflow-hidden relative flex flex-col md:flex-row border border-white/40"
+            @click.stop
+          >
+            <!-- Close Button -->
+            <button 
+              @click="closeDemoModal"
+              class="absolute top-6 right-6 w-12 h-12 rounded-full bg-white/80 backdrop-blur shadow-sm flex items-center justify-center z-50 hover:bg-white transition-colors"
+            >
+              <div class="relative w-6 h-6">
+                <div class="absolute inset-0 bg-slate-900 w-full h-0.5 rounded-full rotate-45 top-1/2 -translate-y-1/2"></div>
+                <div class="absolute inset-0 bg-slate-900 w-full h-0.5 rounded-full -rotate-45 top-1/2 -translate-y-1/2"></div>
+              </div>
+            </button>
+
+            <!-- Dashboard Simulation -->
+            <div class="flex-1 p-8 md:p-10 overflow-hidden flex flex-col">
+              <div class="flex items-center justify-between mb-8">
+                <div>
+                  <h3 class="text-2xl font-black text-slate-900">Dashboard PsicoSecretary</h3>
+                  <p class="text-slate-500 text-sm">Visão geral do consultório em tempo real</p>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-6 flex-1 overflow-hidden">
+                <!-- Log Column -->
+                <div class="flex flex-col gap-4 overflow-hidden">
+                  <h4 class="text-xs font-black uppercase tracking-widest text-slate-400">Atividade Recente</h4>
+                  <div class="flex-1 bg-paper-darker/50 rounded-3xl p-6 overflow-y-auto space-y-4 shadow-inner border border-white/50">
+                    <div 
+                      v-for="log in demoLog" 
+                      :key="log.id"
+                      class="flex gap-3 text-sm animate-fade-in-up"
+                    >
+                      <div :class="[
+                        log.tone === 'ok' ? 'bg-emerald-500' : log.tone === 'warn' ? 'bg-orange-500' : 'bg-slate-400',
+                        'w-1.5 h-1.5 rounded-full mt-1.5 shrink-0'
+                      ]"></div>
+                      <p class="text-slate-600">{{ log.text }}</p>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Appointments Column -->
+                <div class="flex flex-col gap-4 overflow-hidden">
+                  <h4 class="text-xs font-black uppercase tracking-widest text-slate-400">Agenda Hoje</h4>
+                  <div class="flex-1 space-y-3 overflow-y-auto pr-2">
+                    <div 
+                      v-for="appt in demoAppointments" 
+                      :key="appt.id"
+                      class="bg-white p-5 rounded-2xl flex items-center justify-between shadow-sm border border-slate-100 animate-fade-in-up"
+                    >
+                      <div>
+                        <span class="block text-[10px] font-black uppercase text-slate-400 mb-1">{{ appt.timeLabel }}</span>
+                        <span class="font-bold text-slate-900">{{ appt.patient }}</span>
+                      </div>
+                      <div :class="demoStatusPillClass(appt.status)" class="px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
+                        {{ demoStatusLabel(appt.status) }}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- WhatsApp Simulation Side -->
+            <div class="w-full md:w-80 bg-slate-900 p-8 flex flex-col">
+              <div class="flex items-center gap-3 mb-8">
+                <OrbRenderer :version="landingVersion" :size="32" state="speaking" :audio-reactive="false" :tuning="landingTuning" :state-tuning="landingStateTuning" />
+                <div class="text-paper">
+                  <span class="block text-xs font-black uppercase tracking-widest opacity-50">Atendimento IA</span>
+                  <span class="font-bold">WhatsApp Business</span>
+                </div>
+              </div>
+
+              <div class="flex-1 bg-slate-800/50 rounded-[2rem] p-4 overflow-hidden flex flex-col">
+                <div class="flex-1 overflow-y-auto space-y-3 pr-1 scrollbar-hide">
+                  <div 
+                    v-for="msg in demoChat" 
+                    :key="msg.id"
+                    :class="msg.sender === 'ai' ? 'bg-white/10 text-paper' : 'bg-white text-slate-900 self-end ml-auto'"
+                    class="p-3 rounded-2xl text-xs max-w-[85%] animate-fade-in-up"
+                  >
+                    {{ msg.text }}
+                  </div>
+                </div>
+                <div class="mt-4 p-3 bg-white/5 rounded-xl border border-white/10 text-[10px] text-paper/40 italic text-center">
+                  Simulando interação do paciente...
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </transition>
+    </Teleport>
+\n
     <!-- Trust -->
-    <section id="trust" class="scroll-mt-28 md:scroll-mt-32 max-w-7xl mx-auto px-6 pb-8 md:pb-12">
-      <div class="neu-flat rounded-[2.8rem] p-8 md:p-10">
+    <section id="trust" class="scroll-mt-24 md:scroll-mt-28 max-w-7xl mx-auto px-6 pb-6 md:pb-10">
+      <div data-reveal class="reveal neu-flat rounded-[2.8rem] p-8 md:p-10">
         <div class="text-center mb-8 md:mb-10">
           <h2 class="text-3xl md:text-4xl font-black tracking-tight mb-4">Segurança e governança da IA</h2>
           <p class="text-slate-500">Automação operacional com limites explícitos para preservar ética clínica e proteção de dados.</p>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-5">
-          <article v-for="item in governanceItems" :key="item.title" class="neu-flat neu-card-lift rounded-2xl p-6">
+          <article
+            v-for="(item, i) in governanceItems"
+            :key="item.title"
+            data-reveal
+            class="reveal neu-flat neu-card-lift rounded-2xl p-6"
+            :style="{ '--reveal-delay': `${i * 90}ms` }"
+          >
             <div class="w-11 h-11 rounded-xl bg-paper flex items-center justify-center text-slate-700 mb-4">
               <component :is="item.icon" class="w-5 h-5" />
             </div>
@@ -772,13 +1221,13 @@ onUnmounted(() => {
     </section>
 
     <!-- Phase 2: Testimonials -->
-    <section class="max-w-7xl mx-auto px-6 py-16 md:py-20 mb-8">
-      <div class="text-center mb-8 md:mb-10">
+    <section class="max-w-7xl mx-auto px-6 py-12 md:py-16 mb-4">
+      <div data-reveal class="reveal text-center mb-8 md:mb-10">
         <h2 class="text-3xl md:text-4xl font-black tracking-tight mb-3">Quem usa sente a diferença na rotina</h2>
         <p class="text-slate-500">Tempo operacional reduzido e mais atenção no que importa: o cuidado clínico.</p>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-6">
-        <div v-for="(test, i) in testimonials" :key="i" class="p-7 rounded-[2.5rem] bg-paper-darker/30 backdrop-blur-sm neu-flat neu-card-lift group">
+        <div v-for="(test, i) in testimonials" :key="i" data-reveal class="reveal p-7 rounded-[2.5rem] bg-paper-darker/30 backdrop-blur-sm neu-flat neu-card-lift group" :style="{ '--reveal-delay': `${i * 110}ms` }">
            <div class="flex gap-1 mb-6">
              <Star v-for="s in 5" :key="s" class="w-4 h-4 fill-emerald-500 text-emerald-500" />
            </div>
@@ -795,9 +1244,9 @@ onUnmounted(() => {
     </section>
 
     <!-- Pricing Section -->
-    <section id="pricing" class="scroll-mt-28 md:scroll-mt-32 max-w-7xl mx-auto px-6 py-20 md:py-24 bg-paper-darker/50 rounded-[3rem] relative z-10">
-      <div class="text-center mb-12 md:mb-14">
-        <h2 class="text-3xl md:text-4xl font-black tracking-tight mb-6">Planos que acompanham você</h2>
+    <section id="pricing" class="scroll-mt-[var(--app-section-padding)] max-w-7xl mx-auto px-6 pt-12 pb-[var(--app-section-padding)] bg-paper-darker/50 rounded-[3rem] relative z-10">
+      <div data-reveal class="reveal text-center mb-6 md:mb-8">
+        <h2 class="text-3xl md:text-4xl font-black tracking-tight mb-4">Planos que acompanham você</h2>
         
         <!-- Toggle Phase 2 -->
         <div class="flex items-center justify-center gap-4 mb-8">
@@ -818,29 +1267,31 @@ onUnmounted(() => {
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-5 md:gap-6 px-2 md:px-3">
         <div 
-          v-for="plan in plans" 
+          v-for="(plan, i) in plans" 
           :key="plan.name"
-          class="relative p-7 rounded-[2rem] transition-all duration-500 flex flex-col group neu-card-lift"
-          :class="plan.highlight ? 'bg-white neu-flat z-10' : 'bg-paper neu-flat'"
+          data-reveal
+          class="reveal relative p-8 rounded-[2rem] transition-all duration-500 flex flex-col group neu-card-lift shadow-sm hover:shadow-md"
+          :class="plan.highlight ? 'bg-white' : 'bg-paper'"
+          :style="{ '--reveal-delay': `${i * 90}ms` }"
         >
           <div v-if="plan.highlight" class="absolute -top-4 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-[10px] font-black uppercase tracking-widest px-4 py-1 rounded-full">
             {{ plan.badge }}
           </div>
 
-          <div class="mb-8">
+          <div class="mb-6">
             <h3 class="text-xl font-black mb-2">{{ plan.name }}</h3>
-            <p class="text-slate-500 text-sm">{{ plan.description }}</p>
+            <p class="text-slate-500 text-sm leading-tight">{{ plan.description }}</p>
           </div>
 
           <div class="mb-8">
             <span class="text-4xl font-black tracking-tighter text-slate-900">R$ {{ plan.price }}</span>
-            <span class="text-slate-500">/mês</span>
+            <span class="text-slate-500 text-sm">/mês</span>
           </div>
 
-          <ul class="space-y-4 mb-12 flex-1">
+          <ul class="space-y-4 mb-10 flex-1">
             <li v-for="feat in plan.features" :key="feat" class="flex items-start gap-3 text-sm text-slate-600">
               <CheckCircle2 v-if="plan.highlight" class="w-5 h-5 text-emerald-500 shrink-0" />
-              <Check v-else class="w-5 h-5 text-slate-400 shrink-0" />
+              <Check v-else class="w-4 h-4 text-slate-400 shrink-0" />
               {{ feat }}
             </li>
           </ul>
@@ -857,13 +1308,15 @@ onUnmounted(() => {
     </section>
 
     <!-- FAQ Section -->
-    <section id="faq" class="scroll-mt-28 md:scroll-mt-32 max-w-3xl mx-auto px-6 py-20 md:py-24">
-      <h2 class="text-3xl font-black tracking-tight mb-10 text-center text-slate-900">Perguntas Frequentes</h2>
+    <section id="faq" class="scroll-mt-24 md:scroll-mt-28 max-w-3xl mx-auto px-6 py-16 md:py-20">
+      <h2 data-reveal class="reveal text-3xl font-black tracking-tight mb-10 text-center text-slate-900">Perguntas Frequentes</h2>
       <div class="space-y-3">
         <div 
           v-for="(faq, index) in faqs" 
           :key="index"
-          class="neu-flat neu-card-lift rounded-2xl overflow-hidden transition-all duration-300"
+          data-reveal
+          class="reveal neu-flat neu-card-lift rounded-2xl overflow-hidden transition-all duration-300"
+          :style="{ '--reveal-delay': `${index * 70}ms` }"
         >
           <button 
             @click="toggleFaq(index)"
@@ -883,16 +1336,16 @@ onUnmounted(() => {
     </section>
 
     <!-- CTA Footer -->
-    <section class="max-w-7xl mx-auto px-6 py-16 md:py-20 mb-8">
-      <div class="bg-slate-900 rounded-[3rem] p-9 md:p-10 text-center text-white relative overflow-hidden group">
+    <section class="max-w-7xl mx-auto px-6 py-10 md:py-14 mb-4">
+      <div data-reveal class="reveal bg-slate-900 rounded-[3rem] p-9 md:p-12 text-center text-paper relative overflow-hidden group">
         <div class="relative z-10 animate-fade-in-up">
-          <h2 class="text-4xl md:text-5xl font-black tracking-tight mb-8">Pronto para transformar sua clínica?</h2>
+          <h2 class="text-4xl md:text-5xl font-black tracking-tight mb-8 text-paper">Pronto para transformar sua clínica?</h2>
           <p class="text-slate-400 text-lg max-w-2xl mx-auto mb-12">
             Organize sua operação clínica com previsibilidade, segurança e menos esforço operacional.
           </p>
           <button
             @click="navigateToLogin"
-            class="bg-white text-slate-900 px-10 py-5 rounded-[1.5rem] text-xl font-black hover:scale-105 transition-all duration-300 tap-bounce"
+            class="bg-paper text-slate-900 px-10 py-5 rounded-[1.5rem] text-xl font-black hover:scale-105 transition-all duration-300 tap-bounce"
           >
             Começar Agora Grátis
           </button>
@@ -923,6 +1376,7 @@ onUnmounted(() => {
         <p class="text-sm">© {{ currentYear }} PsicoSecretary. Todos os direitos reservados.</p>
       </div>
     </footer>
+    </div>
   </div>
 </template>
 
@@ -1018,7 +1472,7 @@ onUnmounted(() => {
 
 .timeline-float-line {
   position: absolute;
-  left: 0.8rem;
+  left: 0.62rem;
   top: 0;
   bottom: 0;
   width: 2px;
@@ -1031,7 +1485,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 0.62rem;
-  padding: 0.08rem 0.22rem;
+  padding: 0.08rem 0.12rem;
   border-radius: 999px;
   color: rgba(86, 65, 39, 0.78);
   transition: color 0.24s ease;
@@ -1060,6 +1514,9 @@ onUnmounted(() => {
 }
 
 .timeline-float-label {
+  position: absolute;
+  left: 2.35rem;
+  top: 50%;
   font-size: 0.62rem;
   font-weight: 800;
   letter-spacing: 0.12em;
@@ -1068,14 +1525,18 @@ onUnmounted(() => {
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.52);
   border: 1px solid rgba(129, 100, 60, 0.12);
-  opacity: 0.62;
-  transform: translateX(-3px);
-  transition: opacity 0.25s ease, transform 0.25s ease, background-color 0.25s ease;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) translateX(-6px);
+  transition: opacity 0.18s ease, transform 0.18s ease, background-color 0.25s ease;
 }
 
-.timeline-float-item:hover .timeline-float-label {
-  opacity: 0.84;
-  transform: translateX(0);
+.timeline-float-item:hover .timeline-float-label,
+.timeline-float-item:focus-visible .timeline-float-label {
+  opacity: 0.92;
+  pointer-events: auto;
+  transform: translateY(-50%) translateX(0);
 }
 
 .timeline-float-item.is-active {
@@ -1096,8 +1557,7 @@ onUnmounted(() => {
 }
 
 .timeline-float-item.is-active .timeline-float-label {
-  opacity: 1;
-  transform: translateX(0);
+  /* Keep labels hidden by default to avoid overlapping content. */
   background: rgba(255, 255, 255, 0.82);
 }
 
@@ -1221,6 +1681,24 @@ onUnmounted(() => {
 
 .tap-bounce:active {
   transform: scale(0.95);
+}
+
+.reveal {
+  opacity: 0;
+  transform: translate3d(0, 12px, 0);
+  filter: blur(2px);
+  transition:
+    opacity 0.6s ease,
+    transform 0.6s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.8s ease;
+  transition-delay: var(--reveal-delay, 0ms);
+  will-change: transform, opacity, filter;
+}
+
+.reveal.is-inview {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  filter: none;
 }
 
 .mobile-orbit-backdrop-enter-active,
@@ -1376,8 +1854,15 @@ onUnmounted(() => {
   .timeline-float-item,
   .mobile-orbit-node,
   .mobile-orbit-trigger,
-  .ink-button {
+  .ink-button,
+  .reveal {
     transition: none !important;
+  }
+
+  .reveal {
+    opacity: 1;
+    transform: none;
+    filter: none;
   }
 }
 </style>

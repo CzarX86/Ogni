@@ -68,6 +68,57 @@ self.addEventListener('message', (event) => {
   }
 })
 
+self.addEventListener('push', (event) => {
+  const payload = (() => {
+    try {
+      return event.data?.json?.() || {}
+    } catch {
+      try {
+        return { body: event.data?.text?.() || '' }
+      } catch {
+        return {}
+      }
+    }
+  })()
+
+  const title = String(payload?.title || 'PsicoSecretary')
+  const body = String(payload?.body || 'Você tem uma nova atualização.')
+  const url = String(payload?.data?.url || payload?.url || '/')
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: '/pwa-icon-192.png',
+      badge: '/pwa-icon-192.png',
+      data: {
+        ...(payload?.data || {}),
+        url,
+      },
+    }),
+  )
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const targetUrl = String(event.notification?.data?.url || '/')
+
+  event.waitUntil(
+    (async () => {
+      const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      for (const client of allClients) {
+        if ('focus' in client) {
+          await client.focus()
+          if ('navigate' in client) {
+            await client.navigate(targetUrl)
+          }
+          return
+        }
+      }
+      await self.clients.openWindow(targetUrl)
+    })(),
+  )
+})
+
 self.addEventListener('fetch', (event) => {
   const request = event.request
   if (request.method !== 'GET') return

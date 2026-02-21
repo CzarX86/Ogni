@@ -26,6 +26,7 @@ import {
   BookOpen,
   Book,
   Sparkles,
+  Bot,
   CreditCard,
   Palette,
   Shield,
@@ -116,10 +117,14 @@ const hasAccountantRole = computed(() => {
   const roles = Array.isArray(permissions.value?.roles) ? permissions.value.roles : []
   return roles.includes('accountant')
 })
+const hasOwnerRole = computed(() => {
+  const roles = Array.isArray(permissions.value?.roles) ? permissions.value.roles : []
+  return Boolean(permissions.value?.is_owner) || roles.includes('owner') || roles.includes('admin')
+})
 const isAccountantMode = computed(() => hasAccountantRole.value && !isActualOwner.value)
 const isAccountantNavigation = computed(() => isAccountantMode.value || perspective.value === 'accountant')
 const showSubscriptionMenuItem = computed(() => perspective.value === 'psychologist' && !isAccountantMode.value)
-const showPerspectiveShortcuts = computed(() => isActualOwner.value)
+const showPerspectiveShortcuts = computed(() => isActualOwner.value || hasOwnerRole.value)
 const showGeneralAccountActions = computed(() => true)
 const profile = ref<any>(null)
 
@@ -185,15 +190,10 @@ const menuGroups = computed<MenuGroup[]>(() => {
         label: 'Paciente',
         icon: Users,
         items: [
+          { label: 'Agenda', icon: LayoutDashboard, path: '/patient/agenda', activePrefixes: ['/patient/agenda'] },
+          { label: 'Contratos', icon: FileText, path: '/patient/contracts', activePrefixes: ['/patient/contracts'] },
           { label: 'Financeiro', icon: Banknote, path: '/finance', activePrefixes: ['/finance'] },
-          { label: 'Meus Documentos', icon: FileText, path: '/records' },
         ],
-      },
-      {
-        id: 'resources',
-        label: 'Recursos',
-        icon: Book,
-        items: [{ label: 'Documentação', icon: Book, path: '/docs', activePrefixes: ['/docs'] }],
       },
     ]
   }
@@ -205,13 +205,14 @@ const menuGroups = computed<MenuGroup[]>(() => {
         label: 'Administração',
         icon: Shield,
         items: [
-          { label: 'Visão Geral', icon: LayoutDashboard, path: '/dashboard', query: { tab: 'overview' } },
-          { label: 'Operação & Suporte', icon: Users, path: '/dashboard', query: { tab: 'operations' } },
-          { label: 'Integrações', icon: Sparkles, path: '/dashboard', query: { tab: 'integrations' } },
-          { label: 'Operação Contábil', icon: Banknote, path: '/dashboard', query: { tab: 'accounting' } },
-          { label: 'Onboarding FAQ', icon: FileText, path: '/dashboard', query: { tab: 'onboarding' } },
-          { label: 'Curadoria IA', icon: BookOpen, path: '/curator' },
-          { label: 'Orb Studio', icon: Palette, path: '/admin/orb', activePrefixes: ['/admin/orb'] },
+          { label: 'Visão Geral', icon: LayoutDashboard, path: '/admin/overview', activePrefixes: ['/admin/overview'] },
+          { label: 'Operação & Suporte', icon: Users, path: '/admin/operations', activePrefixes: ['/admin/operations'] },
+          { label: 'Integrações', icon: Sparkles, path: '/admin/integrations', activePrefixes: ['/admin/integrations'] },
+          { label: 'Operação Contábil', icon: Banknote, path: '/admin/accounting', activePrefixes: ['/admin/accounting'] },
+          { label: 'Onboarding', icon: FileText, path: '/admin/onboarding', activePrefixes: ['/admin/onboarding'] },
+          { label: 'Aprovações HL', icon: Check, path: '/admin/approvals', activePrefixes: ['/admin/approvals'] },
+          { label: 'Logs Tool Calling', icon: Sparkles, path: '/admin/ai-logs', activePrefixes: ['/admin/ai-logs'] },
+          { label: 'Matriz de Pacotes', icon: CreditCard, path: '/admin/billing-matrix', activePrefixes: ['/admin/billing-matrix'] },
         ],
       },
       {
@@ -220,6 +221,7 @@ const menuGroups = computed<MenuGroup[]>(() => {
         icon: Banknote,
         items: [
           { label: 'Painel Financeiro', icon: Banknote, path: '/finance', activePrefixes: ['/finance'] },
+          { label: 'Extrato IA', icon: Sparkles, path: '/ai/extrato', activePrefixes: ['/ai/extrato'] },
         ],
       },
       {
@@ -227,7 +229,9 @@ const menuGroups = computed<MenuGroup[]>(() => {
         label: 'Recursos',
         icon: Sparkles,
         items: [
-          { label: 'Extrato IA', icon: Sparkles, path: '/ai/extrato', activePrefixes: ['/ai/extrato'] },
+          { label: 'Inteligência IA', icon: Bot, path: '/admin/ai' },
+          { label: 'Curadoria IA', icon: BookOpen, path: '/curator', activePrefixes: ['/curator'] },
+          { label: 'Orb Studio', icon: Palette, path: '/admin/orb', activePrefixes: ['/admin/orb'] },
           { label: 'Galeria Orb', icon: Sparkles, path: '/orb-test', activePrefixes: ['/orb-test'] },
           { label: 'Documentação', icon: Book, path: '/docs', activePrefixes: ['/docs'] },
         ],
@@ -327,6 +331,12 @@ const compactTaskUpdate = (text: string) => {
 
 const openAssistantChat = () => {
   openAssistantSheet({ channel: 'chat' })
+}
+
+const handleNavbarOrbClick = (event: MouseEvent) => {
+  const target = event.target as HTMLElement | null
+  if (target?.closest('[data-orb-dot="true"]')) return
+  openAssistantChat()
 }
 
 const openTaskDetailFromOrb = (taskId: string) => {
@@ -496,16 +506,21 @@ watch(recentTasks, (tasks) => {
           </HoverCardContent>
         </HoverCard>
 
+      </div>
+
+      <div class="flex items-center gap-4">
         <HoverCard v-if="showPerspectiveShortcuts" :open-delay="50" :close-delay="120">
           <HoverCardTrigger as-child>
             <Button
               variant="ghost"
-              class="ml-1 h-10 w-10 rounded-full border border-slate-200 bg-white p-0 shadow-sm hover:bg-slate-50 hover:shadow"
-              :title="`Atalho de visão: ${currentPerspectiveOption.label}`"
+              class="hidden md:inline-flex h-9 items-center gap-2 rounded-full border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 hover:shadow"
+              :title="`Alternar visão (${currentPerspectiveOption.label})`"
             >
-              <span :class="['h-8 w-8 rounded-full flex items-center justify-center', currentPerspectiveOption.colorClass]">
-                <component :is="currentPerspectiveOption.icon" class="w-4 h-4" />
+              <span :class="['h-6 w-6 rounded-full flex items-center justify-center', currentPerspectiveOption.colorClass]">
+                <component :is="currentPerspectiveOption.icon" class="w-3.5 h-3.5" />
               </span>
+              <span class="hidden lg:inline">Prisma</span>
+              <ChevronDown class="w-3.5 h-3.5 text-slate-500" />
             </Button>
           </HoverCardTrigger>
           <HoverCardContent align="end" side="bottom" :side-offset="10" class="w-60 rounded-2xl p-2 bg-white/95 backdrop-blur-xl border-slate-100 shadow-xl">
@@ -527,16 +542,14 @@ watch(recentTasks, (tasks) => {
             </div>
           </HoverCardContent>
         </HoverCard>
-      </div>
 
-      <div class="flex items-center gap-4">
         <div v-if="showOrbInNavbar" class="hidden md:flex items-center gap-2 mr-2">
-          <div class="group/orb relative">
+          <div class="group/orb relative" @click="handleNavbarOrbClick">
             <button
               type="button"
               class="relative rounded-full p-0.5 transition-transform duration-300 hover:scale-105 active:scale-95"
               title="AI Assistant"
-              @click="openAssistantChat"
+              @click.stop="openAssistantChat"
             >
               <AssistantOrb
                 :size="40"
@@ -551,6 +564,7 @@ watch(recentTasks, (tasks) => {
                 v-for="dot in orbTaskDots"
                 :key="dot.task.id"
                 type="button"
+                data-orb-dot="true"
                 :style="dot.style"
                 :class="[
                   'absolute h-2.5 w-2.5 rounded-full border transition-all duration-300 pointer-events-auto',

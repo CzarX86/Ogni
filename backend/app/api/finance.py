@@ -1,6 +1,27 @@
-from fastapi import APIRouter, HTTPException, Depends, Security
+from fastapi import APIRouter, HTTPException, Depends, Security, Query
 from app.services.firebase import firebase_service
-from app.services.auth import get_psychologist_id, get_current_user, resolve_finance_scope_for_user, get_roles_for_user
+from app.services.auth import (
+    get_psychologist_id,
+    get_current_user,
+    resolve_finance_scope_for_user,
+    get_roles_for_user,
+    get_accountant_psychologist_ids,
+)
+from app.services.mock_payments import (
+    MOCK_PAYMENT_NOTICE,
+    MockParty,
+    create_mock_payment_transaction,
+    get_mock_payment_transaction,
+    list_mock_payment_transactions,
+    verify_mock_payment_transaction,
+)
+from app.services.billing_catalog import (
+    DEFAULT_PLAN_CODE,
+    apply_plan_defaults,
+    get_ai_feature_price,
+    list_billing_catalog,
+)
+from app.services.feature_access import resolve_feature_access
 from app.models.schemas import (
     FinancialRecord, RecurringExpense, Patient, Appointment, 
     FinancialRecordType, RecurringExpenseType, AppointmentStatus,
@@ -13,6 +34,7 @@ import calendar
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 router = APIRouter(prefix="/finance", tags=["finance"])
+ACCOUNTANT_LINK_COLLECTION = "psychologist_accountant_links"
 
 RECURRING_EXPENSE_DEFAULTS: list[dict] = [
     {"preset_key": "room_rent", "description": "Aluguel da sala", "type": RecurringExpenseType.FIXED},
@@ -310,6 +332,12 @@ def _coerce_datetime(value: object) -> Optional[datetime]:
     return None
 
 
+def _to_iso(value: object) -> object:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return value
+
+
 def _sanitize_description(record: FinancialRecord) -> str:
     text = (record.description or "").strip()
     if not text:
@@ -323,6 +351,37 @@ def _sanitize_description(record: FinancialRecord) -> str:
     if "paciente" in lowered or "sessão" in lowered or "sessao" in lowered:
         return "Lançamento de atendimento"
     return text[:120]
+
+
+def _resolve_feature_access_with_plan(
+    *,
+    user_id: str,
+    tenant_id: str,
+    feature_code: str,
+    plan: Dict[str, Any],
+    at: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    resolved_at = _coerce_datetime(at) or datetime.utcnow()
+    grant_result = resolve_feature_access(
+        user_id=user_id,
+        tenant_id=tenant_id,
+        feature_code=feature_code,
+        at=resolved_at,
+    )
+    if grant_result.get("source") == "grant":
+        return grant_result
+
+    features_enabled = plan.get("features_enabled") or []
+    feature_limits = plan.get("feature_limits") or {}
+    allowed = feature_code in features_enabled
+    limit_value = feature_limits.get(feature_code)
+    if allowed or limit_value is not None:
+        return {
+            "allowed": True,
+            "limit_value": limit_value,
+            "source": "plan",
+        }
+    return {"allowed": False, "limit_value": None, "source": "plan"}
 
 
 def _build_accountant_entries(records: List[FinancialRecord]) -> List[Dict]:
@@ -449,6 +508,322 @@ class AccountantMonthClosePayload(BaseModel):
     month: int
     year: int
     psychologist_id: Optional[str] = None
+
+
+class MockSubscriptionPaymentPayload(BaseModel):
+    amount: Optional[float] = None
+    currency: str = "BRL"
+    description: Optional[str] = None
+
+
+class MockSubscriptionPlanPayload(BaseModel):
+    plan_code: str
+
+
+class MockTokenOveragePayload(BaseModel):
+    used_tokens: int
+    included_tokens: Optional[int] = None
+    unit_price: Optional[float] = None
+    description: Optional[str] = None
+
+
+class MockAIFeaturePayload(BaseModel):
+    feature_code: str
+    quantity: float = 1.0
+    unit_price: Optional[float] = None
+    description: Optional[str] = None
+
+
+class MockAccountantPaymentPayload(BaseModel):
+    accountant_id: str
+    amount: float
+    fee_percent: Optional[float] = None
+    description: Optional[str] = None
+
+
+def _serialize_datetime_values(value: object) -> object:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, list):
+        return [_serialize_datetime_values(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _serialize_datetime_values(item) for key, item in value.items()}
+    return value
+
+
+def _get_psychologist_raw(psychologist_id: str) -> Dict:
+    doc = firebase_service.db.collection("psychologists").document(psychologist_id).get()
+    if not doc.exists:
+        return {}
+    return doc.to_dict() or {}
+
+
+def _create_mock_expense_record(
+    *,
+    psychologist_id: str,
+    amount: float,
+    description: str,
+    patient_id: Optional[str] = None,
+    appointment_id: Optional[str] = None,
+    transaction: Optional[Dict] = None,
+) -> Optional[str]:
+    safe_amount = _normalize_money(amount, 0.0)
+    if safe_amount <= 0:
+        return None
+
+    security = transaction.get("security") if isinstance(transaction, dict) and isinstance(transaction.get("security"), dict) else {}
+    confirmation_hash = str(security.get("chain_hash") or "").strip() or None
+    signature = str(security.get("signature") or "").strip() or None
+    confirmed_at = security.get("confirmed_at")
+
+    record = FinancialRecord(
+        psychologist_id=psychologist_id,
+        patient_id=patient_id,
+        appointment_id=appointment_id,
+        amount=safe_amount,
+        description=description,
+        date=datetime.utcnow(),
+        type=FinancialRecordType.EXPENSE,
+        payment_transaction_id=(transaction or {}).get("id"),
+        payment_flow_type=(transaction or {}).get("flow_type"),
+        payment_mode=(transaction or {}).get("mode"),
+        payment_status=(transaction or {}).get("status"),
+        payment_confirmed_at=confirmed_at,
+        payment_confirmation_hash=confirmation_hash,
+        payment_signature=signature,
+        payment_integrity_ok=True if confirmation_hash and signature else None,
+    )
+    return firebase_service.create("financial_records", record, user_id=psychologist_id)
+
+
+def _normalize_money(value: object, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except Exception:
+        return float(default)
+
+
+def _normalize_assignment_additional_services(values: object) -> List[Dict]:
+    if not isinstance(values, list):
+        return []
+    services: List[Dict] = []
+    for item in values:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("label") or "").strip()
+        if not name:
+            continue
+        billing_type = str(item.get("billing_type") or "monthly").strip().lower()
+        if billing_type not in {"monthly", "oneoff", "annual"}:
+            billing_type = "monthly"
+        amount = _normalize_money(item.get("amount"), 0.0)
+        if amount < 0:
+            amount = 0.0
+        services.append(
+            {
+                "name": name,
+                "amount": amount,
+                "billing_type": billing_type,
+                "billing_month": item.get("billing_month"),
+                "billing_year": item.get("billing_year"),
+                "notes": item.get("notes"),
+            }
+        )
+    return services
+
+
+def _service_applies_to_period(service: Dict, month: int, year: int) -> bool:
+    billing_type = str(service.get("billing_type") or "monthly").strip().lower()
+    if billing_type == "monthly":
+        return True
+    if billing_type == "annual":
+        service_month = service.get("billing_month")
+        if isinstance(service_month, int):
+            return service_month == month
+        return month == 4  # default: mês mais comum de IR
+    if billing_type == "oneoff":
+        service_month = service.get("billing_month")
+        service_year = service.get("billing_year")
+        if isinstance(service_month, int) and isinstance(service_year, int):
+            return service_month == month and service_year == year
+        if isinstance(service_month, int):
+            return service_month == month
+        return False
+    return False
+
+
+def _compute_assignment_finance(link: Dict, month: int, year: int) -> Dict:
+    payout_amount = _normalize_money(link.get("payout_amount"), 0.0)
+    charge_amount = _normalize_money(link.get("psychologist_charge_amount"), payout_amount)
+    relationship_cost_amount = _normalize_money(link.get("relationship_cost_amount"), 0.0)
+    if charge_amount < 0:
+        charge_amount = 0.0
+    if relationship_cost_amount < 0:
+        relationship_cost_amount = 0.0
+
+    additional_services = _normalize_assignment_additional_services(link.get("additional_services"))
+    additional_applied = [
+        {
+            "name": service["name"],
+            "amount": service["amount"],
+            "billing_type": service["billing_type"],
+        }
+        for service in additional_services
+        if _service_applies_to_period(service, month, year)
+    ]
+    additional_total = sum(_normalize_money(item.get("amount"), 0.0) for item in additional_applied)
+
+    gross = payout_amount + additional_total
+    net = gross - relationship_cost_amount
+
+    return {
+        "payout_amount": payout_amount,
+        "psychologist_charge_amount": charge_amount,
+        "relationship_cost_amount": relationship_cost_amount,
+        "additional_services": additional_applied,
+        "additional_total": additional_total,
+        "gross": gross,
+        "net": net,
+    }
+
+
+def _list_accountant_links_for_scope(user: Dict, explicit_psychologist_id: Optional[str] = None) -> List[Dict]:
+    roles = get_roles_for_user(user)
+    is_owner = "owner" in roles
+
+    uid = user.get("uid")
+    if not uid:
+        raise HTTPException(status_code=401, detail="Usuário inválido.")
+
+    allowed_ids: List[str] = []
+    if explicit_psychologist_id:
+        allowed_ids = [resolve_finance_scope_for_user(user, explicit_psychologist_id)]
+    elif is_owner:
+        # Owner can inspect all accountant links.
+        pass
+    else:
+        allowed_ids = list(dict.fromkeys(get_accountant_psychologist_ids(user)))
+
+    docs = list(firebase_service.db.collection(ACCOUNTANT_LINK_COLLECTION).stream())
+    links: List[Dict] = []
+    for doc in docs:
+        item = doc.to_dict() or {}
+        psychologist_id = item.get("psychologist_id")
+        if not isinstance(psychologist_id, str) or not psychologist_id:
+            continue
+
+        if is_owner:
+            if explicit_psychologist_id and psychologist_id != explicit_psychologist_id:
+                continue
+            links.append(item)
+            continue
+
+        accountant_uid = item.get("accountant_uid")
+        if accountant_uid != uid:
+            continue
+        if allowed_ids and psychologist_id not in allowed_ids:
+            continue
+        links.append(item)
+
+    if not links and not is_owner:
+        # Fallback when link documents are not created yet: expose allowed claim IDs only.
+        fallback_ids = list(dict.fromkeys(get_accountant_psychologist_ids(user)))
+        if explicit_psychologist_id:
+            fallback_ids = [pid for pid in fallback_ids if pid == explicit_psychologist_id]
+        for psychologist_id in fallback_ids:
+            links.append({"psychologist_id": psychologist_id, "status": "active"})
+
+    return links
+
+
+def _build_accountant_portfolio_payload(user: Dict, month: int, year: int, psychologist_id: Optional[str] = None) -> Dict:
+    links = _list_accountant_links_for_scope(user, psychologist_id)
+    if not links:
+        return {
+            "scope": {"month": month, "year": year},
+            "summary": {
+                "psychologists_count": 0,
+                "active_count": 0,
+                "gross": 0.0,
+                "cost": 0.0,
+                "net": 0.0,
+                "payout": 0.0,
+                "charge": 0.0,
+                "additional_total": 0.0,
+            },
+            "relationships": [],
+        }
+
+    psychologist_map: Dict[str, Dict] = {}
+    psychologist_ids = [item.get("psychologist_id") for item in links if isinstance(item.get("psychologist_id"), str)]
+    for pid in psychologist_ids:
+        if pid in psychologist_map:
+            continue
+        doc = firebase_service.db.collection("psychologists").document(pid).get()
+        if doc.exists:
+            psychologist_map[pid] = doc.to_dict() or {}
+        else:
+            psychologist_map[pid] = {}
+
+    relationships: List[Dict] = []
+    totals = {
+        "gross": 0.0,
+        "cost": 0.0,
+        "net": 0.0,
+        "payout": 0.0,
+        "charge": 0.0,
+        "additional_total": 0.0,
+    }
+    active_count = 0
+
+    for link in links:
+        pid = str(link.get("psychologist_id") or "").strip()
+        if not pid:
+            continue
+        status = str(link.get("status") or "active").strip().lower()
+        if status not in {"active", "inactive", "paused"}:
+            status = "active"
+        if status == "active":
+            active_count += 1
+
+        psychologist = psychologist_map.get(pid) or {}
+        finance = _compute_assignment_finance(link, month, year)
+        totals["gross"] += finance["gross"]
+        totals["cost"] += finance["relationship_cost_amount"]
+        totals["net"] += finance["net"]
+        totals["payout"] += finance["payout_amount"]
+        totals["charge"] += finance["psychologist_charge_amount"]
+        totals["additional_total"] += finance["additional_total"]
+
+        relationships.append(
+            {
+                "psychologist_id": pid,
+                "psychologist_name": psychologist.get("name") or link.get("psychologist_name") or "Psicólogo",
+                "psychologist_email": psychologist.get("email") or None,
+                "accountant_uid": link.get("accountant_uid"),
+                "billing_model": str(link.get("billing_model") or "mensal"),
+                "status": status,
+                "assigned_at": _to_iso(link.get("assigned_at")),
+                "finance": finance,
+            }
+        )
+
+    relationships.sort(key=lambda item: (0 if item["status"] == "active" else 1, item["psychologist_name"].lower()))
+
+    return {
+        "scope": {"month": month, "year": year},
+        "summary": {
+            "psychologists_count": len(relationships),
+            "active_count": active_count,
+            "gross": float(totals["gross"]),
+            "cost": float(totals["cost"]),
+            "net": float(totals["net"]),
+            "payout": float(totals["payout"]),
+            "charge": float(totals["charge"]),
+            "additional_total": float(totals["additional_total"]),
+        },
+        "relationships": relationships,
+    }
 
 @router.get("/dashboard")
 async def get_dashboard(psychologist_id: str = Depends(get_psychologist_id)):
@@ -586,7 +961,16 @@ async def create_record(record_in: FinancialRecordCreate, psychologist_id: str =
         amount=record_in.amount,
         description=record_in.description,
         date=record_in.date or datetime.utcnow(),
-        type=record_in.type
+        type=record_in.type,
+        payment_transaction_id=record_in.payment_transaction_id,
+        payment_flow_type=record_in.payment_flow_type,
+        payment_mode=record_in.payment_mode,
+        payment_status=record_in.payment_status,
+        payment_confirmation_hash=record_in.payment_confirmation_hash,
+        payment_signature=record_in.payment_signature,
+        payment_integrity_ok=(
+            True if record_in.payment_confirmation_hash and record_in.payment_signature else None
+        ),
     )
     record_id = firebase_service.create("financial_records", record, user_id=psychologist_id)
     
@@ -599,6 +983,500 @@ async def create_record(record_in: FinancialRecordCreate, psychologist_id: str =
             firebase_service.update("appointments", record_in.appointment_id, appointment, user_id=psychologist_id)
             
     return record_id
+
+
+@router.get("/mock/transactions")
+async def list_mock_transactions(
+    limit: int = 40,
+    flow_type: Optional[str] = None,
+    patient_id: Optional[str] = None,
+    psychologist_id: Optional[str] = None,
+    include_integrity: bool = True,
+    user: Dict = Security(get_current_user),
+):
+    scope_psychologist_id = resolve_finance_scope_for_user(user, psychologist_id)
+    transactions = list_mock_payment_transactions(
+        psychologist_id=scope_psychologist_id,
+        limit=limit,
+        flow_type=flow_type,
+        patient_id=patient_id,
+    )
+    enriched: List[Dict] = []
+    for item in transactions:
+        payload = dict(item)
+        if include_integrity:
+            payload["integrity"] = verify_mock_payment_transaction(payload)
+        enriched.append(payload)
+    return {
+        "notice": MOCK_PAYMENT_NOTICE,
+        "psychologist_id": scope_psychologist_id,
+        "transactions": [_serialize_datetime_values(item) for item in enriched],
+    }
+
+
+@router.get("/mock/billing-catalog")
+async def get_mock_billing_catalog():
+    return {
+        "notice": MOCK_PAYMENT_NOTICE,
+        "default_plan_code": DEFAULT_PLAN_CODE,
+        "plans": list_billing_catalog(),
+    }
+
+
+@router.get("/feature-access/resolve")
+async def resolve_feature_access_finance(
+    feature_code: str = Query(..., max_length=120),
+    tenant_id: Optional[str] = None,
+    at: Optional[str] = None,
+    user: Dict = Security(get_current_user),
+):
+    scope_psychologist_id = resolve_finance_scope_for_user(user, tenant_id)
+    resolved_at = _coerce_datetime(at) or datetime.utcnow()
+    raw_psychologist = _get_psychologist_raw(scope_psychologist_id)
+    subscription = raw_psychologist.get("subscription") if isinstance(raw_psychologist.get("subscription"), dict) else {}
+    plan = apply_plan_defaults(subscription, as_of=resolved_at)
+    result = _resolve_feature_access_with_plan(
+        user_id=scope_psychologist_id,
+        tenant_id=scope_psychologist_id,
+        feature_code=feature_code,
+        plan=plan,
+        at=resolved_at,
+    )
+    return {
+        "as_of": resolved_at.isoformat(),
+        "feature_code": feature_code,
+        **result,
+    }
+
+
+@router.get("/mock/transactions/{transaction_id}/verify")
+async def verify_mock_transaction(
+    transaction_id: str,
+    psychologist_id: Optional[str] = None,
+    user: Dict = Security(get_current_user),
+):
+    scope_psychologist_id = resolve_finance_scope_for_user(user, psychologist_id)
+    transaction = get_mock_payment_transaction(transaction_id)
+    if not transaction:
+        raise HTTPException(status_code=404, detail="Transação mock não encontrada.")
+    owner_psychologist_id = str(transaction.get("psychologist_id") or "").strip()
+    if owner_psychologist_id != scope_psychologist_id:
+        raise HTTPException(status_code=403, detail="Sem permissão para acessar esta transação.")
+    integrity = verify_mock_payment_transaction(transaction)
+    return {
+        "notice": MOCK_PAYMENT_NOTICE,
+        "transaction_id": transaction_id,
+        "psychologist_id": scope_psychologist_id,
+        "integrity": integrity,
+    }
+
+
+@router.post("/mock/subscription/set-plan")
+async def set_mock_subscription_plan(
+    payload: MockSubscriptionPlanPayload,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    requested_plan_code = str(payload.plan_code or "").strip().lower()
+    catalog = list_billing_catalog()
+    if requested_plan_code not in catalog:
+        available_codes = ", ".join(sorted(catalog.keys()))
+        raise HTTPException(status_code=400, detail=f"Plano inválido. Opções disponíveis: {available_codes}.")
+
+    raw_psychologist = _get_psychologist_raw(psychologist_id)
+    current_subscription = raw_psychologist.get("subscription") if isinstance(raw_psychologist.get("subscription"), dict) else {}
+    target_plan = catalog[requested_plan_code]
+    base = apply_plan_defaults(
+        {
+            **current_subscription,
+            "platform_plan_code": requested_plan_code,
+            "plan_name": target_plan.get("plan_name"),
+            "amount": target_plan.get("subscription_amount"),
+            "billing_cycle": target_plan.get("billing_cycle"),
+            "currency": target_plan.get("currency"),
+            "payment_mode": target_plan.get("payment_mode"),
+            "payment_fee_included": target_plan.get("payment_fee_included"),
+            "checkout_fee_percent": target_plan.get("checkout_fee_percent"),
+            "included_tokens_monthly": target_plan.get("included_tokens_monthly"),
+            "token_overage_unit_price": target_plan.get("token_overage_unit_price"),
+            "accountant_payout_fee_percent": target_plan.get("accountant_payout_fee_percent"),
+            "ai_feature_prices": target_plan.get("ai_feature_prices"),
+        }
+    )
+    next_status = "trialing" if requested_plan_code == "free" else "active"
+    now = datetime.utcnow()
+    next_subscription = {
+        **base,
+        "platform_plan_code": requested_plan_code,
+        "status": next_status,
+        "started_at": current_subscription.get("started_at") or now.isoformat(),
+        "next_billing_date": (now + timedelta(days=30)).isoformat(),
+    }
+    firebase_service.update("psychologists", psychologist_id, {"subscription": next_subscription}, user_id=psychologist_id)
+
+    return {
+        "message": "Plano mock atualizado com sucesso.",
+        "notice": MOCK_PAYMENT_NOTICE,
+        "subscription": _serialize_datetime_values(next_subscription),
+    }
+
+
+@router.post("/mock/subscription/pay")
+async def run_mock_subscription_payment(
+    payload: MockSubscriptionPaymentPayload,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    raw_psychologist = _get_psychologist_raw(psychologist_id)
+    subscription = raw_psychologist.get("subscription") if isinstance(raw_psychologist.get("subscription"), dict) else {}
+    effective_subscription = apply_plan_defaults(subscription)
+    psychologist_name = str(raw_psychologist.get("name") or "Psicólogo").strip() or "Psicólogo"
+
+    current_amount = _normalize_money(effective_subscription.get("amount"), 0.0)
+    requested_amount = _normalize_money(payload.amount, current_amount) if payload.amount is not None else current_amount
+    amount = requested_amount if requested_amount >= 0 else 0.0
+    currency = str(payload.currency or effective_subscription.get("currency") or "BRL").strip().upper() or "BRL"
+    plan_name = str(effective_subscription.get("plan_name") or "Plano Professional").strip() or "Plano Professional"
+    plan_code = str(effective_subscription.get("platform_plan_code") or "pro").strip().lower() or "pro"
+    billing_cycle = str(effective_subscription.get("billing_cycle") or "monthly").strip().lower()
+    normalized_cycle = "yearly" if billing_cycle == "yearly" else "monthly"
+
+    transaction = create_mock_payment_transaction(
+        psychologist_id=psychologist_id,
+        flow_type="psychologist_subscription",
+        amount=amount,
+        currency=currency,
+        payer=MockParty(
+            entity_type="psychologist",
+            entity_id=psychologist_id,
+            display_name=psychologist_name,
+        ),
+        payee=MockParty(
+            entity_type="platform",
+            entity_id="psicosecretary",
+            display_name="PsicoSecretary Plataforma",
+        ),
+        description=payload.description or f"Assinatura SaaS ({plan_name}) em modo de teste",
+        fee_percent=0.0,
+        metadata={
+            "plan_name": plan_name,
+            "plan_code": plan_code,
+            "billing_cycle": normalized_cycle,
+            "charge_type": "subscription",
+            "test_mode": True,
+        },
+        reference_key=f"subscription:{psychologist_id}:{datetime.utcnow().isoformat()}",
+        force_status="succeeded" if amount <= 0 else None,
+    )
+
+    now = datetime.utcnow()
+    next_cycle_days = 365 if normalized_cycle == "yearly" else 30
+    updated_subscription = apply_plan_defaults({
+        **effective_subscription,
+        "plan_name": plan_name,
+        "platform_plan_code": plan_code,
+        "status": (
+            "trialing"
+            if amount <= 0
+            else ("active" if transaction.get("status") == "succeeded" else "past_due")
+        ),
+        "billing_cycle": normalized_cycle,
+        "amount": amount,
+        "currency": currency,
+        "started_at": effective_subscription.get("started_at") or now.isoformat(),
+        "next_billing_date": (now + timedelta(days=next_cycle_days)).isoformat(),
+        "cancel_at_period_end": False,
+        "customer_portal_url": None,
+    })
+    firebase_service.update(
+        "psychologists",
+        psychologist_id,
+        {"subscription": updated_subscription},
+        user_id=psychologist_id,
+    )
+
+    _create_mock_expense_record(
+        psychologist_id=psychologist_id,
+        amount=amount,
+        description=f"Assinatura da plataforma ({plan_name}) - modo teste",
+        transaction=transaction,
+    )
+
+    return {
+        "message": "Pagamento de assinatura simulado no backend.",
+        "notice": MOCK_PAYMENT_NOTICE,
+        "plan_code": plan_code,
+        "transaction": _serialize_datetime_values(transaction),
+        "subscription": _serialize_datetime_values(updated_subscription),
+    }
+
+
+@router.post("/mock/token-overage/charge")
+async def run_mock_token_overage_charge(
+    payload: MockTokenOveragePayload,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    raw_psychologist = _get_psychologist_raw(psychologist_id)
+    subscription = raw_psychologist.get("subscription") if isinstance(raw_psychologist.get("subscription"), dict) else {}
+    effective_subscription = apply_plan_defaults(subscription)
+    plan_code = str(effective_subscription.get("platform_plan_code") or "pro").strip().lower() or "pro"
+
+    feature_check = _resolve_feature_access_with_plan(
+        user_id=psychologist_id,
+        tenant_id=psychologist_id,
+        feature_code="token_overage",
+        plan=effective_subscription,
+        at=datetime.utcnow(),
+    )
+    if not feature_check.get("allowed"):
+        raise HTTPException(status_code=403, detail="Funcionalidade de excedente de tokens não habilitada.")
+
+    used_tokens = max(int(payload.used_tokens or 0), 0)
+    included_tokens = max(
+        int(
+            payload.included_tokens
+            if payload.included_tokens is not None
+            else effective_subscription.get("included_tokens_monthly", 0)
+        ),
+        0,
+    )
+    overage_tokens = max(used_tokens - included_tokens, 0)
+    unit_price = _normalize_money(
+        payload.unit_price if payload.unit_price is not None else effective_subscription.get("token_overage_unit_price"),
+        0.0,
+    )
+    amount = round(overage_tokens * unit_price, 2)
+
+    if amount <= 0:
+        return {
+            "message": "Sem cobrança: não houve excedente de tokens para este período.",
+            "notice": MOCK_PAYMENT_NOTICE,
+            "plan_code": plan_code,
+            "included_tokens": included_tokens,
+            "unit_price": unit_price,
+            "overage_tokens": overage_tokens,
+            "transaction": None,
+        }
+
+    psychologist_name = str(raw_psychologist.get("name") or "Psicólogo").strip() or "Psicólogo"
+
+    transaction = create_mock_payment_transaction(
+        psychologist_id=psychologist_id,
+        flow_type="psychologist_token_overage",
+        amount=amount,
+        currency="BRL",
+        payer=MockParty(
+            entity_type="psychologist",
+            entity_id=psychologist_id,
+            display_name=psychologist_name,
+        ),
+        payee=MockParty(
+            entity_type="platform",
+            entity_id="psicosecretary",
+            display_name="PsicoSecretary Plataforma",
+        ),
+        description=payload.description or "Cobrança de excedente de tokens (modo teste)",
+        fee_percent=0.0,
+        metadata={
+            "used_tokens": used_tokens,
+            "included_tokens": included_tokens,
+            "overage_tokens": overage_tokens,
+            "unit_price": unit_price,
+            "plan_code": plan_code,
+            "charge_type": "token_overage",
+            "test_mode": True,
+        },
+        reference_key=f"token-overage:{psychologist_id}:{datetime.utcnow().isoformat()}",
+    )
+
+    _create_mock_expense_record(
+        psychologist_id=psychologist_id,
+        amount=amount,
+        description="Excedente de tokens de IA - modo teste",
+        transaction=transaction,
+    )
+
+    return {
+        "message": "Cobrança de excedente simulada com sucesso.",
+        "notice": MOCK_PAYMENT_NOTICE,
+        "plan_code": plan_code,
+        "included_tokens": included_tokens,
+        "unit_price": unit_price,
+        "overage_tokens": overage_tokens,
+        "transaction": _serialize_datetime_values(transaction),
+    }
+
+
+@router.post("/mock/ai-feature/charge")
+async def run_mock_ai_feature_charge(
+    payload: MockAIFeaturePayload,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    raw_psychologist = _get_psychologist_raw(psychologist_id)
+    subscription = raw_psychologist.get("subscription") if isinstance(raw_psychologist.get("subscription"), dict) else {}
+    effective_subscription = apply_plan_defaults(subscription)
+    plan_code = str(effective_subscription.get("platform_plan_code") or "pro").strip().lower() or "pro"
+
+    feature_check = _resolve_feature_access_with_plan(
+        user_id=psychologist_id,
+        tenant_id=psychologist_id,
+        feature_code=feature_code,
+        plan=effective_subscription,
+        at=datetime.utcnow(),
+    )
+    if not feature_check.get("allowed"):
+        raise HTTPException(status_code=403, detail=f"Funcionalidade {feature_code} não habilitada para este plano.")
+
+    feature_code = (payload.feature_code or "").strip() or "ai_feature"
+    quantity = max(float(payload.quantity or 0.0), 0.0)
+    resolved_unit_price = (
+        payload.unit_price
+        if payload.unit_price is not None
+        else get_ai_feature_price(effective_subscription, feature_code)
+    )
+    unit_price = _normalize_money(resolved_unit_price, 0.0)
+    amount = round(quantity * unit_price, 2)
+    if amount <= 0 and payload.unit_price is None:
+        return {
+            "message": "Sem cobrança: funcionalidade coberta pelo pacote atual.",
+            "notice": MOCK_PAYMENT_NOTICE,
+            "plan_code": plan_code,
+            "feature_code": feature_code,
+            "unit_price": unit_price,
+            "transaction": None,
+        }
+    if amount <= 0:
+        raise HTTPException(status_code=400, detail="Valor de cobrança inválido para funcionalidade de IA.")
+
+    psychologist_name = str(raw_psychologist.get("name") or "Psicólogo").strip() or "Psicólogo"
+
+    transaction = create_mock_payment_transaction(
+        psychologist_id=psychologist_id,
+        flow_type="psychologist_ai_feature",
+        amount=amount,
+        currency="BRL",
+        payer=MockParty(
+            entity_type="psychologist",
+            entity_id=psychologist_id,
+            display_name=psychologist_name,
+        ),
+        payee=MockParty(
+            entity_type="platform",
+            entity_id="psicosecretary",
+            display_name="PsicoSecretary Plataforma",
+        ),
+        description=payload.description or f"Uso de funcionalidade IA avançada ({feature_code}) - modo teste",
+        fee_percent=0.0,
+        metadata={
+            "feature_code": feature_code,
+            "quantity": quantity,
+            "unit_price": unit_price,
+            "plan_code": plan_code,
+            "charge_type": "ai_feature",
+            "test_mode": True,
+        },
+        reference_key=f"ai-feature:{psychologist_id}:{feature_code}:{datetime.utcnow().isoformat()}",
+    )
+
+    _create_mock_expense_record(
+        psychologist_id=psychologist_id,
+        amount=amount,
+        description=f"Funcionalidade de IA avançada ({feature_code}) - modo teste",
+        transaction=transaction,
+    )
+
+    return {
+        "message": "Cobrança de IA avançada simulada com sucesso.",
+        "notice": MOCK_PAYMENT_NOTICE,
+        "plan_code": plan_code,
+        "feature_code": feature_code,
+        "unit_price": unit_price,
+        "transaction": _serialize_datetime_values(transaction),
+    }
+
+
+@router.post("/mock/accountant/pay")
+async def run_mock_accountant_payment(
+    payload: MockAccountantPaymentPayload,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    amount = _normalize_money(payload.amount, 0.0)
+    if amount <= 0:
+        raise HTTPException(status_code=400, detail="Valor deve ser maior que zero.")
+
+    raw_psychologist = _get_psychologist_raw(psychologist_id)
+    subscription = raw_psychologist.get("subscription") if isinstance(raw_psychologist.get("subscription"), dict) else {}
+    effective_subscription = apply_plan_defaults(subscription)
+    plan_code = str(effective_subscription.get("platform_plan_code") or "pro").strip().lower() or "pro"
+    psychologist_name = str(raw_psychologist.get("name") or "Psicólogo").strip() or "Psicólogo"
+    accountant_id = (payload.accountant_id or "").strip()
+    if not accountant_id:
+        raise HTTPException(status_code=400, detail="accountant_id é obrigatório.")
+
+    feature_check = _resolve_feature_access_with_plan(
+        user_id=psychologist_id,
+        tenant_id=psychologist_id,
+        feature_code="accountant_payout",
+        plan=effective_subscription,
+        at=datetime.utcnow(),
+    )
+    if not feature_check.get("allowed"):
+        raise HTTPException(status_code=403, detail="Funcionalidade de pagamento a contador não habilitada.")
+
+    default_fee_percent = effective_subscription.get("accountant_payout_fee_percent")
+    fee_percent = _normalize_money(
+        payload.fee_percent if payload.fee_percent is not None else default_fee_percent,
+        0.0,
+    )
+    if fee_percent < 0:
+        fee_percent = 0.0
+    if fee_percent > 100:
+        fee_percent = 100.0
+
+    description = payload.description or "Pagamento de serviço contábil via plataforma (modo teste)"
+    transaction = create_mock_payment_transaction(
+        psychologist_id=psychologist_id,
+        flow_type="psychologist_to_accountant",
+        amount=amount,
+        currency="BRL",
+        payer=MockParty(
+            entity_type="psychologist",
+            entity_id=psychologist_id,
+            display_name=psychologist_name,
+        ),
+        payee=MockParty(
+            entity_type="accountant",
+            entity_id=accountant_id,
+            display_name=f"Contador {accountant_id[:8]}",
+        ),
+        description=description,
+        fee_percent=fee_percent,
+        metadata={
+            "accountant_id": accountant_id,
+            "plan_code": plan_code,
+            "charge_type": "accounting_service",
+            "settlement_flow": "platform_split_then_payout",
+            "test_mode": True,
+        },
+        reference_key=f"accountant-payment:{psychologist_id}:{accountant_id}:{datetime.utcnow().isoformat()}",
+    )
+
+    _create_mock_expense_record(
+        psychologist_id=psychologist_id,
+        amount=amount,
+        description="Serviço contábil pago via plataforma - modo teste",
+        transaction=transaction,
+    )
+
+    return {
+        "message": "Pagamento ao contador simulado com sucesso.",
+        "notice": MOCK_PAYMENT_NOTICE,
+        "plan_code": plan_code,
+        "split": {
+            "gross_amount": transaction.get("amount"),
+            "platform_fee_amount": transaction.get("platform_fee_amount"),
+            "accountant_net_amount": transaction.get("net_amount"),
+        },
+        "transaction": _serialize_datetime_values(transaction),
+    }
 
 @router.get("/patient-balance/{patient_id}", response_model=Optional[PatientBalance])
 async def get_patient_balance(patient_id: str, psychologist_id: str = Depends(get_psychologist_id)):
@@ -671,6 +1549,64 @@ async def get_accountant_dashboard(
     scope_psychologist_id = resolve_finance_scope_for_user(user, psychologist_id)
     data = _build_accountant_payload(scope_psychologist_id, selected_month, selected_year)
     return data
+
+
+@router.get("/accountant/portfolio")
+async def get_accountant_portfolio(
+    month: Optional[int] = None,
+    year: Optional[int] = None,
+    psychologist_id: Optional[str] = None,
+    user: Dict = Security(get_current_user),
+):
+    roles = get_roles_for_user(user)
+    if "accountant" not in roles and "owner" not in roles:
+        raise HTTPException(status_code=403, detail="Acesso permitido apenas para contador ou admin.")
+
+    now = datetime.utcnow()
+    selected_month = month or now.month
+    selected_year = year or now.year
+    _validate_period(selected_month, selected_year)
+
+    if psychologist_id:
+        # Forces scope validation before returning a filtered portfolio item.
+        resolve_finance_scope_for_user(user, psychologist_id)
+
+    return _build_accountant_portfolio_payload(user, selected_month, selected_year, psychologist_id)
+
+
+@router.get("/accountant/settlement")
+async def get_accountant_settlement(
+    month: Optional[int] = None,
+    year: Optional[int] = None,
+    user: Dict = Security(get_current_user),
+):
+    roles = get_roles_for_user(user)
+    if "accountant" not in roles and "owner" not in roles:
+        raise HTTPException(status_code=403, detail="Acesso permitido apenas para contador ou admin.")
+
+    now = datetime.utcnow()
+    selected_month = month or now.month
+    selected_year = year or now.year
+    _validate_period(selected_month, selected_year)
+
+    portfolio = _build_accountant_portfolio_payload(user, selected_month, selected_year)
+    summary = portfolio.get("summary") or {}
+    return {
+        "scope": {"month": selected_month, "year": selected_year},
+        "totals": {
+            "gross": float(summary.get("gross") or 0.0),
+            "cost": float(summary.get("cost") or 0.0),
+            "net": float(summary.get("net") or 0.0),
+            "payout": float(summary.get("payout") or 0.0),
+            "charge": float(summary.get("charge") or 0.0),
+            "additional_total": float(summary.get("additional_total") or 0.0),
+        },
+        "kpis": {
+            "psychologists_count": int(summary.get("psychologists_count") or 0),
+            "active_count": int(summary.get("active_count") or 0),
+        },
+        "relationships": portfolio.get("relationships") or [],
+    }
 
 
 @router.get("/accountant/export")
@@ -774,6 +1710,16 @@ async def get_patient_statement(patient_id: str, psychologist_id: str = Depends(
         ("type", "==", FinancialRecordType.REVENUE)
     ]
     records = firebase_service.list("financial_records", FinancialRecord, filters=fin_filters)
+    payment_transactions = list_mock_payment_transactions(
+        psychologist_id=psychologist_id,
+        patient_id=patient_id,
+        limit=120,
+    )
+    payment_transactions_payload = []
+    for tx in payment_transactions:
+        enriched = dict(tx)
+        enriched["integrity"] = verify_mock_payment_transaction(enriched)
+        payment_transactions_payload.append(_serialize_datetime_values(enriched))
     
     return {
         "patient": {
@@ -781,7 +1727,8 @@ async def get_patient_statement(patient_id: str, psychologist_id: str = Depends(
             "cpf": patient.cpf
         },
         "appointments": sorted([a.dict() for a in appointments], key=lambda x: x['start_time'], reverse=True),
-        "payments": sorted([r.dict() for r in records], key=lambda x: x['date'], reverse=True)
+        "payments": sorted([r.dict() for r in records], key=lambda x: x['date'], reverse=True),
+        "payment_transactions": payment_transactions_payload,
     }
 
 @router.put("/records/{record_id}", response_model=bool)

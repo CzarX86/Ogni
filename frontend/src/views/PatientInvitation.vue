@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
-import { CheckCircle2, AlertCircle, User, Smartphone, Mail, Calendar, FileText } from 'lucide-vue-next'
+import { CheckCircle2, AlertCircle, User, Smartphone, Mail, Calendar, FileText, BellRing } from 'lucide-vue-next'
 import { toast } from '@/components/ui/sonner'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { resolveAvatarUrl, avatarInitials, imageFileToAvatarDataUrl } from '@/lib/avatar'
@@ -25,11 +25,33 @@ const invitation = ref<any>(null)
 const isNameConfirmed = ref(false)
 const avatarInput = ref<HTMLInputElement | null>(null)
 const isUploadingAvatar = ref(false)
+const isEnablingPush = ref(false)
+const isPushEnabled = ref(false)
+const webPushPublicKey = String(import.meta.env.VITE_WEBPUSH_PUBLIC_KEY || '').trim()
+const canUsePush =
+  typeof window !== 'undefined' &&
+  'Notification' in window &&
+  'serviceWorker' in navigator &&
+  'PushManager' in window
+const pushPermission = ref<'default' | 'granted' | 'denied'>(
+  canUsePush ? Notification.permission : 'default',
+)
 const formatDateTime = (value?: string) => {
   if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
   return date.toLocaleString('pt-BR', { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+const urlBase64ToUint8Array = (base64String: string) => {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/')
+  const rawData = window.atob(base64)
+  const outputArray = new Uint8Array(rawData.length)
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i)
+  }
+  return outputArray
 }
 
 const patientData = ref({
@@ -57,6 +79,58 @@ const fetchInvitationStatus = async () => {
     error.value = err.response?.data?.detail || 'Convite inválido ou expirado'
   } finally {
     isLoading.value = false
+  }
+}
+
+const syncPushSubscription = async () => {
+  if (!canUsePush || !webPushPublicKey || pushPermission.value !== 'granted') return
+  try {
+    const registration = await navigator.serviceWorker.ready
+    const subscription = await registration.pushManager.getSubscription()
+    if (!subscription) return
+    await api.post(`/invitations/${token}/pwa-subscribe`, { subscription: subscription.toJSON() })
+    isPushEnabled.value = true
+  } catch (error) {
+    console.error('Failed to sync push subscription:', error)
+  }
+}
+
+const enablePushFallback = async () => {
+  if (!canUsePush) {
+    toast.error('Seu navegador não suporta notificações push.')
+    return
+  }
+  if (!webPushPublicKey) {
+    toast.error('Notificações indisponíveis no momento. Tente novamente depois.')
+    return
+  }
+  try {
+    isEnablingPush.value = true
+    if (pushPermission.value !== 'granted') {
+      const permission = await Notification.requestPermission()
+      pushPermission.value = permission
+      if (permission !== 'granted') {
+        toast.error('Permissão de notificação não concedida.')
+        return
+      }
+    }
+
+    const registration = await navigator.serviceWorker.ready
+    let subscription = await registration.pushManager.getSubscription()
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(webPushPublicKey),
+      })
+    }
+    await api.post(`/invitations/${token}/pwa-subscribe`, { subscription: subscription.toJSON() })
+    isPushEnabled.value = true
+    toast.success('Notificações do aplicativo ativadas.')
+  } catch (error: any) {
+    console.error('Failed to enable push fallback:', error)
+    toast.error(error?.response?.data?.detail || 'Não foi possível ativar notificações.')
+  } finally {
+    isEnablingPush.value = false
   }
 }
 
@@ -89,7 +163,10 @@ const handleSubmit = async () => {
   }
 }
 
-onMounted(fetchInvitationStatus)
+onMounted(async () => {
+  await fetchInvitationStatus()
+  await syncPushSubscription()
+})
 
 const psychologistAvatar = () => resolveAvatarUrl(psychologist.value)
 const psychologistInitials = () => avatarInitials(psychologist.value?.name)
@@ -193,6 +270,26 @@ const onPatientAvatarSelected = async (event: Event) => {
         <p v-if="invitation?.expires_at" class="text-[10px] text-slate-400 uppercase font-black tracking-widest mt-4">
           Link válido até {{ formatDateTime(invitation.expires_at) }}
         </p>
+        <div v-if="canUsePush" class="mt-5 rounded-2xl border border-emerald-100 bg-emerald-50/80 p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+          <div class="flex items-start gap-2">
+            <BellRing class="w-4 h-4 text-emerald-700 mt-0.5" />
+            <p class="text-xs text-emerald-900 leading-relaxed">
+              Ative notificações do app para receber avisos no PWA caso o WhatsApp não esteja disponível.
+            </p>
+          </div>
+          <Button
+            type="button"
+            class="sm:ml-auto rounded-full bg-emerald-700 hover:bg-emerald-800 text-white"
+            :disabled="isEnablingPush || isPushEnabled || !webPushPublicKey"
+            @click="enablePushFallback"
+          >
+            {{
+              isPushEnabled
+                ? 'Notificações ativadas'
+                : (isEnablingPush ? 'Ativando...' : (webPushPublicKey ? 'Ativar notificações' : 'Indisponível'))
+            }}
+          </Button>
+        </div>
       </CardHeader>
         <CardContent class="p-0">
           <form @submit.prevent="handleSubmit" class="space-y-6">

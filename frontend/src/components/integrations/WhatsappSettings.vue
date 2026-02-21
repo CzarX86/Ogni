@@ -106,7 +106,7 @@ const isConnected = computed(() => status.value?.instance?.state === 'open')
 
 <template>
   <div class="space-y-6 animate-fade-in-up">
-    <Card class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden flex flex-col hover:shadow-md transition-all duration-500">
+    <Card class="app-card-soft flex flex-col hover:shadow-md transition-all duration-500">
       <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-50/30">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-4">
@@ -129,10 +129,10 @@ const isConnected = computed(() => status.value?.instance?.state === 'open')
         </div>
       </CardHeader>
       
-      <CardContent class="p-8">
+      <CardContent class="app-card-body">
         <div class="flex flex-col md:flex-row gap-8 items-center">
           <!-- QR Code Section -->
-          <div v-if="!isConnected" class="w-full md:w-64 aspect-square bg-slate-100 rounded-[2rem] flex items-center justify-center border-2 border-dashed border-slate-200 relative overflow-hidden group">
+          <div v-if="!isConnected" class="app-square-panel bg-slate-100 flex items-center justify-center border-dashed border-slate-200 group">
             <div v-if="qrCode" class="w-full h-full p-4 bg-white flex items-center justify-center">
               <img :src="qrCode" alt="WhatsApp QR Code" class="max-w-full max-h-full" />
             </div>
@@ -147,7 +147,7 @@ const isConnected = computed(() => status.value?.instance?.state === 'open')
           </div>
 
           <!-- Connected State -->
-          <div v-else class="w-full md:w-64 aspect-square bg-green-50 rounded-[2rem] flex flex-col items-center justify-center border-2 border-green-100 text-green-600">
+          <div v-else class="app-square-panel bg-green-50 flex flex-col items-center justify-center border-green-100 text-green-600">
             <CheckCircle2 class="w-16 h-16 mb-4" />
             <p class="font-bold">Pronto para uso</p>
             <p class="text-[10px] uppercase tracking-widest opacity-60 mt-1">Sincronizado</p>
@@ -155,7 +155,7 @@ const isConnected = computed(() => status.value?.instance?.state === 'open')
 
           <!-- Actions & Info -->
           <div class="flex-1 space-y-4 w-full">
-            <div class="p-6 rounded-[2rem] bg-slate-50 border border-slate-100 space-y-3">
+            <div class="app-panel-box space-y-3">
               <h4 class="text-sm font-bold text-slate-700 flex items-center gap-2">
                 <HelpCircle 
                   class="w-4 h-4 text-slate-400 cursor-help" 
@@ -225,11 +225,3 @@ const isConnected = computed(() => status.value?.instance?.state === 'open')
     </Teleport>
   </div>
 </template>
-
-<style scoped>
-.glass {
-  background: rgba(255, 255, 255, 0.7);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-</style>

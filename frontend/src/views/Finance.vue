@@ -52,6 +52,31 @@ type RecurringExpenseRow = {
   isSaving: boolean
 }
 
+type MockPaymentTransaction = {
+  id: string
+  flow_type: string
+  status: string
+  amount: number
+  net_amount: number
+  platform_fee_amount: number
+  created_at?: string
+  description?: string
+  security?: {
+    chain_hash?: string
+  }
+  integrity?: {
+    ok?: boolean
+  }
+  payer?: {
+    entity_type?: string
+    display_name?: string
+  }
+  payee?: {
+    entity_type?: string
+    display_name?: string
+  }
+}
+
 const DEFAULT_RECURRING_EXPENSE_TEMPLATES: RecurringExpenseDTO[] = [
   {
     preset_key: 'room_rent',
@@ -112,6 +137,8 @@ const DEFAULT_RECURRING_EXPENSE_TEMPLATES: RecurringExpenseDTO[] = [
 const recurringExpenseRows = ref<RecurringExpenseRow[]>([])
 const pendingSessions = ref<any[]>([])
 const patientBalances = ref<any[]>([])
+const mockTransactions = ref<MockPaymentTransaction[]>([])
+const mockPaymentNotice = ref('Sistema de pagamento em fase de teste.')
 const activeTab = ref('overview')
 
 const isSubmittingRecord = ref(false)
@@ -528,6 +555,11 @@ const fetchDashboard = async () => {
     isLoading.value = true
     dashboardData.value = await api.get('/finance/dashboard')
     const serverExpenses = (await api.get('/finance/recurring-expenses')) as any[]
+    const mockPaymentsPayload = await api.get('/finance/mock/transactions', { params: { limit: 20 } })
+    mockTransactions.value = Array.isArray(mockPaymentsPayload?.transactions) ? mockPaymentsPayload.transactions : []
+    mockPaymentNotice.value = String(
+      mockPaymentsPayload?.notice || 'Sistema de pagamento em fase de teste.'
+    )
     const rows = serverExpenses.map(e => {
       const normalized = normalizeExpense(e)
       return makeRow(normalized, { isNew: false }, resolveCurrentValidFrom(e, normalized.type))
@@ -644,23 +676,49 @@ watch(
 const formatCurrency = (value: number) => {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value ?? 0)
 }
+
+const formatDateTime = (value?: string) => {
+  if (!value) return 'Data indisponivel'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return 'Data indisponivel'
+  return date.toLocaleString('pt-BR')
+}
+
+const flowLabel = (flowType: string) => {
+  const normalized = String(flowType || '').toLowerCase()
+  const labels: Record<string, string> = {
+    patient_session_payment: 'Paciente -> Psicologo (sessao)',
+    psychologist_subscription: 'Psicologo -> Plataforma (assinatura)',
+    psychologist_token_overage: 'Psicologo -> Plataforma (excedente de tokens)',
+    psychologist_ai_feature: 'Psicologo -> Plataforma (IA avancada)',
+    psychologist_to_accountant: 'Psicologo -> Contador (via plataforma)',
+  }
+  return labels[normalized] || normalized || 'Fluxo financeiro'
+}
+
+const shortHash = (value?: string) => {
+  const raw = String(value || '').trim()
+  if (!raw) return 'N/D'
+  if (raw.length <= 18) return raw
+  return `${raw.slice(0, 8)}...${raw.slice(-8)}`
+}
 </script>
 
 <template>
   <OwnerFinanceDashboard v-if="isOwnerFinance" />
   <AccountantDashboard v-else-if="isAccountantFinance" />
   <PatientFinanceDashboard v-else-if="isPatientFinance" />
-  <div v-else class="flex flex-col gap-6 w-full max-w-5xl mx-auto pb-12">
+  <div v-else class="app-page">
     <header class="animate-fade-in-up">
-      <h2 class="text-3xl font-bold text-slate-800 tracking-tight">Financeiro</h2>
-      <p class="text-slate-500 text-sm mt-1">Visão geral de faturamento e despesas mensais.</p>
+      <h2 class="app-title">Financeiro</h2>
+      <p class="app-subtitle">Visão geral de faturamento e despesas mensais.</p>
     </header>
 
     <div v-if="isLoading && !dashboardData" class="flex justify-center py-20"><Spinner class="w-10 h-10 text-slate-900" /></div>
 
     <div v-else>
       <Tabs v-model="activeTab" class="w-full">
-        <TabsList class="bg-paper neu-input p-1 rounded-2xl mb-8 flex flex-wrap gap-1 border-none shadow-none overflow-x-auto">
+        <TabsList class="app-tabs-list mb-8">
           <TabsTrigger value="overview" class="rounded-xl px-4 md:px-8 transition-all duration-300 data-[state=active]:bg-paper data-[state=active]:neu-card-sm data-[state=active]:shadow-none border-none">Visão Geral</TabsTrigger>
           <TabsTrigger value="pending" class="rounded-xl px-4 md:px-8 transition-all duration-300 data-[state=active]:bg-paper data-[state=active]:neu-card-sm data-[state=active]:shadow-none border-none flex gap-2">
               Pendente 
@@ -767,6 +825,51 @@ const formatCurrency = (value: number) => {
                   </div>
                   <p class="text-[10px] font-black text-slate-400 uppercase tracking-tighter">{{ item.month }}</p>
                 </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card class="rounded-[2.5rem] border-none shadow-none neu-card bg-paper overflow-hidden animate-fade-in-up delay-125">
+            <CardHeader class="border-b border-slate-200/20 pb-5">
+              <CardTitle class="text-xl font-bold text-slate-800">Transacoes Mock de Pagamento</CardTitle>
+              <CardDescription class="text-slate-500">
+                {{ mockPaymentNotice }}
+              </CardDescription>
+            </CardHeader>
+            <CardContent class="pt-6 space-y-3">
+              <div
+                v-for="tx in mockTransactions.slice(0, 10)"
+                :key="tx.id"
+                class="p-4 rounded-2xl bg-paper neu-card-sm border-none hover:bg-white/70 transition-all"
+              >
+                <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p class="text-sm font-bold text-slate-900">{{ flowLabel(tx.flow_type) }}</p>
+                    <p class="text-[10px] font-black uppercase tracking-widest text-slate-400 mt-1">
+                      {{ tx.id }} • {{ formatDateTime(tx.created_at) }}
+                    </p>
+                    <p class="text-xs text-slate-500 mt-1">
+                      {{ tx.payer?.display_name || 'Pagador' }} -> {{ tx.payee?.display_name || 'Recebedor' }}
+                    </p>
+                    <p class="text-[11px] text-slate-500 mt-1">
+                      Integridade: <strong>{{ tx.integrity?.ok ? 'OK' : 'Falha' }}</strong> •
+                      Hash: {{ shortHash(tx.security?.chain_hash) }}
+                    </p>
+                  </div>
+                  <div class="text-left sm:text-right">
+                    <p class="text-[10px] font-black uppercase tracking-widest text-slate-400">Status</p>
+                    <p class="text-sm font-bold text-slate-800">{{ tx.status }}</p>
+                    <p class="text-sm font-black text-slate-900 mt-1">
+                      Bruto {{ formatCurrency(tx.amount || 0) }}
+                    </p>
+                    <p class="text-xs text-slate-500">
+                      Fee {{ formatCurrency(tx.platform_fee_amount || 0) }} • Liquido {{ formatCurrency(tx.net_amount || 0) }}
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div v-if="mockTransactions.length === 0" class="text-center py-8 text-sm text-slate-500 italic">
+                Nenhuma transacao mock registrada ainda.
               </div>
             </CardContent>
           </Card>

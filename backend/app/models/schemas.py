@@ -72,6 +72,16 @@ class PsychologistSettings(BaseModel):
     ai_ui_permissions: AIUIPermissions = Field(default_factory=AIUIPermissions)
     appointment_mode: str = "hybrid"  # online, presencial, hybrid
     working_hours: Dict = {"start": "08:00", "end": "18:00"}
+    base_contract: List[ContractSection] = Field(default_factory=lambda: [
+        ContractSection(
+            title="Honorários e Pagamento",
+            content="As sessões devem ser pagas mensalmente...",
+        ),
+        ContractSection(
+            title="Sigilo Profissional",
+            content="Todo o conteúdo discutido em sessão é estritamente confidencial...",
+        ),
+    ])
     timezone: str = "America/Sao_Paulo"
     consultation_duration_minutes: int = 50
     cancellation_policy: str = "Padrão: 24h de antecedência para cancelamento gratuito."
@@ -80,6 +90,7 @@ class PsychologistSettings(BaseModel):
         {"type": "whatsapp", "timing": 1, "unit": "hours"}
     ]
     availability: Dict = {}
+    whatsapp: Dict[str, Any] = Field(default_factory=dict)
     ui: UIPreferences = Field(default_factory=UIPreferences)
     ui_by_perspective: Dict[str, UIPreferences] = Field(default_factory=dict)
 
@@ -104,6 +115,14 @@ class PsychologistSubscription(BaseModel):
     billing_cycle: str = "monthly"  # monthly, yearly
     amount: float = 0.0
     currency: str = "BRL"
+    platform_plan_code: Optional[str] = None
+    payment_mode: str = "mock"
+    payment_fee_included: bool = False
+    checkout_fee_percent: float = 2.99
+    included_tokens_monthly: int = 180000
+    token_overage_unit_price: float = 0.000028
+    accountant_payout_fee_percent: float = 1.50
+    ai_feature_prices: Dict[str, float] = Field(default_factory=dict)
     started_at: Optional[str] = None
     next_billing_date: Optional[str] = None
     trial_ends_at: Optional[str] = None
@@ -404,6 +423,14 @@ class FinancialRecord(BaseIDModel):
     description: str
     date: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     type: str = FinancialRecordType.REVENUE
+    payment_transaction_id: Optional[str] = None
+    payment_flow_type: Optional[str] = None
+    payment_mode: Optional[str] = None
+    payment_status: Optional[str] = None
+    payment_confirmed_at: Optional[datetime] = None
+    payment_confirmation_hash: Optional[str] = None
+    payment_signature: Optional[str] = None
+    payment_integrity_ok: Optional[bool] = None
 
 class RecurringExpenseType(str):
     FIXED = "fixo"
@@ -471,6 +498,12 @@ class FinancialRecordCreate(BaseModel):
     date: Optional[datetime] = None
     patient_id: Optional[str] = None
     appointment_id: Optional[str] = None
+    payment_transaction_id: Optional[str] = None
+    payment_flow_type: Optional[str] = None
+    payment_mode: Optional[str] = None
+    payment_status: Optional[str] = None
+    payment_confirmation_hash: Optional[str] = None
+    payment_signature: Optional[str] = None
 
 class AppointmentStatus(str):
     DRAFT = "draft"
@@ -550,6 +583,48 @@ class AIUsageLog(BaseIDModel):
     estimated_cost_usd: float
     estimated_cost_brl: float
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class AIToolCall(BaseIDModel):
+    tenant_id: str
+    user_id: Optional[str] = None
+    agent_name: str
+    tool_name: str
+    tool_args_preview: Optional[str] = None
+    result_preview: Optional[str] = None
+    duration_ms: float = 0.0
+    success: bool = True
+    error_message: Optional[str] = None
+    trace_id: Optional[str] = None
+    metadata: Optional[Dict[str, Any]] = None
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class HLApprovalStatus(str, Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    EXPIRED = "expired"
+
+
+class HLApprovalTask(BaseIDModel):
+    tenant_id: str
+    requester_id: str
+    approval_type: str
+    status: HLApprovalStatus = HLApprovalStatus.PENDING
+    source_agent: Optional[str] = None
+    context_type: Optional[str] = None
+    context_id: Optional[str] = None
+    payload: Dict[str, Any] = Field(default_factory=dict)
+    reason: Optional[str] = None
+    decision_by: Optional[str] = None
+    decision_note: Optional[str] = None
+    decided_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+
+    model_config = {
+        "use_enum_values": True
+    }
 
 class AuditLog(BaseIDModel):
     tenant_id: str

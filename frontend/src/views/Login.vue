@@ -7,6 +7,8 @@ import {
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   sendEmailVerification,
   sendPasswordResetEmail,
   signOut,
@@ -48,6 +50,8 @@ const infoMessage = ref('')
 const isLoading = ref(false)
 const requiresEmailVerification = ref(false)
 const verificationSentTo = ref('')
+const pendingWhatsappPurpose = ref<'login' | 'signup' | null>(null)
+const pendingWhatsappPhoneDigits = ref('')
 
 const normalizedEmail = computed(() => email.value.trim().toLowerCase())
 const normalizedPhoneDigits = computed(() => phone.value.replace(/\D/g, ''))
@@ -121,16 +125,40 @@ const clearFeedback = () => {
 const resetWhatsappFlow = () => {
   isWhatsappCodeSent.value = false
   whatsappCode.value = ''
+  pendingWhatsappPurpose.value = null
+  pendingWhatsappPhoneDigits.value = ''
 }
+
+const isMobileUserAgent = () => {
+  const ua = navigator.userAgent || navigator.vendor || ''
+  return /Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i.test(ua)
+}
+
+const currentWhatsappPurpose = () => (isSignup.value ? 'signup' : 'login') as 'login' | 'signup'
 
 const handleGoogleLogin = async () => {
   const provider = new GoogleAuthProvider()
   try {
     isLoading.value = true
     clearFeedback()
+    if (isMobileUserAgent()) {
+      await signInWithRedirect(auth, provider)
+      return
+    }
+
     await signInWithPopup(auth, provider)
     router.push('/dashboard')
   } catch (error: any) {
+    if (error?.code === 'auth/popup-blocked') {
+      errorMessage.value = 'O pop-up foi bloqueado neste dispositivo. Tentando redirecionamento...'
+      try {
+        await signInWithRedirect(auth, provider)
+        return
+      } catch (redirectError: any) {
+        errorMessage.value = authErrorMessage(redirectError, 'login')
+      }
+      return
+    }
     errorMessage.value = authErrorMessage(error, 'login')
   } finally {
     isLoading.value = false
@@ -213,14 +241,24 @@ const requestWhatsappCode = async () => {
     return
   }
 
+  const purpose = currentWhatsappPurpose()
+  const phoneForSession = normalizedPhoneDigits.value
+
+  if (!phoneForSession) {
+    errorMessage.value = 'Informe um número válido com DDD.'
+    return
+  }
+
   try {
     isLoading.value = true
     clearFeedback()
     const res: any = await api.post('/auth/whatsapp/request-code', {
-      phone: normalizedPhoneDigits.value,
-      purpose: isSignup.value ? 'signup' : 'login',
+      phone: phoneForSession,
+      purpose,
     })
     isWhatsappCodeSent.value = true
+    pendingWhatsappPurpose.value = purpose
+    pendingWhatsappPhoneDigits.value = phoneForSession
     if (normalizedPhoneE164.value) {
       setSessionValue(APP_STORAGE_KEYS.whatsappPhonePrefill, normalizedPhoneE164.value, WHATSAPP_PHONE_PREFILL_TTL_MS)
     }
@@ -233,7 +271,10 @@ const requestWhatsappCode = async () => {
 }
 
 const verifyWhatsappCode = async () => {
-  if (!isPhoneFormatValid.value) {
+  const purpose = pendingWhatsappPurpose.value || currentWhatsappPurpose()
+  const phoneForVerification = pendingWhatsappPhoneDigits.value || normalizedPhoneDigits.value
+
+  if (!phoneForVerification) {
     errorMessage.value = 'Informe um número válido com DDD.'
     return
   }
@@ -248,9 +289,9 @@ const verifyWhatsappCode = async () => {
     isLoading.value = true
     clearFeedback()
     const res: any = await api.post('/auth/whatsapp/verify-code', {
-      phone: normalizedPhoneDigits.value,
+      phone: phoneForVerification,
       code: numericCode,
-      purpose: isSignup.value ? 'signup' : 'login',
+      purpose,
     })
     const verifiedPhone = typeof res?.phone_e164 === 'string' && res.phone_e164 ? res.phone_e164 : normalizedPhoneE164.value
     if (verifiedPhone) {
@@ -353,6 +394,17 @@ onMounted(() => {
     requiresEmailVerification.value = true
     infoMessage.value = 'Para continuar, valide seu e-mail e depois faça login.'
   }
+
+  void (async () => {
+    try {
+      const result = await getRedirectResult(auth)
+      if (result?.user) {
+        router.push('/dashboard')
+      }
+    } catch (error: any) {
+      errorMessage.value = authErrorMessage(error, 'login')
+    }
+  })()
 })
 </script>
 
@@ -471,6 +523,7 @@ onMounted(() => {
           <button
             type="button"
             @click="authMethod = 'email'"
+            :disabled="isWhatsappCodeSent"
             :class="!isWhatsappMode ? 'text-slate-900' : 'text-slate-400'"
             class="flex-1 text-sm font-bold transition-all duration-300 z-10"
           >
@@ -479,6 +532,7 @@ onMounted(() => {
           <button
             type="button"
             @click="authMethod = 'whatsapp'"
+            :disabled="isWhatsappCodeSent"
             :class="isWhatsappMode ? 'text-slate-900' : 'text-slate-400'"
             class="flex-1 text-sm font-bold transition-all duration-300 z-10"
           >
@@ -584,6 +638,7 @@ onMounted(() => {
                   type="tel"
                   placeholder="Telefone com DDD (+55 ou 11... )"
                   autocomplete="tel"
+                  :disabled="isWhatsappCodeSent"
                   class="h-12 rounded-xl bg-white border-slate-200 focus:border-slate-900 focus:ring-0 transition-all shadow-sm"
                 />
               </div>

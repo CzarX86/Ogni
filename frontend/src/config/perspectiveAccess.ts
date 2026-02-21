@@ -5,6 +5,15 @@ type PerspectiveAccessMap = Record<Perspective, RegExp[]>
 const PERSPECTIVE_ROUTE_PATTERNS: PerspectiveAccessMap = {
   owner: [
     /^\/dashboard$/,
+    /^\/admin\/overview$/,
+    /^\/admin\/operations$/,
+    /^\/admin\/integrations$/,
+    /^\/admin\/accounting$/,
+    /^\/admin\/onboarding$/,
+    /^\/admin\/ai$/,
+    /^\/admin\/billing-matrix$/,
+    /^\/admin\/approvals$/,
+    /^\/admin\/ai-logs$/,
     /^\/finance$/,
     /^\/settings$/,
     /^\/supervision$/,
@@ -27,8 +36,9 @@ const PERSPECTIVE_ROUTE_PATTERNS: PerspectiveAccessMap = {
     /^\/onboarding$/,
   ],
   patient: [
+    /^\/patient\/agenda$/,
+    /^\/patient\/contracts$/,
     /^\/finance$/,
-    /^\/records$/,
     /^\/settings$/,
     /^\/financeiro\/extrato\/[^/]+$/,
   ],
@@ -51,8 +61,8 @@ export const resolveDefaultPathByPerspective = (
 ): string => {
   if (options?.isAccountantMode) return '/finance'
   if (perspective === 'accountant') return '/finance'
-  if (perspective === 'patient') return '/finance'
-  if (perspective === 'owner') return options?.isOwner ? '/dashboard' : '/dashboard'
+  if (perspective === 'patient') return '/patient/agenda'
+  if (perspective === 'owner') return options?.isOwner ? '/admin/overview' : '/dashboard'
   return '/dashboard'
 }
 

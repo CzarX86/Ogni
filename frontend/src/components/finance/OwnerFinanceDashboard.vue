@@ -117,11 +117,11 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-6 w-full max-w-6xl mx-auto pb-12">
-    <header class="animate-fade-in-up flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+  <div class="app-page-wide">
+    <header class="app-header sm:items-end gap-3">
       <div>
-        <h2 class="text-3xl font-bold text-slate-800 tracking-tight">Financeiro SaaS</h2>
-        <p class="text-slate-500 text-sm mt-1">Indicadores de assinatura, receita recorrente e risco de churn.</p>
+        <h2 class="app-title">Financeiro SaaS</h2>
+        <p class="app-subtitle">Indicadores de assinatura, receita recorrente e risco de churn.</p>
       </div>
       <Button variant="outline" class="rounded-full gap-2" :disabled="isRefreshing" @click="fetchOwnerFinance(true)">
         <RefreshCcw :class="['w-4 h-4', isRefreshing ? 'animate-spin' : '']" />
@@ -129,7 +129,7 @@ onMounted(() => {
       </Button>
     </header>
 
-    <Card v-if="isLoading" class="rounded-[2rem] border-none shadow-none neu-card bg-paper">
+    <Card v-if="isLoading" class="app-card">
       <CardContent class="py-16 flex justify-center">
         <Spinner class="w-8 h-8 text-slate-800" />
       </CardContent>
@@ -137,25 +137,25 @@ onMounted(() => {
 
     <template v-else-if="payload">
       <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <Card class="rounded-[1.6rem] border-none shadow-none neu-card bg-emerald-50/70">
+        <Card class="app-card !rounded-2xl bg-emerald-50/70">
           <CardHeader class="pb-2">
             <CardDescription>MRR estimado</CardDescription>
             <CardTitle class="text-2xl text-emerald-700">{{ formatCurrency(payload.kpis.monthly_run_rate_mrr) }}</CardTitle>
           </CardHeader>
         </Card>
-        <Card class="rounded-[1.6rem] border-none shadow-none neu-card bg-cyan-50/70">
+        <Card class="app-card !rounded-2xl bg-cyan-50/70">
           <CardHeader class="pb-2">
             <CardDescription>ARR estimado</CardDescription>
             <CardTitle class="text-2xl text-cyan-700">{{ formatCurrency(payload.kpis.annual_run_rate_arr) }}</CardTitle>
           </CardHeader>
         </Card>
-        <Card class="rounded-[1.6rem] border-none shadow-none neu-card bg-amber-50/70">
+        <Card class="app-card !rounded-2xl bg-amber-50/70">
           <CardHeader class="pb-2">
             <CardDescription>Assinaturas ativas + trial</CardDescription>
             <CardTitle class="text-2xl text-amber-700">{{ payload.kpis.subscriptions_active + payload.kpis.subscriptions_trialing }}</CardTitle>
           </CardHeader>
         </Card>
-        <Card class="rounded-[1.6rem] border-none shadow-none neu-card bg-rose-50/70">
+        <Card class="app-card !rounded-2xl bg-rose-50/70">
           <CardHeader class="pb-2">
             <CardDescription>Pendentes (inactive + past_due)</CardDescription>
             <CardTitle class="text-2xl text-rose-700">{{ payload.kpis.pending_subscriptions }}</CardTitle>
@@ -164,7 +164,7 @@ onMounted(() => {
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <Card class="rounded-[1.8rem] border-none shadow-none neu-card bg-paper lg:col-span-2">
+        <Card class="app-card lg:col-span-2">
           <CardHeader class="pb-3">
             <CardTitle class="text-xl text-slate-800 flex items-center gap-2">
               <BarChart3 class="w-5 h-5 text-slate-500" />
@@ -192,7 +192,7 @@ onMounted(() => {
           </CardContent>
         </Card>
 
-        <Card class="rounded-[1.8rem] border-none shadow-none neu-card bg-paper">
+        <Card class="app-card">
           <CardHeader class="pb-3">
             <CardTitle class="text-xl text-slate-800 flex items-center gap-2">
               <CircleDollarSign class="w-5 h-5 text-slate-500" />
@@ -217,7 +217,7 @@ onMounted(() => {
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card class="rounded-[1.8rem] border-none shadow-none neu-card bg-paper">
+        <Card class="app-card">
           <CardHeader class="pb-3">
             <CardTitle class="text-lg text-slate-800 flex items-center gap-2">
               <CalendarClock class="w-4 h-4 text-slate-500" />
@@ -240,7 +240,7 @@ onMounted(() => {
           </CardContent>
         </Card>
 
-        <Card class="rounded-[1.8rem] border-none shadow-none neu-card bg-paper">
+        <Card class="app-card">
           <CardHeader class="pb-3">
             <CardTitle class="text-lg text-slate-800 flex items-center gap-2">
               <TrendingUp class="w-4 h-4 text-slate-500" />
@@ -264,7 +264,7 @@ onMounted(() => {
         </Card>
       </div>
 
-      <Card class="rounded-[1.8rem] border-none shadow-none neu-card bg-paper">
+      <Card class="app-card">
         <CardHeader class="pb-3">
           <CardTitle class="text-lg text-slate-800 flex items-center gap-2">
             <AlertTriangle class="w-4 h-4 text-rose-500" />

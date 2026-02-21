@@ -18,6 +18,7 @@ const permissions = ref<AIPermissions>({
 const showAuthModal = ref(false);
 const pendingAction = ref<{ type: string; data: any } | null>(null);
 const sensitiveKeywords = ['excluir', 'deletar', 'remover', 'cancelar', 'apagar', 'delete', 'remove', 'cancel'];
+const ACTION_EXECUTION_TIMEOUT_MS = 6000;
 
 const requiresExplicitConfirmation = (action: { type: string; data: any }) => {
   if (!action || !action.type) return false;
@@ -92,7 +93,11 @@ export function useAIDispatcher() {
     console.log(`[AIDispatcher] Executing authorized action: ${action.type}`, action.data);
 
     // Helper to wait for an element to appear (for chained actions after navigation)
-    const waitForElement = async (selector: string, findFn: (els: HTMLElement[]) => HTMLElement | null, timeout = 2000): Promise<HTMLElement | null> => {
+    const waitForElement = async (
+      selector: string,
+      findFn: (els: HTMLElement[]) => HTMLElement | null,
+      timeout = ACTION_EXECUTION_TIMEOUT_MS,
+    ): Promise<HTMLElement | null> => {
       const start = Date.now();
       while (Date.now() - start < timeout) {
         const els = Array.from(document.querySelectorAll(selector)) as HTMLElement[];
@@ -138,6 +143,8 @@ export function useAIDispatcher() {
           toast.success(`Assistente clicou em: ${targetText || targetId}`);
         } else {
           console.warn(`[AIDispatcher] Element not found for click (timed out):`, action.data);
+          const label = targetText || targetId || 'ação solicitada';
+          toast.error(`Nao foi possivel executar ${label} dentro do prazo.`);
         }
         break;
 
@@ -172,6 +179,7 @@ export function useAIDispatcher() {
 
       default:
         console.warn(`[AIDispatcher] Unknown action type: ${action.type}`);
+        toast.error(`Ação não suportada: ${action.type}`);
     }
   };
 

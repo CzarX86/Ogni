@@ -1,4 +1,13 @@
-from fastapi import APIRouter, Depends, Body
+"""AI utility endpoints.
+
+Handlers used by the frontend to surface AI-driven capabilities such as
+bio generation, daily operational briefs and tenant AI status. This module
+delegates the heavy-lifting to dedicated services (bio generator, usage
+tracker, model router) and focuses on input validation, ownership checks
+and error translation for AI execution failures.
+"""
+
+from fastapi import APIRouter, Depends, Body, HTTPException
 from typing import Dict
 from app.services.auth import get_psychologist_id
 from app.services.firebase import firebase_service
@@ -6,6 +15,7 @@ from app.services.bio_generator import get_bio_generator_service
 from app.services.orb_branding import load_orb_branding_config
 from app.services.model_router import resolve_model_for_task, get_tenant_settings
 from app.services.usage_tracker import usage_tracker
+from app.services.ai_execution import AIExecutionDeadlineError, AIExecutionAttemptsExhaustedError
 from app.models.schemas import Appointment, AppointmentStatus, AIUsageLog
 from datetime import datetime, timedelta
 
@@ -44,7 +54,18 @@ async def generate_bio(
         prompt_id="bio.instructions",
     )
     service = get_bio_generator_service(psychologist_id, model_id=model_id)
-    generated_bio, usage = await service.generate_bio(details)
+    try:
+        generated_bio, usage = await service.generate_bio(details)
+    except AIExecutionDeadlineError:
+        raise HTTPException(
+            status_code=504,
+            detail="Nao foi possivel gerar a bio dentro do prazo configurado. Tente novamente.",
+        )
+    except AIExecutionAttemptsExhaustedError:
+        raise HTTPException(
+            status_code=502,
+            detail="Nao foi possivel gerar a bio apos o limite de tentativas. Tente novamente.",
+        )
     return {
         "bio": generated_bio,
         "usage": usage

@@ -146,12 +146,12 @@ const sendInvitationWhatsapp = async (phone: string, name: string) => {
       toast.error('Gere o link antes de enviar')
       return
     }
-    await api.post('/invitations/send', {
+    const response: any = await api.post('/invitations/send', {
       token: generatedToken.value,
       phone,
       patient_name: name
     })
-    toast.success('Convite enviado via WhatsApp!')
+    toast.success(response?.message || 'Convite enviado via WhatsApp!')
     showInviteDialog.value = false
   } catch (error: any) {
     console.error('Failed to send WhatsApp:', error)
@@ -196,16 +196,16 @@ onMounted(fetchPatients)
 </script>
 
 <template>
-  <div class="flex flex-col gap-6 w-full max-w-5xl mx-auto pb-12">
-    <header class="flex flex-col gap-4 sm:flex-row sm:justify-between sm:items-center animate-fade-in-up">
+  <div class="app-page">
+    <header class="app-header">
       <div>
-        <h2 class="text-3xl font-bold text-slate-800 tracking-tight">Pacientes</h2>
-        <p class="text-slate-500 text-sm mt-1">Gerencie seu banco de dados de pacientes.</p>
+        <h2 class="app-title">Pacientes</h2>
+        <p class="app-subtitle">Gerencie seu banco de dados de pacientes.</p>
       </div>
 
       <div class="flex w-full sm:w-auto gap-3 flex-wrap sm:flex-nowrap">
         <Dialog v-model:open="showInviteDialog">
-          <DialogContent class="sm:max-w-[450px] rounded-[2.5rem] neu-card border-none p-10 bg-paper">
+          <DialogContent class="sm:max-w-[450px] app-dialog">
             <DialogHeader>
               <DialogTitle class="text-2xl font-bold text-slate-800">Convidar Paciente</DialogTitle>
               <DialogDescription class="text-slate-500">
@@ -247,7 +247,7 @@ onMounted(fetchPatients)
           <DialogTrigger asChild>
             <Button variant="neu" class="rounded-full px-6 bg-slate-900 text-white hover:bg-slate-800 hover:scale-105 active:scale-95 transition-all duration-300 shadow-lg font-bold">Novo Paciente</Button>
           </DialogTrigger>
-        <DialogContent class="sm:max-w-[600px] rounded-[2rem] neu-card border-none bg-paper max-h-[90vh] overflow-y-auto">
+        <DialogContent class="sm:max-w-[600px] app-dialog">
           <DialogHeader>
             <DialogTitle class="text-2xl font-bold text-slate-900">Cadastro de Paciente</DialogTitle>
             <DialogDescription class="text-slate-500">Insira as informações clínicas e de contato.</DialogDescription>
@@ -309,8 +309,8 @@ onMounted(fetchPatients)
     </div>
   </header>
 
-    <Card class="rounded-[2rem] border-none shadow-none neu-card bg-paper overflow-hidden animate-fade-in-up delay-75">
-      <CardHeader class="border-b border-slate-200/20 pb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <Card class="app-card animate-fade-in-up delay-75">
+      <CardHeader class="app-card-header flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div class="relative flex-1">
           <span class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-lg">🔍</span>
           <Input v-model="searchQuery" class="pl-12 rounded-2xl border-none neu-input focus-visible:bg-paper transition-all h-12" placeholder="Buscar por nome ou CPF..." />
@@ -327,7 +327,7 @@ onMounted(fetchPatients)
       </CardHeader>
       <CardContent class="pt-6">
         <div v-if="isLoading" class="flex justify-center py-12"><Spinner class="w-8 h-8 text-slate-900" /></div>
-        <div v-else-if="patients.length === 0" class="text-center py-16">
+        <div v-else-if="patients.length === 0" class="text-center py-10">
            <div class="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4">
               <Users class="w-8 h-8 text-slate-300" />
             </div>

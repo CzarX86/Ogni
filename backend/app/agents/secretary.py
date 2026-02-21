@@ -1,7 +1,6 @@
 from typing import Optional, List, Dict, Any
 from agno.agent import Agent
-from agno.models.openai import OpenAIChat
-from agno.models.deepseek import DeepSeek
+from app.services.ai_model_factory import create_ai_model
 from app.services.usage_tracker import usage_tracker
 from app.services.agent_manager import get_agent_manager
 from app.agents.tools.scheduler import SchedulerTools
@@ -18,10 +17,14 @@ from app.agents.prompts import (
 from app.agents.tools.memory import MemoryTools
 from app.agents.tools.knowledge import ClinicalKnowledgeTools
 from app.services.firebase import firebase_service
+from app.services.ai_execution import run_with_deadline
 from agno.db.firestore import FirestoreDb
 from datetime import datetime
 import os
 import json
+import time
+import inspect
+from functools import wraps
 
 class RorschSecretary:
     def __init__(self, tenant_id: str, model_id: Optional[str] = None, user_id: Optional[str] = None):
@@ -41,20 +44,7 @@ class RorschSecretary:
         self.knowledge_tools = ClinicalKnowledgeTools(tenant_id)
 
         # Configuration and Model Setup
-        if model_id:
-            # Simple heuristic for provider
-            self.provider = "deepseek" if "deepseek" in model_id.lower() else "openai"
-        else:
-            self.provider = os.getenv("AI_PROVIDER", "openai").lower()
-            
-        if self.provider == "deepseek":
-            model_id = model_id or os.getenv("AI_MODEL_ID", "deepseek-chat")
-            api_key = os.getenv("DEEPSEEK_API_KEY")
-            model = DeepSeek(id=model_id, api_key=api_key)
-        else:
-            model_id = model_id or os.getenv("AI_MODEL_ID", "gpt-4o-mini")
-            api_key = os.getenv("OPENAI_API_KEY")
-            model = OpenAIChat(id=model_id, api_key=api_key)
+        self.provider, model = create_ai_model(model_id=model_id)
 
         # Dynamic instructions
         current_time = datetime.now()
@@ -139,6 +129,7 @@ class RorschSecretary:
             # but we follow the user's list if provided strictly. 
             # Let's ensure 'ui' and 'memory' are included if not specified? 
             # For now, we trust the tenant_config.
+        selected_tools = [self._wrap_tool_for_audit(tool_fn) for tool_fn in selected_tools]
 
         self.agent = Agent(
             model=model,
@@ -151,6 +142,76 @@ class RorschSecretary:
             tools=selected_tools,
             markdown=True
         )
+    def _wrap_tool_for_audit(self, tool_fn):
+        tool_name = getattr(tool_fn, "__name__", "unknown_tool")
+        tool_qualname = getattr(tool_fn, "__qualname__", tool_name)
+
+        if inspect.iscoroutinefunction(tool_fn):
+            @wraps(tool_fn)
+            async def _async_wrapped(*args, **kwargs):
+                started = time.perf_counter()
+                success = False
+                result = None
+                error_message = None
+                try:
+                    result = await tool_fn(*args, **kwargs)
+                    success = True
+                    return result
+                except Exception as exc:
+                    error_message = str(exc)
+                    raise
+                finally:
+                    duration_ms = (time.perf_counter() - started) * 1000
+                    usage_tracker.log_tool_call(
+                        tenant_id=self.tenant_id,
+                        user_id=self.user_id,
+                        agent_name="VirtualSecretary",
+                        tool_name=tool_name,
+                        tool_args={"args": args, "kwargs": kwargs},
+                        result=result,
+                        duration_ms=duration_ms,
+                        success=success,
+                        error_message=error_message,
+                        metadata={
+                            "tool_qualname": tool_qualname,
+                            "tool_module": getattr(tool_fn, "__module__", None),
+                        },
+                    )
+
+            return _async_wrapped
+
+        @wraps(tool_fn)
+        def _sync_wrapped(*args, **kwargs):
+            started = time.perf_counter()
+            success = False
+            result = None
+            error_message = None
+            try:
+                result = tool_fn(*args, **kwargs)
+                success = True
+                return result
+            except Exception as exc:
+                error_message = str(exc)
+                raise
+            finally:
+                duration_ms = (time.perf_counter() - started) * 1000
+                usage_tracker.log_tool_call(
+                    tenant_id=self.tenant_id,
+                    user_id=self.user_id,
+                    agent_name="VirtualSecretary",
+                    tool_name=tool_name,
+                    tool_args={"args": args, "kwargs": kwargs},
+                    result=result,
+                    duration_ms=duration_ms,
+                    success=success,
+                    error_message=error_message,
+                    metadata={
+                        "tool_qualname": tool_qualname,
+                        "tool_module": getattr(tool_fn, "__module__", None),
+                    },
+                )
+
+        return _sync_wrapped
 
     def _build_context_block(self, context: Optional[Dict[str, Any]]) -> Optional[str]:
         if not context:
@@ -194,7 +255,11 @@ class RorschSecretary:
         # Tracking AI activity
         with self.agent_manager.track("VirtualSecretary"):
             # This agent uses async tools (e.g. WhatsApp), so execution must be async.
-            response = await self.agent.arun(run_input, images=images)
+            response = await run_with_deadline(
+                operation="VirtualSecretary.get_response",
+                call=lambda: self.agent.arun(run_input, images=images),
+                max_attempts=1,
+            )
         
         # Logging usage
         input_tokens, output_tokens = usage_tracker.extract_token_usage(response=response)

@@ -1,3 +1,10 @@
+"""AI usage endpoints and helpers.
+
+Provides utilities to normalize usage log token counts and estimate costs
+using the ``usage_tracker``. Exposes tenant-limited endpoints to retrieve
+usage summaries, logs and statements.
+"""
+
 from fastapi import APIRouter, Depends, HTTPException
 from app.services.firebase import firebase_service
 from app.services.auth import get_psychologist_id
@@ -10,6 +17,19 @@ router = APIRouter(prefix="/usage", tags=["usage"])
 
 
 def _normalize_usage_log(log: AIUsageLog, pricing_rules=None) -> AIUsageLog:
+    """Normalize token counts and estimate cost for a single usage log.
+
+    Ensures integer token counts and computes estimated USD/BRL costs via
+    ``usage_tracker.estimate_cost`` when tokens are present.
+
+    Args:
+        log: AIUsageLog Pydantic model instance.
+        pricing_rules: Optional pricing rules passed to the estimator.
+
+    Returns:
+        A new ``AIUsageLog`` instance with additional fields
+        ``estimated_cost_usd`` and ``estimated_cost_brl``.
+    """
     input_tokens = int(getattr(log, "input_tokens", 0) or 0)
     output_tokens = int(getattr(log, "output_tokens", 0) or 0)
     total_tokens = int(getattr(log, "total_tokens", 0) or 0)
@@ -39,11 +59,17 @@ def _normalize_usage_log(log: AIUsageLog, pricing_rules=None) -> AIUsageLog:
 
 
 def _normalized_usage_logs(logs: List[AIUsageLog]) -> List[AIUsageLog]:
+    """Apply normalization and cost estimation to a list of logs."""
     pricing_rules = usage_tracker.list_pricing_rules()
     return [_normalize_usage_log(log, pricing_rules=pricing_rules) for log in logs]
 
 @router.get("/summary")
 async def get_usage_summary_me(psychologist_id: str = Depends(get_psychologist_id)):
+    """Return a brief usage summary for the authenticated tenant.
+
+    The summary aggregates tokens and estimated costs for logs belonging
+    to the requesting user.
+    """
     filters = [("tenant_id", "==", psychologist_id)]
     logs = firebase_service.list("ai_usage_logs", AIUsageLog, filters=filters)
     # Only logs created by the current user
@@ -64,6 +90,7 @@ async def get_usage_summary_me(psychologist_id: str = Depends(get_psychologist_i
 
 @router.get("/logs", response_model=List[AIUsageLog])
 async def get_usage_logs_me(psychologist_id: str = Depends(get_psychologist_id)):
+    """List normalized usage logs for the calling tenant."""
     filters = [("tenant_id", "==", psychologist_id)]
     logs = firebase_service.list("ai_usage_logs", AIUsageLog, filters=filters)
     logs = [log for log in logs if log.user_id == psychologist_id]
@@ -77,6 +104,11 @@ async def get_usage_statement(
     limit: int = 200,
     psychologist_id: str = Depends(get_psychologist_id)
 ):
+    """Return a statement (paginated list) of usage logs.
+
+    Supports optional filtering by call type and date range. The returned
+    items are normalized usage log dicts sorted newest-first.
+    """
     filters = [("tenant_id", "==", psychologist_id)]
     if call_type:
         filters.append(("call_type", "==", call_type))
@@ -111,6 +143,10 @@ async def get_usage_statement(
 
 @router.get("/{tenant_id}", response_model=List[AIUsageLog])
 async def get_tenant_usage(tenant_id: str, psychologist_id: str = Depends(get_psychologist_id)):
+    """Return normalized usage logs for a tenant.
+
+    The calling user must be the same tenant; otherwise a 403 is returned.
+    """
     if tenant_id != psychologist_id:
         raise HTTPException(status_code=403, detail="Acesso negado.")
     filters = [("tenant_id", "==", psychologist_id)]
@@ -119,6 +155,10 @@ async def get_tenant_usage(tenant_id: str, psychologist_id: str = Depends(get_ps
 
 @router.get("/{tenant_id}/summary")
 async def get_usage_summary(tenant_id: str, psychologist_id: str = Depends(get_psychologist_id)):
+    """Return a summary of usage logs for a tenant.
+
+    The calling user must be the same tenant; otherwise a 403 is returned.
+    """
     if tenant_id != psychologist_id:
         raise HTTPException(status_code=403, detail="Acesso negado.")
     filters = [("tenant_id", "==", psychologist_id)]

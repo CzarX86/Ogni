@@ -497,8 +497,8 @@ watch(
 
 <template>
   <div v-if="isLoading" class="flex items-center justify-center h-full"><Spinner class="w-12 h-12 text-slate-900" /></div>
-  <div v-else-if="patient" class="flex flex-col gap-6 w-full max-w-5xl mx-auto pb-12">
-    <header class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between animate-fade-in-up">
+  <div v-else-if="patient" class="app-page">
+    <header class="app-header sm:items-center">
       <div class="flex items-center gap-3 sm:gap-4 w-full sm:w-auto">
         <Button variant="outline" size="sm" @click="router.back()" class="rounded-full bg-white/50 border-none shadow-sm h-10 px-6 hover:scale-105 active:scale-95 transition-all">← Voltar</Button>
         <Avatar class="w-14 h-14 rounded-2xl shadow-md">
@@ -508,7 +508,7 @@ watch(
           </AvatarFallback>
         </Avatar>
         <div>
-          <h2 class="text-3xl font-bold text-slate-800 tracking-tight">{{ patient.name }}</h2>
+          <h2 class="app-title">{{ patient.name }}</h2>
           <div class="flex items-center gap-2 mt-1">
             <span class="text-xs text-slate-500 font-medium">{{ patient.modality }}</span>
             <span class="w-1 h-1 rounded-full bg-slate-300"></span>
@@ -521,14 +521,14 @@ watch(
       </div>
     </header>
 
-    <div class="flex p-1 rounded-2xl w-full overflow-x-auto glass shadow-sm animate-fade-in-up delay-75">
+    <div class="app-tabs-bar animate-fade-in-up delay-75">
       <button v-for="tab in tabs" :key="tab.id" @click="activeTab = tab.id" :class="['px-6 py-2.5 rounded-xl text-sm font-bold transition-all whitespace-nowrap', activeTab === tab.id ? 'bg-slate-900 text-white shadow-xl scale-105' : 'text-slate-500 hover:text-slate-800 hover:bg-white/40']">
         <span class="mr-2">{{ tab.icon }}</span>{{ tab.label }}
       </button>
     </div>
 
     <div class="mt-2 animate-fade-in-up delay-150">
-      <Card v-if="activeTab === 'info'" class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden">
+      <Card v-if="activeTab === 'info'" class="app-card-soft">
         <CardHeader class="border-b border-slate-200/20 pb-6"><CardTitle class="text-2xl font-bold text-slate-800">Dados Gerais</CardTitle></CardHeader>
         <CardContent class="grid gap-10 pt-8">
           <div class="p-6 rounded-[2rem] bg-slate-50/60 border border-slate-200/40">
@@ -653,7 +653,7 @@ watch(
         </CardContent>
       </Card>
 
-      <Card v-if="activeTab === 'evolution'" class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden">
+      <Card v-if="activeTab === 'evolution'" class="app-card-soft">
         <CardHeader class="border-b border-slate-200/20 pb-6"><CardTitle class="text-2xl font-bold text-slate-800">Histórico de Evolução</CardTitle></CardHeader>
         <CardContent class="space-y-8 pt-8">
           <div v-if="isPreConsultationContext" class="p-6 rounded-[2rem] bg-emerald-50/50 border border-emerald-100/70 space-y-4">
@@ -826,7 +826,7 @@ watch(
         </CardContent>
       </Card>
 
-      <Card v-if="activeTab === 'followups'" class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden">
+      <Card v-if="activeTab === 'followups'" class="app-card-soft">
         <CardHeader class="border-b border-slate-200/20 pb-6">
           <CardTitle class="text-2xl font-bold text-slate-800">Acompanhamentos Terapêuticos</CardTitle>
           <CardDescription>Metas e combinados entre sessões com acompanhamento contínuo.</CardDescription>
@@ -916,7 +916,7 @@ watch(
         </CardContent>
       </Card>
 
-      <Card v-if="activeTab === 'finance'" class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden">
+      <Card v-if="activeTab === 'finance'" class="app-card-soft">
         <CardHeader class="border-b border-slate-200/20 pb-6"><CardTitle class="text-2xl font-bold text-slate-800">Vida Financeira</CardTitle></CardHeader>
         <CardContent class="space-y-4 pt-8">
            <div v-if="isLoadingFinance" class="flex justify-center py-12"><Spinner class="w-8 h-8 text-slate-900" /></div>
@@ -938,7 +938,7 @@ watch(
         </CardContent>
       </Card>
 
-      <Card v-if="activeTab === 'docs'" class="rounded-[2.5rem] border-none shadow-sm glass overflow-hidden">
+      <Card v-if="activeTab === 'docs'" class="app-card-soft">
         <CardHeader class="border-b border-slate-200/20 pb-6">
           <div class="flex items-center">
             <div>

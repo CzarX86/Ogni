@@ -7,17 +7,30 @@ import ChatWidget from '@/components/assistant/ChatWidget.vue'
 import LogoutOverlay from '@/components/auth/LogoutOverlay.vue'
 import MagneticTooltip from '@/components/ui/MagneticTooltip.vue'
 import { useAuth } from '@/composables/useAuth'
+import { useUIPreferences } from '@/composables/useUIPreferences'
 
 const { user } = useAuth()
+const { preferences } = useUIPreferences()
 // const router = useRouter() // Removed as unused
 const route = useRoute()
 
+const routeRequiresAuth = computed(() =>
+  route.matched.some((record) => record.meta.requiresAuth === true),
+)
+
 const isPublicPage = computed(() => {
-  if (route.path === '/login') return true
-  return route.matched.some((record) => record.meta.public === true)
+  // App shell should be rendered only for authenticated routes.
+  return !routeRequiresAuth.value
 })
 const isOnboardingPage = computed(() => route.path === '/onboarding')
-const showChatWidget = computed(() => !route.path.startsWith('/accountant'))
+const showChatWidget = computed(() => {
+  if (!user.value) return false
+  if (route.path.startsWith('/accountant')) {
+    // Keep assistant available when the orb is explicitly configured in navbar.
+    return preferences.value.orbPosition === 'navbar'
+  }
+  return true
+})
 const mainContentClass = computed(() => {
   if (isOnboardingPage.value) {
     return 'flex-1 flex flex-col w-full'
@@ -55,7 +68,7 @@ provide('globalLogout', handleGlobalLogout)
   <div v-else class="min-h-screen flex flex-col bg-slate-50/50 relative z-0">
     <Toaster position="top-right" richColors />
     <!-- Top Navigation -->
-    <Navbar v-if="!isOnboardingPage" />
+    <Navbar v-if="user && !isOnboardingPage" />
 
     <!-- Main Content Area -->
     <div :class="mainContentClass">

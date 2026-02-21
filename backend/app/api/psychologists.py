@@ -13,7 +13,8 @@ from app.services.auth import (
     resolve_finance_scope_for_user,
 )
 from app.services.avatar_resolver import build_psychologist_avatar_fields
-from app.models.schemas import Psychologist
+from app.services.billing_catalog import apply_plan_defaults
+from app.models.schemas import Psychologist, PsychologistSettings
 
 router = APIRouter(prefix="/psychologists", tags=["psychologists"])
 SUPPORTED_UI_PERSPECTIVES = {"owner", "psychologist", "patient", "accountant"}
@@ -87,6 +88,20 @@ def _get_psychologist_raw(psychologist_id: str) -> Dict[str, Any]:
     if not doc.exists:
         return {}
     return doc.to_dict() or {}
+
+
+def _default_settings_payload() -> Dict[str, Any]:
+    return PsychologistSettings().model_dump()
+
+
+def _deep_merge_dict(base: Dict[str, Any], patch: Dict[str, Any]) -> Dict[str, Any]:
+    result = dict(base)
+    for key, value in patch.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = _deep_merge_dict(result[key], value)
+        else:
+            result[key] = value
+    return result
 
 
 class OnboardingTelemetryPayload(BaseModel):
@@ -390,16 +405,7 @@ async def get_me(user: Dict = Depends(get_current_user)):
             email=user.get("email"),
             phone=phone_fallback,
             **avatar_fields,
-            settings={
-                "ai_model": "gpt-4o-mini",
-                "ai_model_routing": {},
-                "ai_ui_permissions": {"navigate": False, "click": False, "fill_form": False},
-                "appointment_mode": "hybrid",
-                "working_hours": {"start": "08:00", "end": "18:00"},
-                "timezone": "America/Sao_Paulo",
-                "consultation_duration_minutes": 50,
-                "availability": {}
-            }
+            settings=_default_settings_payload()
         )
         firebase_service.update("psychologists", psychologist_id, default_profile.model_dump(), user_id=psychologist_id)
         return default_profile
@@ -432,20 +438,12 @@ async def get_settings(psychologist_id: str = Depends(get_psychologist_id)):
     """
     Retrieves the settings for the authenticated psychologist.
     """
-    psychologist = firebase_service.get("psychologists", psychologist_id, Psychologist)
-    if not psychologist or not psychologist.settings:
-        return {
-            "ai_model": "gpt-4o-mini",
-            "ai_model_routing": {},
-            "ai_ui_permissions": {"navigate": False, "click": False, "fill_form": False},
-            "appointment_mode": "hybrid",
-            "working_hours": {"start": "08:00", "end": "18:00"},
-            "timezone": "America/Sao_Paulo",
-            "consultation_duration_minutes": 50,
-            "availability": {}
-        }
-    
-    return psychologist.settings
+    defaults = _default_settings_payload()
+    raw_psychologist = _get_psychologist_raw(psychologist_id)
+    raw_settings = raw_psychologist.get("settings")
+    if not isinstance(raw_settings, dict):
+        return defaults
+    return _deep_merge_dict(defaults, raw_settings)
 
 
 @router.get("/ui-preferences")
@@ -532,33 +530,42 @@ async def get_subscription(psychologist_id: str = Depends(get_psychologist_id)):
     """
     Retrieves subscription details for the authenticated psychologist.
     """
-    psychologist = firebase_service.get("psychologists", psychologist_id, Psychologist)
-    if not psychologist or not psychologist.subscription:
-        return {
-            "plan_name": "Plano Professional",
-            "status": "inactive",
-            "billing_cycle": "monthly",
-            "amount": 0.0,
-            "currency": "BRL",
-            "started_at": None,
-            "next_billing_date": None,
-            "trial_ends_at": None,
-            "cancel_at_period_end": False,
-            "payment_method_brand": None,
-            "payment_method_last4": None,
-            "customer_portal_url": None
-        }
+    raw_psychologist = _get_psychologist_raw(psychologist_id)
+    raw_subscription = raw_psychologist.get("subscription") if isinstance(raw_psychologist.get("subscription"), dict) else {}
+    merged = apply_plan_defaults(raw_subscription)
 
-    return psychologist.subscription
+    return {
+        "plan_name": merged.get("plan_name") or "Plano Professional",
+        "status": merged.get("status") or "inactive",
+        "billing_cycle": merged.get("billing_cycle") or "monthly",
+        "amount": float(merged.get("amount") or 0.0),
+        "currency": merged.get("currency") or "BRL",
+        "platform_plan_code": merged.get("platform_plan_code"),
+        "payment_mode": merged.get("payment_mode") or "mock",
+        "payment_fee_included": bool(merged.get("payment_fee_included")),
+        "checkout_fee_percent": float(merged.get("checkout_fee_percent") or 0.0),
+        "included_tokens_monthly": int(merged.get("included_tokens_monthly") or 0),
+        "token_overage_unit_price": float(merged.get("token_overage_unit_price") or 0.0),
+        "accountant_payout_fee_percent": float(merged.get("accountant_payout_fee_percent") or 0.0),
+        "ai_feature_prices": merged.get("ai_feature_prices") or {},
+        "started_at": raw_subscription.get("started_at"),
+        "next_billing_date": raw_subscription.get("next_billing_date"),
+        "trial_ends_at": raw_subscription.get("trial_ends_at"),
+        "cancel_at_period_end": bool(raw_subscription.get("cancel_at_period_end")),
+        "payment_method_brand": raw_subscription.get("payment_method_brand"),
+        "payment_method_last4": raw_subscription.get("payment_method_last4"),
+        "customer_portal_url": raw_subscription.get("customer_portal_url"),
+    }
 
 @router.post("/settings")
 async def update_settings(settings: Dict, psychologist_id: str = Depends(get_psychologist_id)):
     """
     Updates the settings for the authenticated psychologist.
     """
-    psychologist = firebase_service.get("psychologists", psychologist_id, Psychologist)
-    existing_settings = psychologist.settings.model_dump() if psychologist and psychologist.settings else {}
-    new_settings = {**existing_settings, **settings}
+    raw_psychologist = _get_psychologist_raw(psychologist_id)
+    existing_settings = raw_psychologist.get("settings") if isinstance(raw_psychologist.get("settings"), dict) else {}
+    patch = settings if isinstance(settings, dict) else {}
+    new_settings = _deep_merge_dict(existing_settings, patch)
     firebase_service.update("psychologists", psychologist_id, {"settings": new_settings}, user_id=psychologist_id)
     return {"message": "Settings updated successfully"}
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { InkblotRenderer, type InkblotParams } from '@/components/assistant/orb/inkblotRenderer'
 import { useAudioReactive, type AudioSourceType as ReactiveAudioSourceType } from '@/composables/useAudioReactive'
 import type { AssistantState } from '@/components/assistant/orb/AssistantOrb.vue'
@@ -8,6 +8,7 @@ import type { OrbFineTuningState, OrbStateTuning } from '@/composables/useOrbBra
 import fabricTexture from '@/assets/rorschach_fabric_v2.png'
 
 export type AudioSourceProp = ReactiveAudioSourceType | 'auto'
+type OrbPerformanceMode = 'auto' | 'high' | 'low'
 
 const props = withDefaults(defineProps<{
   state?: AssistantState
@@ -20,6 +21,7 @@ const props = withDefaults(defineProps<{
   responseIntensity?: number
   reactionSpeed?: number
   stateTuning?: Partial<Record<OrbFineTuningState, OrbStateTuning>> | null
+  performanceMode?: OrbPerformanceMode
 }>(), {
   state: 'idle',
   size: 64,
@@ -31,6 +33,7 @@ const props = withDefaults(defineProps<{
   responseIntensity: 1,
   reactionSpeed: 1,
   stateTuning: null,
+  performanceMode: 'auto',
 })
 
 const emit = defineEmits<{
@@ -51,6 +54,38 @@ const isHovered = ref(false)
 const sphereScale = ref(1.0)
 const pulseTime = ref(0)
 const mousePos = ref({ x: 0.5, y: 0.5 })
+const lowPowerMode = ref(false)
+
+const LOW_POWER_STORAGE_KEY = 'ps_orb_low_power'
+
+const readStoredLowPower = () => {
+  try {
+    return window.localStorage.getItem(LOW_POWER_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+const writeStoredLowPower = (value: boolean) => {
+  try {
+    window.localStorage.setItem(LOW_POWER_STORAGE_KEY, value ? '1' : '0')
+  } catch {
+    // Ignore storage failures (private mode, disabled storage, etc.)
+  }
+}
+
+const computeHeuristicLowPower = () => {
+  const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false
+  const cores = Number(navigator.hardwareConcurrency || 0)
+  const mem = Number((navigator as any).deviceMemory || 0)
+  const lowCores = cores > 0 && cores <= 4
+  const lowMem = mem > 0 && mem <= 4
+  return prefersReducedMotion || lowCores || lowMem
+}
+
+const getResolutionScale = () => (lowPowerMode.value ? 0.72 : 0.9)
+const getDprCap = () => (lowPowerMode.value ? 1.2 : 1.8)
+const getShaderQuality = () => (lowPowerMode.value ? 0.48 : 0.9)
 
 // Configurações específicas para o visual Rorschach
 const stateConfig = {
@@ -93,12 +128,21 @@ const currentParams = ref<InkblotParams>({
   focusPointA: [0.5, 0.5],
   focusPointB: [0.5, 0.5],
   focusStrength: 1,
+  quality: 0.9,
 })
 
 // --- Lifecycle ---
 let resizeObserver: ResizeObserver | null = null
 
 onMounted(() => {
+  if (props.performanceMode === 'low') {
+    lowPowerMode.value = true
+  } else if (props.performanceMode === 'high') {
+    lowPowerMode.value = false
+  } else {
+    lowPowerMode.value = readStoredLowPower() || computeHeuristicLowPower()
+  }
+
   if (canvasRef.value) {
     renderer.value = new InkblotRenderer(canvasRef.value)
     if (rootEl.value) {
@@ -119,10 +163,13 @@ onUnmounted(() => {
   stopListening()
 })
 
+watch(() => props.state, handleAudioState)
+watch(() => props.audioReactive, handleAudioState)
+watch(() => props.audioSource, handleAudioState)
+
 // --- Logic ---
 function handleAudioState() {
-  const needsMic = props.audioReactive && 
-                  (props.audioSource === 'mic' || (props.audioSource === 'auto' && props.state === 'listening'))
+  const needsMic = props.audioReactive && props.audioSource === 'mic' && props.state === 'listening'
   
   if (needsMic && !isListening.value) {
       startListening().catch(() => emit('onMicPermissionNeeded'))
@@ -133,27 +180,47 @@ function handleAudioState() {
 
 function handleResize() {
   if (!canvasRef.value || !rootEl.value) return
-  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  const dpr = Math.min(window.devicePixelRatio || 1, getDprCap())
+  const resolutionScale = getResolutionScale()
   const width = rootEl.value.clientWidth || 64
   const height = rootEl.value.clientHeight || 64
-  canvasRef.value.width = width * dpr
-  canvasRef.value.height = height * dpr
+  canvasRef.value.width = Math.max(64, Math.round(width * dpr * resolutionScale))
+  canvasRef.value.height = Math.max(64, Math.round(height * dpr * resolutionScale))
   currentParams.value.aspectRatio = width / height
 }
 
 function startRenderLoop() {
   let previousTime = performance.now()
   let lastFrameTime = 0
-  const frameInterval = 1000 / 30
+  let sampledFrames = 0
+  let slowFrames = 0
+  let qualityLocked = lowPowerMode.value
+
   const loop = (timestamp: number) => {
     if (document.hidden) {
       animationFrameId.value = requestAnimationFrame(loop)
       return
     }
+    const frameInterval = lowPowerMode.value ? (1000 / 20) : (1000 / 30)
     if (timestamp - lastFrameTime < frameInterval) {
       animationFrameId.value = requestAnimationFrame(loop)
       return
     }
+
+    if (!qualityLocked && lastFrameTime > 0) {
+      const frameMs = timestamp - lastFrameTime
+      sampledFrames += 1
+      if (frameMs > 55) slowFrames += 1
+      if (sampledFrames >= 45) {
+        if (slowFrames >= 10) {
+          lowPowerMode.value = true
+          writeStoredLowPower(true)
+          handleResize()
+        }
+        qualityLocked = true
+      }
+    }
+
     lastFrameTime = timestamp
     const dt = Math.min(0.1, (timestamp - previousTime) / 1000)
     previousTime = timestamp
@@ -220,9 +287,10 @@ function updatePhysics(dt: number) {
     stateRadialSpeed * motionSpeed * flowDirection,
     smoothFactor,
   )
+  const softnessBoost = lowPowerMode.value ? 0.05 : 0
   currentParams.value.edgeSoftness = lerp(
     currentParams.value.edgeSoftness,
-    stateOverride?.edge_softness ?? 0.08,
+    (stateOverride?.edge_softness ?? 0.08) + softnessBoost,
     smoothFactor,
   )
   currentParams.value.focusCount = stateFocusPoints.length > 1 ? 2 : 1
@@ -237,6 +305,7 @@ function updatePhysics(dt: number) {
 
   const targetScale = (isHovered.value ? 1.0 + (0.1 * responseIntensity) : 1.0) * pulseScale
   sphereScale.value = lerp(sphereScale.value, targetScale, smoothFactor * 2)
+  currentParams.value.quality = getShaderQuality()
 }
 
 function handleMouseMove(e: MouseEvent) {

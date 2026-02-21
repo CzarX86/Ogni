@@ -3,11 +3,11 @@ import os
 import difflib
 import re
 from agno.agent import Agent
-from agno.models.openai import OpenAIChat
-from agno.models.deepseek import DeepSeek
+from app.services.ai_model_factory import create_ai_model
 from app.services.usage_tracker import usage_tracker
 from app.services.agent_manager import get_agent_manager
 from app.services.prompt_registry import get_prompt_lines
+from app.services.ai_execution import run_sync_with_deadline
 
 
 class EvolutionAIService:
@@ -20,20 +20,8 @@ class EvolutionAIService:
         self.agent_manager = get_agent_manager(tenant_id)
         self.prompt_version = os.getenv("EVOLUTION_PROMPT_VERSION", "evolution-v1")
         
-        # Configuration
-        if model_id:
-            self.provider = "deepseek" if "deepseek" in model_id.lower() else "openai"
-        else:
-            self.provider = os.getenv("AI_PROVIDER", "openai").lower()
-            
-        if self.provider == "deepseek":
-            model_id = model_id or os.getenv("AI_MODEL_ID", "deepseek-chat")
-            api_key = os.getenv("DEEPSEEK_API_KEY")
-            model = DeepSeek(id=model_id, api_key=api_key)
-        else:
-            model_id = model_id or os.getenv("AI_MODEL_ID", "gpt-4o-mini")
-            api_key = os.getenv("OPENAI_API_KEY")
-            model = OpenAIChat(id=model_id, api_key=api_key)
+        # Create AI model using factory
+        self.provider, model = create_ai_model(model_id=model_id)
 
         instructions = get_prompt_lines("evolution.instructions")
 
@@ -152,7 +140,11 @@ class EvolutionAIService:
 
         prompt_input = self._build_input_prompt(draft)
         with self.agent_manager.track("EvolutionAI"):
-            response = self.agent.run(prompt_input)
+            response = await run_sync_with_deadline(
+                operation="EvolutionAI.process_draft",
+                fn=self.agent.run,
+                args=(prompt_input,),
+            )
 
         response_content = (getattr(response, "content", "") or "").strip()
         metrics = self._compute_fidelity_metrics(draft, response_content)

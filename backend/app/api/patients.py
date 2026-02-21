@@ -5,6 +5,7 @@ from app.services.clinical_ai import get_clinical_ai_service
 from app.services.evolution_ai import get_evolution_ai_service
 from app.services.model_router import resolve_model_for_task
 from app.services.avatar_resolver import build_patient_avatar_fields
+from app.services.ai_execution import AIExecutionDeadlineError, AIExecutionAttemptsExhaustedError
 from typing import List, Dict
 from datetime import datetime, timezone
 import hashlib
@@ -243,7 +244,18 @@ async def process_evolution_note(patient_id: str, payload: Dict[str, str], psych
         prompt_id="evolution.instructions",
     )
     ai_service = get_evolution_ai_service(psychologist_id, user_id=psychologist_id, model_id=model_id)
-    processed_content, usage_log, ai_meta = await ai_service.process_draft(draft)
+    try:
+        processed_content, usage_log, ai_meta = await ai_service.process_draft(draft)
+    except AIExecutionDeadlineError:
+        raise HTTPException(
+            status_code=504,
+            detail="Nao foi possivel processar a evolucao dentro do prazo configurado. Tente novamente.",
+        )
+    except AIExecutionAttemptsExhaustedError:
+        raise HTTPException(
+            status_code=502,
+            detail="Nao foi possivel processar a evolucao apos o limite de tentativas. Tente novamente.",
+        )
 
     # Store as draft for audit + human review
     raw_input_hash = hashlib.sha256(draft.encode("utf-8")).hexdigest()
