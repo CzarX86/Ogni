@@ -27,7 +27,7 @@ from app.models.schemas import (
     FinancialRecordType, RecurringExpenseType, AppointmentStatus,
     RecurringExpenseCreate, RecurringExpenseUpdate, FinancialRecordCreate, PatientBalance
 )
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Any
 from datetime import datetime, timedelta, timezone, date
 from pydantic import BaseModel
 import calendar

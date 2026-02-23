@@ -4,6 +4,7 @@ from firebase_admin import auth
 from app.services.firebase import firebase_service # Initialized firebase_admin
 
 import os
+import logging
 from typing import List, Optional
 
 # Security: List of owner emails that can access "God Mode"
@@ -11,24 +12,59 @@ OWNER_EMAILS = ["julio.cezar777@gmail.com", "admin@psicosecretary.com"]
 
 security = HTTPBearer(auto_error=False)
 
+# SECURITY HARDENING: Production environment detection
+# MOCK_AUTH and emulator bypasses are NEVER allowed in production
+_PRODUCTION_ENV_VALUES = ("production", "prod")
+
+def _is_production_environment() -> bool:
+    """
+    Returns True if running in a production environment.
+    This check is used to disable development bypasses in production.
+    """
+    env = os.getenv("ENV", "").lower()
+    return env in _PRODUCTION_ENV_VALUES
+
 async def get_current_user(res: HTTPAuthorizationCredentials = Security(security)):
     """
     Verifies the Firebase ID token and returns the decoded token.
     The 'uid' in the token corresponds to the Psychologist.id (tenant_id).
-    Bypasses token verification if running in emulator mode.
+    Bypasses token verification ONLY in local development (emulator mode).
+    
+    SECURITY: MOCK_AUTH bypass is NEVER allowed in production environments.
     """
     env = os.getenv("ENV", "").lower()
+    is_prod = _is_production_environment()
+    
+    # SECURITY HARDENING: Explicitly reject MOCK_AUTH in production
+    if is_prod and os.getenv("MOCK_AUTH"):
+        # Log the security violation attempt
+        logging.getLogger("ogni").warning(
+            "SECURITY VIOLATION: MOCK_AUTH detected in production environment. "
+            "Blocking authentication attempt."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Security configuration error. Contact support.",
+        )
+    
     allow_insecure = os.getenv("ALLOW_INSECURE_AUTH") == "1"
-    if (os.getenv("FIRESTORE_EMULATOR_HOST") or os.getenv("MOCK_AUTH")) and (env != "production" or allow_insecure):
+    
+    # Development bypass: ONLY allowed when NOT in production
+    is_dev_bypass_enabled = (
+        bool(os.getenv("FIRESTORE_EMULATOR_HOST") or os.getenv("MOCK_AUTH"))
+        and not is_prod
+    )
+
+    if is_dev_bypass_enabled:
         # Local development bypass
         if not res:
             return {"uid": "local-dev-user", "email": "julio.cezar777@gmail.com"}
-        
+
         # If there's a token, try to decode it, but don't fail if it's "dummy"
         token = res.credentials
         if token == "local-dev-token" or token == "undefined" or token == "null":
             return {"uid": "local-dev-user", "email": "julio.cezar777@gmail.com"}
-            
+
     if not res:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -49,13 +85,13 @@ async def get_current_user(res: HTTPAuthorizationCredentials = Security(security
     except Exception as e:
         if isinstance(e, HTTPException):
             raise e
-        # Final fallback for emulator or mock auth if verification fails
-        if os.getenv("FIRESTORE_EMULATOR_HOST") or os.getenv("MOCK_AUTH"):
+        # Keep local/dev resilience without allowing invalid tokens in production.
+        if is_dev_bypass_enabled:
             return {"uid": "local-dev-user", "email": "julio.cezar777@gmail.com"}
-            
+
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Invalid authentication credentials: {str(e)}",
+            detail="Invalid authentication credentials",
             headers={"WWW-Authenticate": "Bearer"},
         )
 

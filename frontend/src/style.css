@@ -8,6 +8,14 @@
   --color-paper-darker: #f5eed9;
   --font-ios: "SF Pro Display", "Inter", system-ui, sans-serif;
 
+  /* Semantic status colors */
+  --color-status-confirmed: #10b981;
+  --color-status-pending: #f59e0b;
+  --color-status-canceled: #f87171;
+  --color-status-paid: #059669;
+  --color-status-noshow: #94a3b8;
+  --color-status-completed: #64748b;
+
   /* Global UI density (Tailwind v4 spacing scale) */
   --density-spacing-compact: 0.19rem;
   --density-spacing-comfortable: 0.24rem;
@@ -328,6 +336,37 @@
 
 /* --- Neumorphic & Modern Utilities --- */
 @layer utilities {
+  /* Status Color Utilities */
+  .status-confirmed {
+    background-color: var(--color-status-confirmed);
+    color: white;
+  }
+  
+  .status-pending {
+    background-color: var(--color-status-pending);
+    color: white;
+  }
+  
+  .status-canceled {
+    background-color: var(--color-status-canceled);
+    color: white;
+  }
+  
+  .status-paid {
+    background-color: var(--color-status-paid);
+    color: white;
+  }
+  
+  .status-noshow {
+    background-color: var(--color-status-noshow);
+    color: white;
+  }
+  
+  .status-completed {
+    background-color: var(--color-status-completed);
+    color: white;
+  }
+
   .safe-top-padding {
     padding-top: env(safe-area-inset-top);
   }

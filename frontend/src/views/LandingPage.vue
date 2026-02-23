@@ -8,9 +8,12 @@ import {
   Calendar, 
   Check, 
   CheckCircle2,
+  Lock,
+  Fingerprint,
   ChevronDown,
   ChevronUp,
   ArrowRight,
+  ArrowDown,
   Star,
   LogOut,
   Settings,
@@ -20,6 +23,8 @@ import OrbRenderer from '@/components/assistant/orb/OrbRenderer.vue'
 import { useOrbBranding } from '@/composables/useOrbBranding'
 import { useAuth } from '@/composables/useAuth'
 import { resolveAvatarUrl, avatarInitials } from '@/lib/avatar'
+import { api } from '@/services/api'
+import { resolveDefaultPathByPerspective } from '@/config/perspectiveAccess'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import {
   DropdownMenu,
@@ -43,15 +48,65 @@ const handleLogout = async () => {
   router.push('/login')
 }
 
+const goToPanel = async () => {
+  try {
+    const perms: any = await api.get('/psychologists/permissions')
+    const isOwner = !!perms?.is_owner
+    const roles: string[] = Array.isArray(perms?.roles) ? perms.roles : []
+    const isAccountantMode = !isOwner && roles.includes('accountant')
+    const isPatient = !isOwner && roles.includes('patient')
+
+    const perspective = isPatient
+      ? 'patient'
+      : (isAccountantMode ? 'accountant' : (isOwner ? 'owner' : 'psychologist'))
+
+    const path = resolveDefaultPathByPerspective(perspective, {
+      isOwner,
+      isAccountantMode,
+    })
+    await router.push(path)
+    return
+  } catch (error) {
+    console.error('Failed to resolve panel destination:', error)
+  }
+
+  await router.push('/dashboard')
+}
+
 const landingVersion = computed(() => orbBranding.value.landing_version)
 const landingTuning = computed(() => orbBranding.value.versions[landingVersion.value]?.tuning)
 const landingStateTuning = computed(() => orbBranding.value.versions[landingVersion.value]?.state_tuning)
-const officialName = computed(() => orbBranding.value.official_name || 'Rorschach')
+const officialName = computed(() => orbBranding.value.official_name || 'Ogni')
 const currentYear = new Date().getFullYear()
 const trustPillars = [
-  'Confirmação automática em D-1',
-  'Revisão humana para registros clínicos',
-  'LGPD com trilha de auditoria',
+  'Confirmação inteligente em D-1',
+  'Rascunhos de prontuário com revisão',
+  'LGPD + trilha de auditoria',
+]
+
+const securityBadges = [
+  { label: 'Criptografia', icon: Lock },
+  { label: 'Trilha de auditoria', icon: FileText },
+  { label: 'Controle de acesso', icon: Fingerprint },
+  { label: 'Supervisão humana', icon: CheckCircle2 },
+]
+
+const ogniAllyFeatures = [
+  {
+    title: 'Confirmação inteligente',
+    description: 'Ela segue suas políticas e mantém o tom de voz do seu consultório.',
+    icon: Calendar,
+  },
+  {
+    title: 'Rascunhos de prontuário',
+    description: 'Ela organiza pontos-chave da sessão. Você revisa, valida e assina.',
+    icon: FileText,
+  },
+  {
+    title: 'Ética intocável',
+    description: 'Criptografia, controle de acesso e histórico auditável: operação segura do começo ao fim.',
+    icon: CheckCircle2,
+  },
 ]
 
 const governanceItems = [
@@ -94,33 +149,34 @@ const plans = computed(() => [
   {
     name: 'Essência',
     price: '0',
-    description: 'Base para organizar os primeiros atendimentos.',
+    description: 'Para quem está começando a organizar o voo. A base ética para seus primeiros 20 pacientes.',
     features: [
       'Gestão de até 20 pacientes',
       'Agenda simples',
       'Prontuário básico'
     ],
     buttonText: 'Começar Grátis',
+    note: 'Comece em minutos. Sem compromisso.',
     highlight: false
   },
   {
     name: 'Jornada',
     price: isYearly.value ? '71' : '89',
-    description: 'Para consultórios que precisam de rotina previsível.',
+    description: 'Para quem busca previsibilidade e paz mental. O fim da burocracia no dia a dia.',
     features: [
-      'Secretária IA com políticas',
+      'Assistente IA com políticas',
       'Pacientes ilimitados',
       'Financeiro automatizado',
       'Prontuário rastreável'
     ],
     buttonText: 'Escolher Jornada',
     highlight: true,
-    badge: isYearly.value ? '20% OFF' : 'Mais Popular'
+    badge: isYearly.value ? '20% OFF' : 'O Favorito'
   },
   {
     name: 'Plenitude',
     price: isYearly.value ? '199' : '249',
-    description: 'Estrutura avançada para clínicas com equipe.',
+    description: 'Para clínicas que geram impacto em escala. Multiusuários e suporte prioritário para quem não pode parar.',
     features: [
       'Tudo do Jornada',
       'Multiusuários',
@@ -304,18 +360,18 @@ const runDemo = async (opts?: { force?: boolean }) => {
 // --- Phase 2: HOW IT WORKS ---
 const steps = [
   {
-    title: 'Antes da sessão',
-    description: 'Confirmação em D-1, triagem administrativa e agenda alinhada às suas políticas.',
+    title: 'O pré-sessão',
+    description: 'Triagem e confirmação em D-1. Se houver mudança, ela propõe remarcação seguindo suas regras.',
     icon: Calendar
   },
   {
-    title: 'Durante a rotina',
-    description: 'WhatsApp, agenda e financeiro no mesmo fluxo para reduzir interrupções operacionais.',
+    title: 'O durante',
+    description: 'Sem interrupções: agenda e financeiro rodam no automático enquanto você está presente no divã.',
     icon: MessageSquare
   },
   {
-    title: 'Depois da sessão',
-    description: 'Rascunho e evolução em prontuário com revisão humana antes da versão final.',
+    title: 'O pós-sessão',
+    description: 'O rascunho da evolução já está organizado para sua revisão. Prontuário em dia, mente descansada.',
     icon: FileText
   }
 ]
@@ -326,38 +382,40 @@ const testimonials = [
     name: 'Dra. Ana Paula',
     role: 'Psicóloga Clínica',
     content: 'Consegui padronizar confirmação, cobrança e registro sem perder o tom humano do atendimento.',
+    highlight: '≈ 4h/semana recuperadas',
     avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Ana'
   },
   {
     name: 'Dr. Ricardo M.',
     role: 'Terapeuta Cognitivo',
     content: 'Antes eu alternava entre planilhas e mensagens. Agora minha rotina clínica está previsível.',
+    highlight: 'menos WhatsApp fora de hora',
     avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Ricardo'
   }
 ]
 
 const featuresList = [
   {
-    title: 'Secretária IA no WhatsApp',
-    description: 'Atendimento administrativo com contexto da agenda e das regras do seu consultório.',
+    title: 'Assistente IA no WhatsApp',
+    description: 'Confirmações, remarcações e orientações administrativas sem você viver no WhatsApp o dia inteiro.',
     icon: MessageSquare,
     color: 'bg-slate-100/50 text-slate-600'
   },
   {
     title: 'Agenda e políticas',
-    description: 'Cancelamento, reposição e disponibilidade com critérios claros e previsíveis.',
+    description: 'Suas regras aplicadas no automático: cancelamento, reposição e disponibilidade com previsibilidade.',
     icon: Calendar,
     color: 'bg-orange-100/50 text-orange-600'
   },
   {
     title: 'Prontuário rastreável',
-    description: 'Registros organizados, criptografados e com revisão humana antes da versão final.',
+    description: 'Rascunhos organizados para revisão, com criptografia e histórico auditável para proteger sua prática.',
     icon: FileText,
     color: 'bg-cyan-100/50 text-cyan-700'
   },
   {
     title: 'Financeiro e contador',
-    description: 'Cobrança, extrato e documentação fiscal em uma operação com menos retrabalho.',
+    description: 'Cobrança, extrato, Livro Caixa e apoio ao Carnê-Leão com lançamentos mais organizados e menos retrabalho fiscal.',
     icon: Wallet,
     color: 'bg-emerald-100/50 text-emerald-600'
   }
@@ -365,23 +423,23 @@ const featuresList = [
 
 const faqs = ref([
   {
-    question: 'A IA realmente responde meus pacientes sozinha?',
-    answer: 'Ela responde o fluxo administrativo (agenda, confirmação, cobrança e dúvidas recorrentes) conforme as regras que você define.',
+    question: 'A IA vai responder meus pacientes sozinha?',
+    answer: 'Ela assume o pesado administrativo (agenda, confirmação, regras e cobranças) com o seu tom de voz. Se o assunto for sensível ou clínico, ela repassa para você na hora.',
     open: false
   },
   {
-    question: 'A IA substitui a decisão clínica do terapeuta?',
-    answer: 'Não. A IA auxilia operação e rascunhos. Decisão clínica, validação final e condução terapêutica seguem 100% com você.',
+    question: 'E o sigilo? Meus dados estão seguros?',
+    answer: 'Segurança é base. Operamos com criptografia, controle de acesso e trilha de auditoria, com supervisão humana para registros clínicos.',
     open: false
   },
   {
-    question: 'Meus dados e dos meus pacientes estão seguros?',
-    answer: 'Sim. A plataforma opera com criptografia, trilha de auditoria e diretrizes de LGPD para dados sensíveis de saúde.',
+    question: 'Preciso instalar algo?',
+    answer: 'Não. Você usa no seu navegador, e a rotina administrativa acontece onde você já está (incluindo o WhatsApp, quando conectado).',
     open: false
   },
   {
     question: 'Posso cancelar minha assinatura a qualquer momento?',
-    answer: 'Sim, não temos fidelidade. Você pode cancelar ou mudar de plano quando desejar, sem multas ou complicações.',
+    answer: 'Sim. Sem fidelidade: você pode cancelar ou mudar de plano quando quiser, sem multa e sem burocracia.',
     open: false
   }
 ])
@@ -390,6 +448,14 @@ const toggleFaq = (index: number) => {
   if (faqs.value[index]) {
     faqs.value[index]!.open = !faqs.value[index]!.open
   }
+}
+
+const mobileStickyCtaDismissed = ref(false)
+const showMobileStickyCta = ref(false)
+
+const dismissMobileStickyCta = () => {
+  mobileStickyCtaDismissed.value = true
+  showMobileStickyCta.value = false
 }
 
 const navigateToLogin = () => router.push('/login')
@@ -415,6 +481,7 @@ const inkDisplacementRef = ref<SVGElement | null>(null)
 const featuresTrackRef = ref<HTMLElement | null>(null)
 const featuresScrollRef = ref<HTMLElement | null>(null)
 const horizontalProgress = ref(0)
+const featuresSectionPinned = ref(false)
 let syncingFeaturesScroll = false
 let syncingWindowFromHorizontal = false
 
@@ -576,6 +643,37 @@ const setHorizontalProgress = (next: number) => {
   return true
 }
 
+const modulesProgress = computed(() => clamp(horizontalProgress.value, 0, 1))
+const modulesComplete = computed(() => modulesProgress.value >= 0.995)
+const modulesArrowReveal = computed(() => clamp((modulesProgress.value - 0.82) / 0.18, 0, 1))
+const modulesLabelOpacity = computed(() => 1 - modulesArrowReveal.value)
+const modulesArrowShouldPulse = computed(() => modulesComplete.value && featuresSectionPinned.value)
+const modulesRingRadius = 17
+const modulesRingCircumference = 2 * Math.PI * modulesRingRadius
+const modulesRingOffset = computed(() => modulesRingCircumference * (1 - modulesProgress.value))
+const modulesDownArrowStyle = computed<Record<string, string>>(() => {
+  if (modulesComplete.value) return { opacity: '1' }
+  const opacity = modulesArrowReveal.value.toFixed(3)
+  const translateY = ((1 - modulesArrowReveal.value) * 5).toFixed(2)
+  return {
+    opacity,
+    transform: `translateY(${translateY}px)`,
+  }
+})
+
+const updateFeaturesPinnedState = () => {
+  const track = featuresTrackRef.value
+  if (!track) {
+    featuresSectionPinned.value = false
+    return null
+  }
+  const rect = track.getBoundingClientRect()
+  const containerHeight = window.innerHeight
+  const pinned = rect.top <= 0 && rect.bottom >= containerHeight
+  featuresSectionPinned.value = pinned
+  return { rect, containerHeight, pinned }
+}
+
 const setupScrollReveals = () => {
   if (revealObserver) {
     revealObserver.disconnect()
@@ -627,16 +725,16 @@ const captureScrollEnergy = () => {
   }
   
   // Update horizontal progress from vertical scroll while inside features section
-  if (featuresTrackRef.value) {
-    const rect = featuresTrackRef.value.getBoundingClientRect()
-    const containerHeight = window.innerHeight
+  const featuresState = updateFeaturesPinnedState()
+  if (featuresState) {
+    const { rect, containerHeight, pinned } = featuresState
     
     // We only care about the scroll range within the #features section itself
     // featuresTrackRef is the container with h-[600vh]
     const totalScrollableHeight = rect.height - containerHeight
     const currentScrollYWithinSection = Math.abs(rect.top)
     
-    if (rect.top <= 0 && rect.bottom >= containerHeight) {
+    if (pinned) {
       const progress = currentScrollYWithinSection / totalScrollableHeight
       if (setHorizontalProgress(progress)) syncFeaturesScrollFromProgress()
     } else if (rect.top > 0) {
@@ -644,6 +742,13 @@ const captureScrollEnergy = () => {
     } else {
       if (setHorizontalProgress(1)) syncFeaturesScrollFromProgress()
     }
+  }
+
+  const isMobile = window.innerWidth < 768
+  if (isMobile && !user.value && !mobileStickyCtaDismissed.value && !isDemoModalOpen.value) {
+    showMobileStickyCta.value = currentY > 420
+  } else {
+    showMobileStickyCta.value = false
   }
 
   updateOrbTravel()
@@ -715,6 +820,7 @@ const onResize = () => {
   measureOrbAnchors()
   updateOrbTravel()
   updateActiveSection()
+  updateFeaturesPinnedState()
   syncFeaturesScrollFromProgress()
 }
 
@@ -772,7 +878,7 @@ onMounted(() => {
     updateOrbTravel()
     updateActiveSection()
     setupScrollReveals()
-  }, 240)
+  }, 720)
 })
 
 onUnmounted(() => {
@@ -844,13 +950,13 @@ onUnmounted(() => {
     </aside>
 
     <!-- Navbar -->
-    <nav class="fixed safe-top-offset left-1/2 -translate-x-1/2 z-50 glass w-[calc(100%-1.5rem)] max-w-6xl rounded-full px-4 md:px-6 py-2.5 flex items-center justify-between transition-all duration-300">
+    <nav class="fixed safe-top-offset left-1/2 -translate-x-1/2 z-50 glass w-[calc(100%_-_1.5rem)] max-w-6xl rounded-full px-4 md:px-6 py-2.5 flex items-center justify-between transition-all duration-300">
       <div class="flex items-center gap-3">
         <div ref="logoOrbAnchorRef" class="logo-orb-slot">
-          <span class="logo-fallback">P</span>
+          <span class="logo-fallback">O</span>
         </div>
         <div class="leading-tight">
-          <span class="font-black text-lg md:text-xl tracking-tight">Psico<span class="text-slate-500">Secretary</span></span>
+          <span class="font-black text-lg md:text-xl tracking-tight">Ogni</span>
           <p class="hidden md:block text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500">
             {{ activeSectionLabel }}
           </p>
@@ -880,16 +986,16 @@ onUnmounted(() => {
           <DropdownMenuContent align="end" class="w-56 rounded-2xl p-2 bg-white/95 backdrop-blur-xl border-slate-100 shadow-xl">
             <DropdownMenuLabel class="font-bold text-slate-900">Minha Conta</DropdownMenuLabel>
             <DropdownMenuSeparator class="bg-slate-100" />
-            <DropdownMenuItem @click="router.push('/dashboard')" class="rounded-xl cursor-pointer focus:bg-slate-50">
+            <DropdownMenuItem @select.prevent="goToPanel" class="rounded-xl cursor-pointer focus:bg-slate-50">
               <LayoutDashboard class="mr-2 h-4 w-4" />
               <span>Painel</span>
             </DropdownMenuItem>
-            <DropdownMenuItem @click="router.push('/settings')" class="rounded-xl cursor-pointer focus:bg-slate-50">
+            <DropdownMenuItem @select.prevent="router.push('/settings')" class="rounded-xl cursor-pointer focus:bg-slate-50">
               <Settings class="mr-2 h-4 w-4" />
               <span>Configurações</span>
             </DropdownMenuItem>
             <DropdownMenuSeparator class="bg-slate-100" />
-            <DropdownMenuItem @click="handleLogout" class="rounded-xl cursor-pointer focus:bg-red-50 focus:text-red-600">
+            <DropdownMenuItem @select.prevent="handleLogout" class="rounded-xl cursor-pointer focus:bg-red-50 focus:text-red-600">
               <LogOut class="mr-2 h-4 w-4" />
               <span>Sair</span>
             </DropdownMenuItem>
@@ -913,15 +1019,15 @@ onUnmounted(() => {
       <div class="flex-1 text-center md:text-left animate-fade-in-up">
         <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/5 border border-slate-900/10 mb-7 backdrop-blur-sm">
           <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-          <span class="text-xs font-bold uppercase tracking-wider text-slate-700">Sistema Operacional da Clínica</span>
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-700">Copiloto da rotina clínica</span>
         </div>
 
         <h1 class="text-4xl md:text-6xl lg:text-7xl font-black tracking-tight mb-7 leading-[1.08] text-slate-900">
-          Da confirmação ao prontuário, <span class="italic text-slate-500">em um único fluxo.</span>
+          Chega de ser a assistente <span class="italic text-slate-500">da sua própria clínica.</span>
         </h1>
 
         <p class="text-base md:text-xl text-slate-600 mb-8 leading-relaxed max-w-xl mx-auto md:mx-0">
-          Conheça a <strong>{{ officialName }}</strong>, a IA que organiza agenda, regras, financeiro e registro clínico para você voltar ao foco do atendimento.
+          Você se formou para cuidar de pessoas, não para brigar com planilhas ou cobrar pacientes no WhatsApp às 22h. Recupere o fôlego e o foco no que realmente importa: o seu paciente.
         </p>
 
         <div class="flex flex-col sm:flex-row items-center md:items-start gap-3.5">
@@ -929,7 +1035,7 @@ onUnmounted(() => {
             @click="navigateToLogin"
             class="ink-button px-7 md:px-8 py-3.5 rounded-2xl text-base md:text-lg font-black flex items-center gap-2 group tap-bounce transition-all duration-300"
           >
-            Começar Grátis
+            Quero minha rotina fluida (Grátis)
             <ArrowRight class="w-5 h-5 group-hover:translate-x-1 transition-transform" />
           </button>
 
@@ -940,7 +1046,7 @@ onUnmounted(() => {
             <div class="w-9 h-9 rounded-full bg-white flex items-center justify-center shadow-sm">
               <div class="w-0 h-0 border-t-4 border-t-transparent border-l-8 border-l-slate-900 border-b-4 border-b-transparent ml-1"></div>
             </div>
-            Ver em ação
+            Ver a {{ officialName }} em ação
           </button>
         </div>
 
@@ -951,21 +1057,20 @@ onUnmounted(() => {
         </ul>
 
         <p class="mt-4 text-[12px] text-slate-500 max-w-xl mx-auto md:mx-0">
-          A IA auxilia no operacional e em rascunhos. A decisão clínica e a validação final permanecem com o terapeuta.
+          A {{ officialName }} organiza o operacional e sugere rascunhos. A decisão clínica e a validação final permanecem sempre com você.
         </p>
       </div>
 
       <!-- Right: Orb Stage -->
-      <div class="orb-stage w-64 h-64 md:w-[21rem] md:h-[21rem] flex-shrink-0 relative animate-fade-in-up" style="animation-delay: 0.2s">
-        <div ref="heroOrbAnchorRef" class="absolute inset-0"></div>
-        <div class="orb-hero-decor absolute inset-0 rounded-full border border-slate-900/8 scale-110 transition-opacity duration-300"></div>
-        <div class="orb-hero-decor absolute inset-0 rounded-full border border-slate-900/8 scale-125 border-dashed transition-opacity duration-300"></div>
-
-        <div class="orb-hero-decor absolute -right-3 top-20 bg-white/75 px-4 py-2 rounded-xl shadow-sm border border-white/40 cursor-default md:block hidden transition-opacity duration-300">
-          <span class="text-xs font-bold text-slate-700">Oi, sou a {{ officialName }}!</span>
-        </div>
-        <div class="orb-hero-decor absolute -left-2 bottom-20 bg-white/75 px-4 py-2 rounded-xl shadow-sm border border-white/40 cursor-default md:block hidden transition-opacity duration-300">
-          <span class="text-xs font-bold text-slate-700">Agenda Otimizada</span>
+      <div
+        class="flex-shrink-0 relative flex flex-col items-center gap-4 animate-fade-in-up"
+        style="animation-delay: 0.2s"
+        @animationend="measureOrbAnchors"
+      >
+        <div class="orb-stage w-64 h-64 md:w-[21rem] md:h-[21rem] relative">
+          <div ref="heroOrbAnchorRef" class="absolute inset-0"></div>
+          <div class="orb-hero-decor absolute inset-0 rounded-full border border-slate-900/8 scale-110 transition-opacity duration-300"></div>
+          <div class="orb-hero-decor absolute inset-0 rounded-full border border-slate-900/8 scale-125 border-dashed transition-opacity duration-300"></div>
         </div>
       </div>
     </header>
@@ -1013,11 +1118,84 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <!-- Mobile Sticky CTA -->
+    <transition
+      enter-active-class="transition duration-300 ease-out"
+      enter-from-class="opacity-0 translate-y-4"
+      enter-to-class="opacity-100 translate-y-0"
+      leave-active-class="transition duration-200 ease-in"
+      leave-from-class="opacity-100 translate-y-0"
+      leave-to-class="opacity-0 translate-y-4"
+    >
+      <div v-if="showMobileStickyCta" class="md:hidden fixed bottom-4 left-4 right-[5.5rem] z-[55]">
+        <div class="glass rounded-3xl px-4 py-3 flex items-center gap-3 shadow-xl">
+          <button
+            @click="navigateToLogin"
+            class="ink-button flex-1 px-5 py-3 rounded-2xl text-sm font-black tap-bounce"
+          >
+            Quero minha rotina fluida
+          </button>
+          <button
+            @click="dismissMobileStickyCta"
+            class="w-10 h-10 rounded-2xl bg-white/60 border border-white/40 text-slate-900 font-black"
+            aria-label="Fechar"
+          >
+            ×
+          </button>
+        </div>
+      </div>
+    </transition>
+
+    <!-- Agitation -->
+    <section class="max-w-6xl mx-auto px-6 pb-10 md:pb-12">
+      <div data-reveal class="reveal neu-flat rounded-[3rem] p-8 md:p-12">
+        <h2 class="text-3xl md:text-4xl font-black tracking-tight mb-6 text-slate-900">
+          A sessão termina, mas o seu trabalho não.
+        </h2>
+        <p class="text-slate-600 text-lg leading-relaxed max-w-3xl">
+          Entre um atendimento e outro, você precisa conferir o extrato, confirmar o horário de amanhã, lidar com aquele cancelamento de última hora e — o mais exaustivo — transcrever a evolução do prontuário.
+        </p>
+        <p class="mt-6 text-slate-800 font-bold text-lg leading-relaxed max-w-3xl">
+          Essa saturação administrativa rouba a sua humanidade e a sua excelência clínica.
+        </p>
+        <p class="mt-6 text-slate-600 text-lg leading-relaxed max-w-3xl">
+          A Ogni nasceu para que você volte a ser apenas terapeuta.
+        </p>
+      </div>
+    </section>
+
+    <!-- Ogni Ally -->
+    <section class="max-w-7xl mx-auto px-6 pb-12 md:pb-16">
+      <div data-reveal class="reveal text-center mb-10 md:mb-12">
+        <h2 class="text-3xl md:text-5xl font-black tracking-tight mb-4">
+          Conheça a {{ officialName }}: inteligência de bastidor para quem olha nos olhos.
+        </h2>
+        <p class="text-slate-500 text-lg max-w-3xl mx-auto leading-relaxed">
+          A {{ officialName }} não substitui você; ela limpa o caminho. Ela organiza o caos operacional para que a sua decisão clínica seja sempre a protagonista.
+        </p>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-5 md:gap-6">
+        <article
+          v-for="(item, i) in ogniAllyFeatures"
+          :key="item.title"
+          data-reveal
+          class="reveal neu-flat neu-card-lift rounded-[2rem] p-7 md:p-8"
+          :style="{ '--reveal-delay': `${i * 90}ms` }"
+        >
+          <div class="w-12 h-12 rounded-2xl bg-paper flex items-center justify-center text-slate-800 mb-5">
+            <component :is="item.icon" class="w-6 h-6" />
+          </div>
+          <h3 class="text-xl font-black text-slate-900 mb-2">{{ item.title }}</h3>
+          <p class="text-slate-600 leading-relaxed">{{ item.description }}</p>
+        </article>
+      </div>
+    </section>
+
     <!-- Flow -->
     <section id="how-it-works" class="scroll-mt-[var(--app-section-padding)] max-w-7xl mx-auto px-6 py-[var(--app-section-padding)] border-y border-slate-200/50 bg-paper-darker/40 rounded-[3rem]">
       <div data-reveal class="reveal text-center mb-10 md:mb-12">
-        <h2 class="text-3xl md:text-4xl font-black tracking-tight mb-4">Fluxo operacional em três etapas</h2>
-        <p class="text-slate-500">Antes, durante e depois da sessão com menos fricção administrativa.</p>
+        <h2 class="text-3xl md:text-4xl font-black tracking-tight mb-4">Um dia de clínica em três tempos</h2>
+        <p class="text-slate-500">Pré-sessão, durante e pós-sessão — com o operacional fora do seu colo.</p>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-8 md:gap-10">
         <div
@@ -1046,14 +1224,27 @@ onUnmounted(() => {
         >
           <h2 class="text-3xl md:text-5xl lg:text-5xl font-black tracking-tight mb-4">Módulos que conversam entre si</h2>
           <p class="text-slate-500 text-lg max-w-2xl mx-auto px-6">Agenda, atendimento administrativo, financeiro e prontuário em continuidade total.</p>
+          <div class="mt-5">
+            <button
+              type="button"
+              class="inline-flex items-center gap-2 rounded-2xl px-6 py-3 neu-flat neu-card-lift text-slate-800 font-black text-sm md:text-base"
+              @click="openDemoModal"
+            >
+              Abrir simulador da {{ officialName }}
+              <ArrowRight class="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div class="relative w-full">
           <div 
             ref="featuresScrollRef"
-            class="flex gap-8 px-[15vw] md:px-[25vw] overflow-x-auto snap-x snap-mandatory scroll-smooth"
+            class="modules-scroll-area flex gap-8 px-[15vw] md:px-[25vw] overflow-x-auto snap-x snap-mandatory scroll-smooth"
             @scroll.passive="onFeaturesHorizontalScroll"
           >
+            <div class="flex-shrink-0 w-[85vw] md:w-[520px] snap-center flex items-center justify-center">
+              <ArrowRight class="w-16 h-16 md:w-20 md:h-20 text-slate-400/85" />
+            </div>
             <div 
               v-for="(feature, i) in featuresList" 
               :key="i"
@@ -1078,12 +1269,31 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <!-- Progress Indicator Bar -->
-        <div class="absolute bottom-10 left-1/2 -translate-x-1/2 w-64 h-1.5 bg-slate-200/50 rounded-full overflow-hidden">
-          <div 
-            class="h-full bg-slate-900 transition-all duration-100 ease-out"
-            :style="{ width: `${horizontalProgress * 100}%` }"
-          ></div>
+        <!-- Circular Progress + Continue Arrow -->
+        <div class="absolute bottom-8 left-1/2 -translate-x-1/2 pointer-events-none">
+          <div class="modules-progress-indicator" :class="{ 'is-complete': modulesComplete }">
+            <svg class="modules-progress-ring" viewBox="0 0 44 44" aria-hidden="true">
+              <circle class="modules-progress-track" cx="22" cy="22" :r="modulesRingRadius" />
+              <circle
+                class="modules-progress-fill"
+                cx="22"
+                cy="22"
+                :r="modulesRingRadius"
+                :style="{
+                  strokeDasharray: `${modulesRingCircumference}px`,
+                  strokeDashoffset: `${modulesRingOffset}px`,
+                }"
+              />
+            </svg>
+            <span class="modules-progress-label" :style="{ opacity: modulesLabelOpacity }">
+              {{ Math.round(modulesProgress * 100) }}%
+            </span>
+            <ArrowDown
+              class="modules-progress-arrow modules-progress-arrow-down"
+              :class="{ 'is-ready': modulesArrowShouldPulse }"
+              :style="modulesDownArrowStyle"
+            />
+          </div>
         </div>
       </div>
     </section>
@@ -1118,7 +1328,7 @@ onUnmounted(() => {
             <div class="flex-1 p-8 md:p-10 overflow-hidden flex flex-col">
               <div class="flex items-center justify-between mb-8">
                 <div>
-                  <h3 class="text-2xl font-black text-slate-900">Dashboard PsicoSecretary</h3>
+                  <h3 class="text-2xl font-black text-slate-900">Dashboard Ogni</h3>
                   <p class="text-slate-500 text-sm">Visão geral do consultório em tempo real</p>
                 </div>
               </div>
@@ -1194,13 +1404,25 @@ onUnmounted(() => {
         </div>
       </transition>
     </Teleport>
-\n
+
     <!-- Trust -->
     <section id="trust" class="scroll-mt-24 md:scroll-mt-28 max-w-7xl mx-auto px-6 pb-6 md:pb-10">
       <div data-reveal class="reveal neu-flat rounded-[2.8rem] p-8 md:p-10">
         <div class="text-center mb-8 md:mb-10">
           <h2 class="text-3xl md:text-4xl font-black tracking-tight mb-4">Segurança e governança da IA</h2>
-          <p class="text-slate-500">Automação operacional com limites explícitos para preservar ética clínica e proteção de dados.</p>
+          <p class="text-slate-500">
+            Automação operacional com limites explícitos: a autoria e a validação final são sempre do profissional.
+          </p>
+        </div>
+        <div class="flex flex-wrap justify-center gap-2 md:gap-3 mb-8">
+          <div
+            v-for="badge in securityBadges"
+            :key="badge.label"
+            class="inline-flex items-center gap-2 px-3 py-2 rounded-2xl bg-paper border border-white/40 text-slate-700 text-[11px] font-black uppercase tracking-widest shadow-sm"
+          >
+            <component :is="badge.icon" class="w-4 h-4" />
+            <span>{{ badge.label }}</span>
+          </div>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-5">
           <article
@@ -1231,6 +1453,9 @@ onUnmounted(() => {
            <div class="flex gap-1 mb-6">
              <Star v-for="s in 5" :key="s" class="w-4 h-4 fill-emerald-500 text-emerald-500" />
            </div>
+           <div v-if="test.highlight" class="inline-flex items-center px-3 py-1 rounded-full bg-emerald-100 text-emerald-700 text-[11px] font-black uppercase tracking-widest mb-4">
+             {{ test.highlight }}
+           </div>
            <p class="text-lg italic text-slate-700 mb-8 leading-relaxed">"{{ test.content }}"</p>
            <div class="flex items-center gap-4">
               <img :src="test.avatar" class="w-12 h-12 rounded-full border-2 border-white shadow-sm" />
@@ -1246,7 +1471,10 @@ onUnmounted(() => {
     <!-- Pricing Section -->
     <section id="pricing" class="scroll-mt-[var(--app-section-padding)] max-w-7xl mx-auto px-6 pt-12 pb-[var(--app-section-padding)] bg-paper-darker/50 rounded-[3rem] relative z-10">
       <div data-reveal class="reveal text-center mb-6 md:mb-8">
-        <h2 class="text-3xl md:text-4xl font-black tracking-tight mb-4">Planos que acompanham você</h2>
+        <h2 class="text-3xl md:text-4xl font-black tracking-tight mb-3">Planos para cada fase da sua jornada</h2>
+        <p class="text-slate-500 max-w-2xl mx-auto mb-6">
+          Escolha o nível de suporte operacional que faz sentido para o seu momento.
+        </p>
         
         <!-- Toggle Phase 2 -->
         <div class="flex items-center justify-center gap-4 mb-8">
@@ -1303,6 +1531,9 @@ onUnmounted(() => {
           >
             {{ plan.buttonText }}
           </button>
+          <p v-if="plan.note" class="mt-3 text-[12px] text-slate-500 text-center">
+            {{ plan.note }}
+          </p>
         </div>
       </div>
     </section>
@@ -1339,15 +1570,17 @@ onUnmounted(() => {
     <section class="max-w-7xl mx-auto px-6 py-10 md:py-14 mb-4">
       <div data-reveal class="reveal bg-slate-900 rounded-[3rem] p-9 md:p-12 text-center text-paper relative overflow-hidden group">
         <div class="relative z-10 animate-fade-in-up">
-          <h2 class="text-4xl md:text-5xl font-black tracking-tight mb-8 text-paper">Pronto para transformar sua clínica?</h2>
+          <h2 class="text-4xl md:text-5xl font-black tracking-tight mb-8 text-paper">
+            Pronto para transformar sua clínica em um refúgio, e não em uma empresa de dados?
+          </h2>
           <p class="text-slate-400 text-lg max-w-2xl mx-auto mb-12">
-            Organize sua operação clínica com previsibilidade, segurança e menos esforço operacional.
+            Recupere tempo, fôlego e presença clínica com uma rotina administrativa que flui no seu ritmo.
           </p>
           <button
             @click="navigateToLogin"
             class="bg-paper text-slate-900 px-10 py-5 rounded-[1.5rem] text-xl font-black hover:scale-105 transition-all duration-300 tap-bounce"
           >
-            Começar Agora Grátis
+            Começar Agora (Grátis por 7 dias)
           </button>
         </div>
         <!-- Decorative blob -->
@@ -1361,19 +1594,19 @@ onUnmounted(() => {
       <div class="flex flex-col md:flex-row justify-between items-center gap-8 pt-12 border-t border-slate-200">
         <div class="flex items-center gap-2">
            <div class="w-6 h-6 bg-slate-400 rounded-lg flex items-center justify-center">
-            <span class="text-white font-black text-sm italic">P</span>
+            <span class="text-white font-black text-sm italic">O</span>
           </div>
-          <span class="font-bold tracking-tight text-slate-600">PsicoSecretary</span>
+          <span class="font-bold tracking-tight text-slate-600">Ogni</span>
         </div>
         
         <div class="flex gap-8 text-sm">
           <router-link to="/docs/overview" class="hover:text-slate-900 transition-colors">Termos</router-link>
-          <router-link to="/docs/ai-secretary" class="hover:text-slate-900 transition-colors">Privacidade</router-link>
+          <router-link to="/docs/ai-assistant" class="hover:text-slate-900 transition-colors">Privacidade</router-link>
           <router-link to="/docs" class="hover:text-slate-900 transition-colors">Contato</router-link>
           <router-link to="/orb-test" class="hover:text-slate-900 transition-colors">Orb Explorer</router-link>
         </div>
 
-        <p class="text-sm">© {{ currentYear }} PsicoSecretary. Todos os direitos reservados.</p>
+        <p class="text-sm">© {{ currentYear }} Ogni. Todos os direitos reservados.</p>
       </div>
     </footer>
     </div>
@@ -1561,41 +1794,6 @@ onUnmounted(() => {
   background: rgba(255, 255, 255, 0.82);
 }
 
-.neu-flat {
-  background: linear-gradient(160deg, #f7edd9, #f2e6cf);
-  border: 1px solid rgba(120, 95, 61, 0.09);
-  box-shadow: 
-    0 8px 16px rgba(97, 76, 46, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    inset 0 -1px 0 rgba(115, 90, 57, 0.05);
-}
-
-.neu-pressed {
-  background: linear-gradient(160deg, #efe2ca, #f7ecda);
-  box-shadow: 
-    inset 3px 3px 7px rgba(96, 74, 42, 0.13),
-    inset -1px -1px 2px rgba(255, 255, 255, 0.3);
-}
-
-.neu-convex {
-  background: linear-gradient(160deg, #f8efdd, #f0e3cd);
-  box-shadow: 
-    0 7px 14px rgba(94, 72, 41, 0.11),
-    inset 0 1px 0 rgba(255, 255, 255, 0.34);
-}
-
-.neu-card-lift {
-  transition: transform 0.25s ease, box-shadow 0.25s ease, filter 0.25s ease;
-  will-change: transform;
-}
-
-.neu-card-lift:hover {
-  transform: translateY(-2px) scale(1.004);
-  box-shadow:
-    0 11px 20px rgba(94, 73, 42, 0.15),
-    inset 0 1px 0 rgba(255, 255, 255, 0.34);
-}
-
 .ink-filter-defs {
   position: absolute;
   width: 0;
@@ -1701,9 +1899,99 @@ onUnmounted(() => {
   filter: none;
 }
 
+.modules-progress-indicator {
+  position: relative;
+  width: 3.35rem;
+  height: 3.35rem;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: rgba(252, 246, 233, 0.9);
+  border: 1px solid rgba(124, 96, 60, 0.2);
+  box-shadow:
+    0 8px 18px rgba(72, 55, 29, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.48);
+  backdrop-filter: blur(4px);
+}
+
+.modules-progress-indicator.is-complete {
+  box-shadow:
+    0 10px 20px rgba(64, 48, 24, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.modules-progress-ring {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.modules-progress-track {
+  fill: none;
+  stroke: rgba(122, 95, 60, 0.22);
+  stroke-width: 3;
+}
+
+.modules-progress-fill {
+  fill: none;
+  stroke: rgba(28, 21, 12, 0.94);
+  stroke-linecap: round;
+  stroke-width: 3;
+  transition: stroke-dashoffset 0.12s linear;
+}
+
+.modules-progress-label {
+  position: absolute;
+  font-size: 0.61rem;
+  line-height: 1;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: rgba(46, 32, 16, 0.8);
+  transition: opacity 0.22s ease;
+}
+
+.modules-progress-arrow {
+  position: absolute;
+  width: 1rem;
+  height: 1rem;
+  color: rgba(30, 21, 11, 0.95);
+  transition: opacity 0.22s ease, transform 0.22s ease, color 0.22s ease;
+}
+
+.modules-progress-arrow-down {
+  color: rgba(30, 21, 11, 0.96);
+}
+
+.modules-progress-arrow.is-ready {
+  animation: modules-arrow-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes modules-arrow-pulse {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: translateY(2px) scale(1.04);
+    opacity: 0.78;
+  }
+}
+
 .mobile-orbit-backdrop-enter-active,
 .mobile-orbit-backdrop-leave-active {
   transition: opacity 0.2s ease;
+}
+
+.modules-scroll-area {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.modules-scroll-area::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }
 
 .mobile-orbit-backdrop-enter-from,
@@ -1855,8 +2143,15 @@ onUnmounted(() => {
   .mobile-orbit-node,
   .mobile-orbit-trigger,
   .ink-button,
-  .reveal {
+  .reveal,
+  .modules-progress-fill,
+  .modules-progress-label,
+  .modules-progress-arrow {
     transition: none !important;
+  }
+
+  .modules-progress-arrow.is-ready {
+    animation: none !important;
   }
 
   .reveal {

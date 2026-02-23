@@ -14,6 +14,7 @@ const PERSPECTIVE_ROUTE_PATTERNS: PerspectiveAccessMap = {
     /^\/admin\/billing-matrix$/,
     /^\/admin\/approvals$/,
     /^\/admin\/ai-logs$/,
+    /^\/admin\/design-system$/,
     /^\/finance$/,
     /^\/settings$/,
     /^\/supervision$/,
