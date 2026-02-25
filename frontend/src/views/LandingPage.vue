@@ -899,6 +899,9 @@ onUnmounted(() => {
 
 <template>
   <div ref="paperCanvasRef" class="paper-canvas min-h-screen bg-paper text-slate-900 selection:bg-paper-darker selection:text-slate-900 relative">
+    <!-- Global Cube Texture Overlay (Subtle global presence) -->
+    <div class="fixed inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-[0.1] pointer-events-none z-[5]"></div>
+    
     <svg class="ink-filter-defs" width="0" height="0" aria-hidden="true" focusable="false">
       <defs>
         <filter id="ink-liquid-filter" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
@@ -1209,6 +1212,7 @@ onUnmounted(() => {
     <section id="how-it-works" class="scroll-mt-24 py-24 md:py-32 bg-slate-900 text-white overflow-hidden relative">
       <!-- Background subtle decor -->
       <div class="absolute inset-0 bg-[radial-gradient(circle_at_30%_30%,rgba(30,41,59,0.5),transparent)] pointer-events-none"></div>
+      
 
       <div class="max-w-7xl mx-auto px-6 relative z-10">
         <div data-reveal class="reveal text-center mb-16 md:mb-24">
@@ -1674,7 +1678,6 @@ onUnmounted(() => {
       <section class="max-w-7xl mx-auto px-6 py-10 md:py-14 mb-4">
         <div data-reveal class="reveal bg-slate-900 rounded-[3rem] p-9 md:p-12 text-center text-paper relative overflow-hidden group">
           <!-- Cube Texture Overlay -->
-          <div class="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-10 pointer-events-none"></div>
           
           <div class="relative z-10 animate-fade-in-up">
             <h2 class="text-4xl md:text-5xl font-black tracking-tight mb-8 text-paper">
@@ -1703,7 +1706,7 @@ onUnmounted(() => {
            <div class="w-6 h-6 bg-slate-400 rounded-lg flex items-center justify-center">
             <span class="text-white font-black text-sm italic">O</span>
           </div>
-          <span class="font-bold tracking-tight text-slate-600">Ogni</span>
+          <span class="font-bold  text-slate-600">Ogni</span>
         </div>
         
         <div class="flex gap-8 text-sm">
@@ -1777,12 +1780,6 @@ onUnmounted(() => {
 .logo-orb-slot {
   width: 2rem;
   height: 2rem;
-  border-radius: 0.7rem;
-  border: 1px solid rgba(77, 57, 32, 0.2);
-  background: linear-gradient(160deg, #f4e7d0, #ead9bd);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.4),
-    inset 0 -1px 0 rgba(123, 93, 53, 0.08);
   display: flex;
   align-items: center;
   justify-content: center;
