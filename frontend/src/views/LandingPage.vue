@@ -78,11 +78,7 @@ const landingTuning = computed(() => orbBranding.value.versions[landingVersion.v
 const landingStateTuning = computed(() => orbBranding.value.versions[landingVersion.value]?.state_tuning)
 const officialName = computed(() => orbBranding.value.official_name || 'Ogni')
 const currentYear = new Date().getFullYear()
-const trustPillars = [
-  'Confirmação inteligente em D-1',
-  'Rascunhos de prontuário com revisão',
-  'LGPD + trilha de auditoria',
-]
+const trustPillars = [] // Removed trust pillars
 
 const securityBadges = [
   { label: 'Criptografia', icon: Lock },
@@ -145,45 +141,54 @@ const mainNav = sectionNav.filter((section) => section.id !== 'hero')
 
 // --- Phase 2: PRICING TOGGLE ---
 const isYearly = ref(false)
+const showComparisonTable = ref(false) // New: Toggle for alternative view
+
+const comparisonFeatures = [
+  { name: 'Gestão de Pacientes', essencia: 'Até 20', jornada: 'Ilimitado', plenitude: 'Ilimitado' },
+  { name: 'Agenda Clínica', essencia: true, jornada: true, plenitude: true },
+  { name: 'Assistente IA (WhatsApp)', essencia: 'Básico', jornada: 'Avançado', plenitude: 'Personalizado' },
+  { name: 'Financeiro Automatizado', essencia: false, jornada: true, plenitude: true },
+  { name: 'Prontuário com IA', essencia: 'Manual', jornada: 'Sugerido', plenitude: 'Sugerido' },
+  { name: 'Suporte', essencia: 'Comunidade', jornada: 'Prioritário', plenitude: '24/7' },
+]
+
 const plans = computed(() => [
   {
     name: 'Essência',
     price: '0',
-    description: 'Para quem está começando a organizar o voo. A base ética para seus primeiros 20 pacientes.',
+    description: 'A base ética para começar sua prática com organização.',
     features: [
-      'Gestão de até 20 pacientes',
-      'Agenda simples',
+      'Até 20 pacientes',
+      'Agenda simplificada',
       'Prontuário básico'
     ],
     buttonText: 'Começar Grátis',
-    note: 'Comece em minutos. Sem compromisso.',
+    note: 'Sem cartão de crédito.',
     highlight: false
   },
   {
     name: 'Jornada',
     price: isYearly.value ? '71' : '89',
-    description: 'Para quem busca previsibilidade e paz mental. O fim da burocracia no dia a dia.',
+    description: 'Paz mental e previsibilidade para crescer seu consultório.',
     features: [
-      'Assistente IA com políticas',
+      'Assistente IA avançada',
       'Pacientes ilimitados',
-      'Financeiro automatizado',
-      'Prontuário rastreável'
+      'Financeiro automático'
     ],
     buttonText: 'Escolher Jornada',
     highlight: true,
-    badge: isYearly.value ? '20% OFF' : 'O Favorito'
+    badge: isYearly.value ? 'Melhor Preço' : 'O Favorito'
   },
   {
     name: 'Plenitude',
     price: isYearly.value ? '199' : '249',
-    description: 'Para clínicas que geram impacto em escala. Multiusuários e suporte prioritário para quem não pode parar.',
+    description: 'Para quem busca impacto em escala e suporte exclusivo.',
     features: [
       'Tudo do Jornada',
-      'Multiusuários',
-      'API personalizada',
-      'Suporte prioritário'
+      'Multiprofissionais',
+      'Consultoria de Fluxo'
     ],
-    buttonText: 'Falar com Vendas',
+    buttonText: 'Falar com Especialista',
     highlight: false
   }
 ])
@@ -361,17 +366,17 @@ const runDemo = async (opts?: { force?: boolean }) => {
 const steps = [
   {
     title: 'O pré-sessão',
-    description: 'Triagem e confirmação em D-1. Se houver mudança, ela propõe remarcação seguindo suas regras.',
+    description: 'Confirmação inteligente com antecedência. Se houver mudança, ela negocia e propõe remarcação seguindo rigorosamente suas regras.',
     icon: Calendar
   },
   {
     title: 'O durante',
-    description: 'Sem interrupções: agenda e financeiro rodam no automático enquanto você está presente no divã.',
+    description: 'Foco total no divã: agenda e financeiro rodam no automático enquanto você está presente para o que realmente importa.',
     icon: MessageSquare
   },
   {
     title: 'O pós-sessão',
-    description: 'O rascunho da evolução já está organizado para sua revisão. Prontuário em dia, mente descansada.',
+    description: 'O rascunho da evolução já está organizado para sua revisão final. Prontuário em dia e mente descansada para o próximo.',
     icon: FileText
   }
 ]
@@ -381,43 +386,54 @@ const testimonials = [
   {
     name: 'Dra. Ana Paula',
     role: 'Psicóloga Clínica',
-    content: 'Consegui padronizar confirmação, cobrança e registro sem perder o tom humano do atendimento.',
+    content: 'Consegui padronizar confirmação, cobrança e registro sem perder o tom humano do atendimento. Recuperei horas do meu dia.',
     highlight: '≈ 4h/semana recuperadas',
-    avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Ana'
+    avatar: 'https://images.unsplash.com/photo-1551836022-d5d8b5c7190b?q=80&w=2670&auto=format&fit=crop'
   },
   {
     name: 'Dr. Ricardo M.',
     role: 'Terapeuta Cognitivo',
-    content: 'Antes eu alternava entre planilhas e mensagens. Agora minha rotina clínica está previsível.',
-    highlight: 'menos WhatsApp fora de hora',
-    avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Ricardo'
+    content: 'Antes eu alternava entre planilhas e mensagens. Agora minha rotina clínica está previsível e profissional.',
+    highlight: 'Menos WhatsApp, mais foco',
+    avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?q=80&w=2670&auto=format&fit=crop'
+  },
+  {
+    name: 'Dra. Beatriz S.',
+    role: 'Psicanalista',
+    content: 'O suporte da Ogni no financeiro e no pós-sessão me deu a paz mental que eu não tinha há anos.',
+    highlight: 'Paz administrativa',
+    avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?q=80&w=2576&auto=format&fit=crop'
   }
 ]
 
 const featuresList = [
   {
-    title: 'Assistente IA no WhatsApp',
-    description: 'Confirmações, remarcações e orientações administrativas sem você viver no WhatsApp o dia inteiro.',
+    title: 'Inteligência Administrativa no WhatsApp',
+    description: 'Sua assistente IA gerencia confirmações, remarcações e triagens iniciais seguindo o seu tom de voz e suas políticas. Você retoma o controle da sua agenda sem precisar estar online 24h.',
     icon: MessageSquare,
-    color: 'bg-slate-100/50 text-slate-600'
+    image: 'https://images.unsplash.com/photo-1577563908411-5077b6dc7624?q=80&w=2670&auto=format&fit=crop',
+    highlight: 'Diga adeus ao WhatsApp às 22h'
   },
   {
-    title: 'Agenda e políticas',
-    description: 'Suas regras aplicadas no automático: cancelamento, reposição e disponibilidade com previsibilidade.',
+    title: 'Agenda com Políticas de Cancelamento',
+    description: 'Suas regras de negócio aplicadas no automático. Faltas e cancelamentos são tratados com elegância e eficiência, garantindo previsibilidade financeira e respeito ao seu tempo profissional.',
     icon: Calendar,
-    color: 'bg-orange-100/50 text-orange-600'
+    image: 'https://images.unsplash.com/photo-1484480974693-6ca0a78fb36b?q=80&w=2672&auto=format&fit=crop',
+    highlight: 'Previsibilidade e Respeito'
   },
   {
-    title: 'Prontuário rastreável',
-    description: 'Rascunhos organizados para revisão, com criptografia e histórico auditável para proteger sua prática.',
+    title: 'Prontuário Ético e Evolução Sugerida',
+    description: 'A Ogni organiza os pontos-chave de cada sessão e sugere rascunhos de evolução. Você revisa, valida e assina em segundos, mantendo seu prontuário sempre em dia e com total segurança de dados.',
     icon: FileText,
-    color: 'bg-cyan-100/50 text-cyan-700'
+    image: 'https://images.unsplash.com/photo-1554126807-6b10f6f6692a?q=80&w=2670&auto=format&fit=crop',
+    highlight: 'Prontuários em dia, enfim'
   },
   {
-    title: 'Financeiro e contador',
-    description: 'Cobrança, extrato, Livro Caixa e apoio ao Carnê-Leão com lançamentos mais organizados e menos retrabalho fiscal.',
+    title: 'Financeiro Completo com Apoio Fiscal',
+    description: 'Cobranças automáticas, extratos detalhados e organização para o Carnê-Leão. Toda a parte burocrática resolvida para que sua única preocupação seja a prática clínica.',
     icon: Wallet,
-    color: 'bg-emerald-100/50 text-emerald-600'
+    image: 'https://images.unsplash.com/photo-1554224155-6726b3ff858f?q=80&w=2622&auto=format&fit=crop',
+    highlight: 'Sua contabilidade simplificada'
   }
 ]
 
@@ -530,46 +546,30 @@ const syncPaperVariables = (progress = orbProgress) => {
   canvas.style.setProperty('--orb-progress', progress.toFixed(4))
 }
 
-const applyOrbTransform = (progress = orbProgress) => {
-  if (!heroOrbRect || !logoOrbRect || !orbMorphLayerRef.value || orbBaseSize <= 0) return
-
-  const eased = easeInOut(progress)
-  const startLeft = heroOrbRect.x - orbBaseSize / 2
-  const startTop = heroOrbRect.y - orbBaseSize / 2
-  const endLeft = logoOrbRect.x - orbBaseSize / 2
-  const endTop = logoOrbRect.y - orbBaseSize / 2
-  const scaleTo = logoOrbRect.size / orbBaseSize
-  const x = lerp(startLeft, endLeft, eased)
-  const y = lerp(startTop, endTop, eased)
-  const scale = lerp(1, scaleTo, eased)
-  const layer = orbMorphLayerRef.value
-
-  layer.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`
-  layer.style.opacity = '1'
-  syncPaperVariables(progress)
-}
-
 const measureOrbAnchors = () => {
-  const heroRect = readAnchorRect(heroOrbAnchorRef.value)
   const logoRect = readAnchorRect(logoOrbAnchorRef.value)
-  if (!heroRect || !logoRect || !orbMorphLayerRef.value) return
+  if (!logoRect || !orbMorphLayerRef.value) return
 
-  heroOrbRect = heroRect
   logoOrbRect = logoRect
-  orbBaseSize = heroRect.size
+  orbBaseSize = logoRect.size
   orbMorphLayerRef.value.style.width = `${orbBaseSize}px`
   orbMorphLayerRef.value.style.height = `${orbBaseSize}px`
-  applyOrbTransform(orbProgress)
+  applyOrbTransform(1) // Keep it locked to logo (progress=1)
 }
 
-const updateOrbTravel = () => {
-  const travelDistance = Math.max(260, Math.min(window.innerHeight * 0.72, 560))
-  const raw = (window.scrollY - 22) / travelDistance
-  const nextProgress = clamp(raw, 0, 1)
-  if (Math.abs(nextProgress - orbProgress) < 0.0006) return
-  orbProgress = nextProgress
-  applyOrbTransform(orbProgress)
+const applyOrbTransform = (progress = 1) => {
+  if (!logoOrbRect || !orbMorphLayerRef.value || orbBaseSize <= 0) return
+
+  const endLeft = logoOrbRect.x - orbBaseSize / 2
+  const endTop = logoOrbRect.y - orbBaseSize / 2
+  const layer = orbMorphLayerRef.value
+
+  layer.style.transform = `translate3d(${endLeft}px, ${endTop}px, 0)`
+  layer.style.opacity = '1'
+  syncPaperVariables(1)
 }
+
+// updateOrbTravel removed to stop scroll-based movement
 
 const updateActiveSection = () => {
   const pivot = window.innerHeight * 0.34
@@ -751,8 +751,8 @@ const captureScrollEnergy = () => {
     showMobileStickyCta.value = false
   }
 
-  updateOrbTravel()
-  updateActiveSection()
+  // updateOrbTravel() // Removed
+  // updateActiveSection() // Moved to onScroll
 }
 
 const syncFeaturesScrollFromProgress = () => {
@@ -818,7 +818,7 @@ const onScroll = () => {
 
 const onResize = () => {
   measureOrbAnchors()
-  updateOrbTravel()
+  // updateOrbTravel() - Removed to fix scroll issues
   updateActiveSection()
   updateFeaturesPinnedState()
   syncFeaturesScrollFromProgress()
@@ -860,7 +860,7 @@ onMounted(() => {
     syncPaperVariables(orbProgress)
     applyInkSurface(inkTilt, inkSheen, inkRipple)
     measureOrbAnchors()
-    updateOrbTravel()
+    // updateOrbTravel() - Removed to fix scroll issues
     updateActiveSection()
     setupScrollReveals()
     syncFeaturesScrollFromProgress()
@@ -875,7 +875,7 @@ onMounted(() => {
 
   anchorRefreshTimeout = window.setTimeout(() => {
     measureOrbAnchors()
-    updateOrbTravel()
+    // updateOrbTravel() - Removed to fix scroll issues
     updateActiveSection()
     setupScrollReveals()
   }, 720)
@@ -1014,64 +1014,78 @@ onUnmounted(() => {
 
     <div class="relative z-10 xl:pl-6">
     <!-- Hero Section (Split Layout) -->
-    <header id="hero" class="max-w-6xl mx-auto px-6 pt-20 md:pt-24 pb-12 md:pb-14 flex flex-col-reverse md:flex-row md:justify-between items-center gap-8 md:gap-10">
+    <header id="hero" class="max-w-7xl mx-auto px-6 pt-20 md:pt-32 pb-16 md:pb-24 flex flex-col md:flex-row items-center gap-12 lg:gap-16">
       <!-- Left: Content -->
       <div class="flex-1 text-center md:text-left animate-fade-in-up">
-        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/5 border border-slate-900/10 mb-7 backdrop-blur-sm">
+        <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-slate-900/5 border border-slate-900/10 mb-8 backdrop-blur-sm">
           <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-          <span class="text-xs font-bold uppercase tracking-wider text-slate-700">Copiloto da rotina clínica</span>
+          <span class="text-xs font-bold uppercase tracking-widest text-slate-600">O copiloto da sua rotina clínica</span>
         </div>
 
-        <h1 class="text-4xl md:text-6xl lg:text-7xl font-black tracking-tight mb-7 leading-[1.08] text-slate-900">
-          Chega de ser a assistente <span class="italic text-slate-500">da sua própria clínica.</span>
+        <h1 class="text-5xl md:text-6xl lg:text-8xl font-black tracking-tight mb-8 leading-[1.05] text-slate-900">
+          Chega de ser a assistente <br class="hidden lg:block" /><span class="italic text-slate-400 font-serif">da sua própria clínica.</span>
         </h1>
 
-        <p class="text-base md:text-xl text-slate-600 mb-8 leading-relaxed max-w-xl mx-auto md:mx-0">
-          Você se formou para cuidar de pessoas, não para brigar com planilhas ou cobrar pacientes no WhatsApp às 22h. Recupere o fôlego e o foco no que realmente importa: o seu paciente.
+        <p class="text-lg md:text-2xl text-slate-500 mb-10 leading-relaxed max-w-2xl mx-auto md:mx-0">
+          Você se formou para cuidar de pessoas, não para brigar com planilhas ou cobrar pacientes no WhatsApp às 22h. Recupere o fôlego e o foco no que realmente importa.
         </p>
 
-        <div class="flex flex-col sm:flex-row items-center md:items-start gap-3.5">
+        <div class="flex flex-col sm:flex-row items-center md:items-start gap-4 mb-12">
           <button
             @click="navigateToLogin"
-            class="ink-button px-7 md:px-8 py-3.5 rounded-2xl text-base md:text-lg font-black flex items-center gap-2 group tap-bounce transition-all duration-300"
+            class="ink-button px-8 md:px-10 py-4.5 rounded-2xl text-lg font-black flex items-center gap-3 group tap-bounce transition-all shadow-xl shadow-slate-200"
           >
-            Quero minha rotina fluida (Grátis)
-            <ArrowRight class="w-5 h-5 group-hover:translate-x-1 transition-transform" />
+            Começar Agora (Grátis)
+            <ArrowRight class="w-6 h-6 group-hover:translate-x-1 transition-transform" />
           </button>
 
           <button 
             @click="openDemoModal"
-            class="px-7 md:px-8 py-3.5 rounded-2xl text-base md:text-lg font-bold text-slate-600 hover:text-slate-900 transition-colors flex items-center gap-3"
+            class="px-8 py-4.5 rounded-2xl text-lg font-bold text-slate-600 hover:text-slate-900 transition-colors flex items-center gap-3 bg-white/50 border border-white"
           >
-            <div class="w-9 h-9 rounded-full bg-white flex items-center justify-center shadow-sm">
+            <div class="w-10 h-10 rounded-full bg-white flex items-center justify-center shadow-sm">
               <div class="w-0 h-0 border-t-4 border-t-transparent border-l-8 border-l-slate-900 border-b-4 border-b-transparent ml-1"></div>
             </div>
             Ver a {{ officialName }} em ação
           </button>
         </div>
 
-        <ul class="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px] text-slate-600 max-w-2xl mx-auto md:mx-0">
-          <li v-for="pillar in trustPillars" :key="pillar" class="neu-flat rounded-xl px-3 py-2 text-center sm:text-left">
-            {{ pillar }}
-          </li>
-        </ul>
-
-        <p class="mt-4 text-[12px] text-slate-500 max-w-xl mx-auto md:mx-0">
-          A {{ officialName }} organiza o operacional e sugere rascunhos. A decisão clínica e a validação final permanecem sempre com você.
-        </p>
+        <!-- trustPillars removed -->
       </div>
 
-      <!-- Right: Orb Stage -->
+      <!-- Right: Real Person Photo + Orb Integration -->
       <div
-        class="flex-shrink-0 relative flex flex-col items-center gap-4 animate-fade-in-up"
+        class="flex-1 relative w-full aspect-square md:aspect-auto md:h-[600px] animate-fade-in-up"
         style="animation-delay: 0.2s"
         @animationend="measureOrbAnchors"
       >
-        <div class="orb-stage w-64 h-64 md:w-[21rem] md:h-[21rem] relative">
-          <div ref="heroOrbAnchorRef" class="absolute inset-0"></div>
-          <div class="orb-hero-decor absolute inset-0 rounded-full border border-slate-900/8 scale-110 transition-opacity duration-300"></div>
-          <div class="orb-hero-decor absolute inset-0 rounded-full border border-slate-900/8 scale-125 border-dashed transition-opacity duration-300"></div>
+        <div class="relative h-full w-full rounded-[4rem] overflow-hidden group shadow-2xl">
+          <!-- Main Hero Image (Placeholder for real person) -->
+          <img 
+            src="https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?q=80&w=2576&auto=format&fit=crop" 
+            alt="Psicóloga Clínica utilizando a Ogni" 
+            class="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+          />
+          
+          <!-- Glass Overlay for Texture -->
+          <div class="absolute inset-0 bg-gradient-to-tr from-slate-900/20 via-transparent to-white/10 pointer-events-none"></div>
+          
+          <!-- Quote Box replacing Floating UI -->
+          <div class="absolute inset-x-8 bottom-8 glass p-8 rounded-[2.5rem] shadow-2xl border border-white/40 animate-float">
+             <div class="relative">
+                <span class="absolute -top-6 -left-2 text-6xl text-slate-200 font-serif leading-none italic select-none">“</span>
+                <p class="text-slate-700 text-lg md:text-xl font-medium leading-relaxed italic relative z-10">
+                   Você se formou para cuidar de pessoas, não para brigar com planilhas ou cobrar pacientes no WhatsApp às 22h. Recupere o fôlego e o foco no que realmente importa.
+                </p>
+                <div class="mt-4 flex items-center gap-3">
+                   <div class="h-px w-8 bg-slate-200"></div>
+                   <span class="text-[10px] font-black uppercase tracking-widest text-slate-400">Missão Ogni</span>
+                </div>
+             </div>
+          </div>
         </div>
+
+        <!-- Orb Anchor removed as it's now locked to logo -->
       </div>
     </header>
 
@@ -1191,111 +1205,125 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <!-- Flow -->
-    <section id="how-it-works" class="scroll-mt-[var(--app-section-padding)] max-w-7xl mx-auto px-6 py-[var(--app-section-padding)] border-y border-slate-200/50 bg-paper-darker/40 rounded-[3rem]">
-      <div data-reveal class="reveal text-center mb-10 md:mb-12">
-        <h2 class="text-3xl md:text-4xl font-black tracking-tight mb-4">Um dia de clínica em três tempos</h2>
-        <p class="text-slate-500">Pré-sessão, durante e pós-sessão — com o operacional fora do seu colo.</p>
-      </div>
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-8 md:gap-10">
-        <div
-          v-for="(step, i) in steps"
-          :key="i"
-          data-reveal
-          class="reveal text-center neu-flat neu-card-lift rounded-[2rem] p-6 md:p-7"
-          :style="{ '--reveal-delay': `${i * 90}ms` }"
-        >
-          <div class="w-16 h-16 bg-paper neu-flat rounded-2xl flex items-center justify-center mx-auto mb-5 text-slate-900">
-            <component :is="step.icon" class="w-8 h-8" />
+    <!-- Timeline: Um Dia de Clínica (Dark Theme Img 1 Style) -->
+    <section id="how-it-works" class="scroll-mt-24 py-24 md:py-32 bg-slate-900 text-white overflow-hidden relative">
+      <!-- Background subtle decor -->
+      <div class="absolute inset-0 bg-[radial-gradient(circle_at_30%_30%,rgba(30,41,59,0.5),transparent)] pointer-events-none"></div>
+
+      <div class="max-w-7xl mx-auto px-6 relative z-10">
+        <div data-reveal class="reveal text-center mb-16 md:mb-24">
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 mb-6 backdrop-blur-sm">
+            <span class="text-[10px] font-black uppercase tracking-widest text-slate-400">O Fluxo Ogni</span>
           </div>
-          <h3 class="text-xl font-black mb-2">{{ step.title }}</h3>
-          <p class="text-slate-500 text-sm leading-relaxed">{{ step.description }}</p>
+          <h2 class="text-4xl md:text-5xl lg:text-6xl font-black tracking-tight mb-6">Um dia de clínica em três tempos</h2>
+          <p class="text-slate-400 text-lg max-w-2xl mx-auto">Pré-sessão, durante e pós-sessão — com o operacional fora do seu colo.</p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-12 lg:gap-16">
+          <div
+            v-for="(step, i) in steps"
+            :key="i"
+            data-reveal
+            class="reveal group flex flex-col items-center md:items-start text-center md:text-left"
+            :style="{ '--reveal-delay': `${i * 120}ms` }"
+          >
+            <!-- Timeline Icon Container -->
+            <div class="relative mb-8">
+               <div class="w-20 h-20 rounded-[2.5rem] bg-slate-800 border border-white/10 flex items-center justify-center text-white transition-transform duration-500 group-hover:scale-110 group-hover:bg-slate-700 shadow-2xl">
+                  <component :is="step.icon" class="w-10 h-10" />
+               </div>
+               <!-- Animated ring behind -->
+               <div class="absolute inset-0 rounded-[2.5rem] border border-white/5 scale-125 opacity-0 group-hover:opacity-100 transition-all duration-500"></div>
+            </div>
+
+            <div class="flex items-center gap-3 mb-4">
+              <span class="text-slate-500 font-mono text-sm">0{{ i + 1 }}</span>
+              <div class="h-px w-8 bg-slate-700"></div>
+              <h3 class="text-2xl font-black">{{ step.title }}</h3>
+            </div>
+            
+            <p class="text-slate-400 leading-relaxed text-lg">{{ step.description }}</p>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- Modules (Horizontal Scroll) -->
-    <section id="features" ref="featuresTrackRef" class="relative h-[520vh] scroll-mt-0">
-      <div class="sticky top-0 h-screen overflow-hidden flex flex-col justify-center">
-        <!-- Section Header (Fades out as we scroll horizontal) -->
-        <div 
-          class="text-center mb-6 md:mb-8 transition-opacity duration-300"
-          :style="{ opacity: horizontalProgress < 0.88 ? 1 : Math.max(0, 1 - (horizontalProgress - 0.88) / 0.12) }"
-        >
-          <h2 class="text-3xl md:text-5xl lg:text-5xl font-black tracking-tight mb-4">Módulos que conversam entre si</h2>
-          <p class="text-slate-500 text-lg max-w-2xl mx-auto px-6">Agenda, atendimento administrativo, financeiro e prontuário em continuidade total.</p>
-          <div class="mt-5">
-            <button
-              type="button"
-              class="inline-flex items-center gap-2 rounded-2xl px-6 py-3 neu-flat neu-card-lift text-slate-800 font-black text-sm md:text-base"
-              @click="openDemoModal"
-            >
-              Abrir simulador da {{ officialName }}
-              <ArrowRight class="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+    <!-- Functionalities: Alternating Layout (Img 3 Style) -->
+    <section id="features" class="scroll-mt-24 py-24 md:py-40 bg-paper relative overflow-hidden">
+       <!-- Subtle Background Accents -->
+       <div class="absolute top-0 right-0 w-1/3 h-1/3 bg-slate-100/50 blur-[120px] rounded-full -translate-y-1/2 translate-x-1/2"></div>
+       <div class="absolute bottom-0 left-0 w-1/3 h-1/3 bg-slate-100/50 blur-[120px] rounded-full translate-y-1/2 -translate-x-1/2"></div>
 
-        <div class="relative w-full">
-          <div 
-            ref="featuresScrollRef"
-            class="modules-scroll-area flex gap-8 px-[15vw] md:px-[25vw] overflow-x-auto snap-x snap-mandatory scroll-smooth"
-            @scroll.passive="onFeaturesHorizontalScroll"
-          >
-            <div class="flex-shrink-0 w-[85vw] md:w-[520px] snap-center flex items-center justify-center">
-              <ArrowRight class="w-16 h-16 md:w-20 md:h-20 text-slate-400/85" />
-            </div>
-            <div 
-              v-for="(feature, i) in featuresList" 
-              :key="i"
-              class="flex-shrink-0 w-[85vw] md:w-[520px] snap-center"
-            >
-              <article 
-                class="h-full p-8 md:p-12 rounded-[3.5rem] bg-paper-darker/40 backdrop-blur-sm md:backdrop-blur-md neu-flat neu-card-lift group border border-white/50"
-              >
-                <div :class="[feature.color, 'w-16 h-16 rounded-2xl flex items-center justify-center mb-8 group-hover:scale-110 transition-transform duration-500 shadow-sm']">
-                  <component :is="feature.icon" class="w-8 h-8" />
-                </div>
-                <h3 class="text-2xl md:text-3xl font-black text-slate-900 mb-4">{{ feature.title }}</h3>
-                <p class="text-slate-600 text-lg leading-relaxed">{{ feature.description }}</p>
-                
-                <div class="mt-8 pt-8 border-t border-slate-200/50 flex items-center gap-4 text-[11px] font-black uppercase tracking-widest text-slate-400">
-                  <span>Módulo {{ i + 1 }}</span>
-                  <div class="flex-1 h-px bg-slate-200/50"></div>
-                  <div class="w-2 h-2 rounded-full bg-slate-200"></div>
-                </div>
-              </article>
-            </div>
+       <div class="max-w-7xl mx-auto px-6 relative z-10">
+          <div data-reveal class="reveal text-center mb-24 md:mb-32">
+             <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100 border border-slate-200 mb-6">
+                <span class="text-[10px] font-black uppercase tracking-widest text-slate-500">Módulos Inteligentes</span>
+             </div>
+             <h2 class="text-4xl md:text-6xl font-black tracking-tight mb-6">Inteligência de bastidor <br />para quem olha nos olhos</h2>
+             <p class="text-slate-500 text-xl max-w-2xl mx-auto leading-relaxed">
+                Cada detalhe da Ogni foi desenhado para remover barreiras administrativas, permitindo que sua presença clínica seja total.
+             </p>
           </div>
-        </div>
 
-        <!-- Circular Progress + Continue Arrow -->
-        <div class="absolute bottom-8 left-1/2 -translate-x-1/2 pointer-events-none">
-          <div class="modules-progress-indicator" :class="{ 'is-complete': modulesComplete }">
-            <svg class="modules-progress-ring" viewBox="0 0 44 44" aria-hidden="true">
-              <circle class="modules-progress-track" cx="22" cy="22" :r="modulesRingRadius" />
-              <circle
-                class="modules-progress-fill"
-                cx="22"
-                cy="22"
-                :r="modulesRingRadius"
-                :style="{
-                  strokeDasharray: `${modulesRingCircumference}px`,
-                  strokeDashoffset: `${modulesRingOffset}px`,
-                }"
-              />
-            </svg>
-            <span class="modules-progress-label" :style="{ opacity: modulesLabelOpacity }">
-              {{ Math.round(modulesProgress * 100) }}%
-            </span>
-            <ArrowDown
-              class="modules-progress-arrow modules-progress-arrow-down"
-              :class="{ 'is-ready': modulesArrowShouldPulse }"
-              :style="modulesDownArrowStyle"
-            />
+          <div class="space-y-32 md:space-y-56">
+             <div 
+               v-for="(feature, i) in featuresList" 
+               :key="i"
+               data-reveal
+               class="reveal flex flex-col items-center gap-12 lg:gap-24"
+               :class="i % 2 === 0 ? 'md:flex-row' : 'md:flex-row-reverse'"
+               :style="{ '--reveal-delay': '100ms' }"
+             >
+                <!-- Text Content -->
+                <div class="flex-1 text-center md:text-left">
+                   <div class="inline-flex items-center gap-2 text-emerald-600 font-bold text-sm tracking-wide mb-6">
+                      <div class="w-8 h-px bg-emerald-200"></div>
+                      {{ feature.highlight }}
+                   </div>
+                   <h3 class="text-3xl md:text-5xl font-black text-slate-900 mb-8 leading-tight">
+                      {{ feature.title }}
+                   </h3>
+                   <p class="text-lg md:text-xl text-slate-500 leading-relaxed mb-10">
+                      {{ feature.description }}
+                   </p>
+                   <button 
+                     @click="openDemoModal"
+                     class="group inline-flex items-center gap-3 text-slate-900 font-black text-lg hover:gap-5 transition-all"
+                   >
+                      Ver este módulo em ação
+                      <ArrowRight class="w-6 h-6 text-slate-400 group-hover:text-slate-900" />
+                   </button>
+                </div>
+
+                <!-- Visual Content (Image Placeholders) -->
+                <div class="flex-1 w-full relative">
+                   <div class="aspect-[4/3] rounded-[3.5rem] bg-paper-darker overflow-hidden shadow-2xl border border-white relative group">
+                      <img 
+                        :src="feature.image" 
+                        :alt="feature.title" 
+                        class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-110"
+                      />
+                      <!-- Glass Overlay -->
+                      <div class="absolute inset-0 bg-gradient-to-tr from-slate-900/10 to-transparent"></div>
+                      
+                      <!-- Floating Icon Badge -->
+                      <div class="absolute -top-8 -left-8 w-24 h-24 rounded-[2rem] bg-white shadow-2xl flex items-center justify-center text-slate-900 transition-all duration-500 group-hover:scale-110 group-hover:rotate-6 z-20">
+                         <div class="w-16 h-16 rounded-2xl bg-slate-50 flex items-center justify-center">
+                            <component :is="feature.icon" class="w-8 h-8 md:w-10 md:h-10" />
+                         </div>
+                      </div>
+                      <!-- Glass Overlay -->
+                   </div>
+                   
+                   <!-- Decorative element under the image -->
+                   <div 
+                     class="absolute -bottom-8 -right-8 w-full h-full border-2 border-slate-200 rounded-[3.5rem] -z-10 transition-transform duration-500 group-hover:translate-x-4 group-hover:translate-y-4"
+                     :class="i % 2 === 0 ? '-right-8' : '-left-8'"
+                   ></div>
+                </div>
+             </div>
           </div>
-        </div>
-      </div>
+       </div>
     </section>
 
     <!-- Full-screen Mocked System Demo Modal -->
@@ -1442,99 +1470,175 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <!-- Phase 2: Testimonials -->
-    <section class="max-w-7xl mx-auto px-6 py-12 md:py-16 mb-4">
-      <div data-reveal class="reveal text-center mb-8 md:mb-10">
-        <h2 class="text-3xl md:text-4xl font-black tracking-tight mb-3">Quem usa sente a diferença na rotina</h2>
-        <p class="text-slate-500">Tempo operacional reduzido e mais atenção no que importa: o cuidado clínico.</p>
+    <!-- Phase 2: Testimonials (Img 4 Style) -->
+    <section class="max-w-7xl mx-auto px-6 py-24 md:py-32">
+      <div data-reveal class="reveal text-center mb-16 md:mb-24">
+        <h2 class="text-3xl md:text-5xl font-black tracking-tight mb-6">Quem usa sente a diferença na rotina</h2>
+        <p class="text-slate-500 text-lg max-w-2xl mx-auto">Tempo operacional reduzido e mais atenção no que importa: o cuidado clínico.</p>
       </div>
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-6">
-        <div v-for="(test, i) in testimonials" :key="i" data-reveal class="reveal p-7 rounded-[2.5rem] bg-paper-darker/30 backdrop-blur-sm neu-flat neu-card-lift group" :style="{ '--reveal-delay': `${i * 110}ms` }">
-           <div class="flex gap-1 mb-6">
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+        <div 
+          v-for="(test, i) in testimonials" 
+          :key="i" 
+          data-reveal 
+          class="reveal p-8 rounded-[3rem] bg-paper-darker/30 backdrop-blur-sm shadow-xl border border-white/40 flex flex-col group hover:bg-white transition-all duration-500" 
+          :style="{ '--reveal-delay': `${i * 110}ms` }"
+        >
+           <div class="flex gap-1 mb-6 opacity-40 group-hover:opacity-100 transition-opacity">
              <Star v-for="s in 5" :key="s" class="w-4 h-4 fill-emerald-500 text-emerald-500" />
            </div>
-           <div v-if="test.highlight" class="inline-flex items-center px-3 py-1 rounded-full bg-emerald-100 text-emerald-700 text-[11px] font-black uppercase tracking-widest mb-4">
-             {{ test.highlight }}
-           </div>
-           <p class="text-lg italic text-slate-700 mb-8 leading-relaxed">"{{ test.content }}"</p>
-           <div class="flex items-center gap-4">
-              <img :src="test.avatar" class="w-12 h-12 rounded-full border-2 border-white shadow-sm" />
+           
+           <p class="text-xl italic text-slate-800 mb-10 leading-relaxed flex-1">"{{ test.content }}"</p>
+           
+           <div class="flex items-center gap-4 border-t border-slate-200/50 pt-8">
+              <div class="relative">
+                <img :src="test.avatar" class="w-14 h-14 rounded-full object-cover border-2 border-white shadow-md grayscale group-hover:grayscale-0 transition-all duration-500" />
+                <div class="absolute -bottom-1 -right-1 w-5 h-5 bg-emerald-500 rounded-full border-2 border-white flex items-center justify-center">
+                  <Check class="w-3 h-3 text-white" />
+                </div>
+              </div>
               <div>
-                <span class="block font-black text-slate-900">{{ test.name }}</span>
-                <span class="text-sm text-slate-500">{{ test.role }}</span>
+                <span class="block font-black text-slate-900 group-hover:text-emerald-700 transition-colors">{{ test.name }}</span>
+                <span class="text-xs font-bold text-slate-400 uppercase tracking-widest">{{ test.role }}</span>
               </div>
            </div>
         </div>
       </div>
     </section>
 
-    <!-- Pricing Section -->
-    <section id="pricing" class="scroll-mt-[var(--app-section-padding)] max-w-7xl mx-auto px-6 pt-12 pb-[var(--app-section-padding)] bg-paper-darker/50 rounded-[3rem] relative z-10">
-      <div data-reveal class="reveal text-center mb-6 md:mb-8">
-        <h2 class="text-3xl md:text-4xl font-black tracking-tight mb-3">Planos para cada fase da sua jornada</h2>
-        <p class="text-slate-500 max-w-2xl mx-auto mb-6">
-          Escolha o nível de suporte operacional que faz sentido para o seu momento.
+    <!-- Pricing Section (Alternative View Img 2) -->
+    <section id="pricing" class="scroll-mt-24 max-w-7xl mx-auto px-6 pt-24 pb-32 bg-paper-darker/50 rounded-[4rem] relative z-10 border border-white/50">
+      <div data-reveal class="reveal text-center mb-16">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100 border border-slate-200 mb-6">
+          <span class="text-[10px] font-black uppercase tracking-widest text-slate-500">Planos e Valores</span>
+        </div>
+        <h2 class="text-4xl md:text-6xl font-black tracking-tight mb-6">Pronta para decolar sua clínica?</h2>
+        <p class="text-slate-500 text-xl max-w-2xl mx-auto mb-12">
+          Escolha o nível de suporte que faz sentido para o seu momento.
         </p>
         
-        <!-- Toggle Phase 2 -->
-        <div class="flex items-center justify-center gap-4 mb-8">
-          <span :class="!isYearly ? 'text-slate-900' : 'text-slate-400'" class="text-sm font-bold">Mensal</span>
+        <!-- Toggle Monthly/Yearly -->
+        <div class="flex items-center justify-center gap-5 mb-12">
+          <span :class="!isYearly ? 'text-slate-900' : 'text-slate-400'" class="text-lg font-bold">Mensal</span>
           <button 
             @click="isYearly = !isYearly"
-            class="w-14 h-7 bg-paper rounded-full relative p-1 neu-pressed transition-all duration-300"
+            class="w-16 h-8 bg-paper rounded-full relative p-1.5 neu-pressed transition-all duration-300"
           >
             <div 
               class="w-5 h-5 bg-slate-900 rounded-full transition-all duration-300 transform"
-              :class="isYearly ? 'translate-x-7' : 'translate-x-0'"
+              :class="isYearly ? 'translate-x-8' : 'translate-x-0'"
             ></div>
           </button>
-          <span :class="isYearly ? 'text-slate-900' : 'text-slate-400'" class="text-sm font-bold">Anual</span>
-          <span class="bg-emerald-100 text-emerald-600 text-[10px] font-black px-2 py-0.5 rounded-full">20% OFF</span>
+          <span :class="isYearly ? 'text-slate-900' : 'text-slate-400'" class="text-lg font-bold">Anual</span>
+          <span class="bg-emerald-100 text-emerald-700 text-xs font-black px-3 py-1 rounded-full animate-bounce">20% OFF</span>
         </div>
       </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-5 md:gap-6 px-2 md:px-3">
+      <!-- Pricing Cards View -->
+      <div v-if="!showComparisonTable" class="grid grid-cols-1 md:grid-cols-3 gap-8">
         <div 
           v-for="(plan, i) in plans" 
           :key="plan.name"
           data-reveal
-          class="reveal relative p-8 rounded-[2rem] transition-all duration-500 flex flex-col group neu-card-lift shadow-sm hover:shadow-md"
-          :class="plan.highlight ? 'bg-white' : 'bg-paper'"
+          class="reveal relative p-10 rounded-[3.5rem] transition-all duration-500 flex flex-col group bg-white shadow-xl hover:shadow-2xl border border-white"
+          :class="{ 'ring-4 ring-slate-900 ring-offset-4': plan.highlight }"
           :style="{ '--reveal-delay': `${i * 90}ms` }"
         >
-          <div v-if="plan.highlight" class="absolute -top-4 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-[10px] font-black uppercase tracking-widest px-4 py-1 rounded-full">
+          <div v-if="plan.highlight" class="absolute -top-5 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-[10px] font-black uppercase tracking-widest px-6 py-2 rounded-full shadow-xl">
             {{ plan.badge }}
           </div>
 
-          <div class="mb-6">
-            <h3 class="text-xl font-black mb-2">{{ plan.name }}</h3>
-            <p class="text-slate-500 text-sm leading-tight">{{ plan.description }}</p>
-          </div>
-
           <div class="mb-8">
-            <span class="text-4xl font-black tracking-tighter text-slate-900">R$ {{ plan.price }}</span>
-            <span class="text-slate-500 text-sm">/mês</span>
+            <h3 class="text-2xl font-black mb-3">{{ plan.name }}</h3>
+            <p class="text-slate-500 text-sm leading-relaxed">{{ plan.description }}</p>
           </div>
 
-          <ul class="space-y-4 mb-10 flex-1">
-            <li v-for="feat in plan.features" :key="feat" class="flex items-start gap-3 text-sm text-slate-600">
-              <CheckCircle2 v-if="plan.highlight" class="w-5 h-5 text-emerald-500 shrink-0" />
-              <Check v-else class="w-4 h-4 text-slate-400 shrink-0" />
+          <div class="mb-10">
+            <span class="text-5xl font-black tracking-tighter text-slate-900">R$ {{ plan.price }}</span>
+            <span class="text-slate-400 text-lg">/mês</span>
+          </div>
+
+          <ul class="space-y-5 mb-12 flex-1">
+            <li v-for="feat in plan.features" :key="feat" class="flex items-center gap-4 text-slate-600 font-medium">
+              <div class="w-6 h-6 rounded-full bg-emerald-50 flex items-center justify-center">
+                 <Check class="w-4 h-4 text-emerald-600" />
+              </div>
               {{ feat }}
             </li>
           </ul>
 
           <button
             @click="navigateToLogin"
-            class="w-full py-4 rounded-2xl font-black transition-all tap-bounce duration-300"
-            :class="plan.highlight ? 'ink-button text-white' : 'neu-flat hover:bg-slate-50'"
+            class="w-full py-5 rounded-[2rem] font-black transition-all tap-bounce duration-300 text-lg shadow-lg"
+            :class="plan.highlight ? 'bg-slate-900 text-white hover:bg-slate-800' : 'bg-slate-100 text-slate-900 hover:bg-slate-200'"
           >
             {{ plan.buttonText }}
           </button>
-          <p v-if="plan.note" class="mt-3 text-[12px] text-slate-500 text-center">
-            {{ plan.note }}
-          </p>
         </div>
+      </div>
+
+      <!-- Comparison Table View (Img 2 Style) -->
+      <div v-else data-reveal class="reveal overflow-hidden bg-white rounded-[4rem] shadow-2xl border border-white">
+         <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+               <thead>
+                  <tr class="border-b border-slate-100">
+                     <th class="p-8 text-slate-400 font-bold uppercase tracking-widest text-[10px] bg-slate-50/50">Recursos</th>
+                     <th class="p-8 text-center bg-slate-50/50">
+                        <span class="block text-xl font-black">Essência</span>
+                        <span class="text-slate-400 text-xs font-bold">R$ 0</span>
+                     </th>
+                     <th class="p-8 text-center bg-slate-900 text-white relative">
+                        <div class="absolute -top-3 left-1/2 -translate-x-1/2 bg-emerald-500 text-white text-[9px] font-black px-3 py-1 rounded-full uppercase">Favorito</div>
+                        <span class="block text-xl font-black">Jornada</span>
+                        <span class="text-slate-400 text-xs font-bold">R$ {{ isYearly ? '71' : '89' }}</span>
+                     </th>
+                     <th class="p-8 text-center bg-slate-50/50">
+                        <span class="block text-xl font-black">Plenitude</span>
+                        <span class="text-slate-400 text-xs font-bold">R$ {{ isYearly ? '199' : '249' }}</span>
+                     </th>
+                  </tr>
+               </thead>
+               <tbody>
+                  <tr v-for="row in comparisonFeatures" :key="row.name" class="border-b border-slate-50 hover:bg-slate-50/30 transition-colors">
+                     <td class="p-8 font-bold text-slate-900">{{ row.name }}</td>
+                     <td class="p-8 text-center">
+                        <Check v-if="row.essencia === true" class="w-5 h-5 text-slate-300 mx-auto" />
+                        <span v-else-if="row.essencia" class="text-sm font-bold text-slate-500">{{ row.essencia }}</span>
+                        <span v-else class="text-slate-200">—</span>
+                     </td>
+                     <td class="p-8 text-center bg-slate-900/5">
+                        <CheckCircle2 v-if="row.jornada === true" class="w-6 h-6 text-emerald-500 mx-auto" />
+                        <span v-else-if="row.jornada" class="text-sm font-black text-slate-900">{{ row.jornada }}</span>
+                     </td>
+                     <td class="p-8 text-center">
+                        <CheckCircle2 v-if="row.plenitude === true" class="w-6 h-6 text-slate-600 mx-auto" />
+                        <span v-else-if="row.plenitude" class="text-sm font-bold text-slate-700">{{ row.plenitude }}</span>
+                     </td>
+                  </tr>
+               </tbody>
+               <tfoot>
+                  <tr>
+                     <td class="p-8"></td>
+                     <td class="p-8 text-center"><button @click="navigateToLogin" class="text-sm font-black text-slate-400">Começar</button></td>
+                     <td class="p-8 text-center bg-slate-900/5"><button @click="navigateToLogin" class="ink-button px-6 py-3 rounded-2xl text-sm font-black">Escolher</button></td>
+                     <td class="p-8 text-center"><button @click="navigateToLogin" class="text-sm font-black text-slate-900">Falar com Vendas</button></td>
+                  </tr>
+               </tfoot>
+            </table>
+         </div>
+      </div>
+
+      <!-- Comparison Toggle Button -->
+      <div class="mt-16 text-center">
+         <button 
+           @click="showComparisonTable = !showComparisonTable"
+           class="inline-flex items-center gap-3 px-8 py-4 rounded-2xl bg-white border border-slate-200 text-slate-600 font-bold hover:text-slate-900 hover:border-slate-900 transition-all shadow-sm"
+         >
+            <component :is="showComparisonTable ? ChevronUp : ChevronDown" class="w-5 h-5" />
+            {{ showComparisonTable ? 'Ver resumo dos planos' : 'Ver comparação detalhada de recursos' }}
+         </button>
       </div>
     </section>
 
@@ -1567,27 +1671,30 @@ onUnmounted(() => {
     </section>
 
     <!-- CTA Footer -->
-    <section class="max-w-7xl mx-auto px-6 py-10 md:py-14 mb-4">
-      <div data-reveal class="reveal bg-slate-900 rounded-[3rem] p-9 md:p-12 text-center text-paper relative overflow-hidden group">
-        <div class="relative z-10 animate-fade-in-up">
-          <h2 class="text-4xl md:text-5xl font-black tracking-tight mb-8 text-paper">
-            Pronto para transformar sua clínica em um refúgio, e não em uma empresa de dados?
-          </h2>
-          <p class="text-slate-400 text-lg max-w-2xl mx-auto mb-12">
-            Recupere tempo, fôlego e presença clínica com uma rotina administrativa que flui no seu ritmo.
-          </p>
-          <button
-            @click="navigateToLogin"
-            class="bg-paper text-slate-900 px-10 py-5 rounded-[1.5rem] text-xl font-black hover:scale-105 transition-all duration-300 tap-bounce"
-          >
-            Começar Agora (Grátis por 7 dias)
-          </button>
+      <section class="max-w-7xl mx-auto px-6 py-10 md:py-14 mb-4">
+        <div data-reveal class="reveal bg-slate-900 rounded-[3rem] p-9 md:p-12 text-center text-paper relative overflow-hidden group">
+          <!-- Cube Texture Overlay -->
+          <div class="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-10 pointer-events-none"></div>
+          
+          <div class="relative z-10 animate-fade-in-up">
+            <h2 class="text-4xl md:text-5xl font-black tracking-tight mb-8 text-paper">
+              Pronto para transformar sua clínica em um refúgio, e não em uma empresa de dados?
+            </h2>
+            <p class="text-slate-300 text-lg max-w-2xl mx-auto mb-12">
+              Recupere tempo, fôlego e presença clínica com uma rotina administrativa que flui no seu ritmo.
+            </p>
+            <button
+              @click="navigateToLogin"
+              class="bg-paper text-slate-900 px-10 py-5 rounded-[1.5rem] text-xl font-black hover:scale-105 transition-all duration-300 tap-bounce shadow-2xl"
+            >
+              Começar Agora (Grátis por 7 dias)
+            </button>
+          </div>
+          <!-- Decorative blobs -->
+          <div class="absolute -right-20 -top-20 w-96 h-96 bg-emerald-500/10 rounded-full blur-[100px] group-hover:bg-emerald-500/20 transition-colors duration-1000"></div>
+          <div class="absolute -left-20 -bottom-20 w-96 h-96 bg-blue-500/10 rounded-full blur-[100px] group-hover:bg-blue-500/20 transition-colors duration-1000"></div>
         </div>
-        <!-- Decorative blob -->
-        <div class="absolute -right-20 -top-20 w-96 h-96 bg-slate-800 rounded-full blur-[100px] opacity-70"></div>
-        <div class="absolute -left-20 -bottom-20 w-96 h-96 bg-slate-800 rounded-full blur-[100px] opacity-70"></div>
-      </div>
-    </section>
+      </section>
 
     <!-- Footer -->
     <footer class="max-w-7xl mx-auto px-6 pb-12 text-slate-400">
