@@ -30,7 +30,6 @@ import {
   Building2,
   CircleDollarSign,
   MailPlus,
-  Palette,
 } from 'lucide-vue-next'
 
 interface AdminOverview {
@@ -1031,10 +1030,6 @@ watch(isLoading, (loading) => {
       </div>
 
       <div class="flex items-center gap-3">
-        <Button variant="outline" class="rounded-full" @click="router.push('/admin/design-system')">
-          <Palette class="w-4 h-4 mr-2" />
-          Design System
-        </Button>
         <Button variant="outline" class="rounded-full" @click="router.push('/admin/orb')">
           <Sparkles class="w-4 h-4 mr-2" />
           Orb Studio

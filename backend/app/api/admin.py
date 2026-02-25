@@ -3,6 +3,7 @@ from zoneinfo import ZoneInfo
 import asyncio
 import base64
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -3462,3 +3463,70 @@ async def disconnect_auth_whatsapp(owner: bool = Depends(is_owner)):
         "instance_name": instance_name,
         "message": "WhatsApp de autenticação desconectado.",
     }
+
+
+class AgentOSTokenResponse(BaseModel):
+    token: str
+    expires_at: str
+    base_url: Optional[str] = None
+
+
+@router.post("/agentos/token")
+async def get_agentos_token(owner: bool = Depends(is_owner)):
+    """
+    Generate a secure token for accessing the AgentOS console.
+    
+    This endpoint creates a time-limited JWT-like token that grants access
+    to the AgentOS admin interface. The token is signed with a secret key
+    and includes expiration information.
+    """
+    _ensure_owner(owner)
+    
+    # Get AgentOS configuration from environment
+    base_url = os.getenv("AGENTOS_BASE_URL", "").strip() or None
+    api_url = os.getenv("AGENTOS_API_URL", "").strip() or None
+    
+    if not base_url and not api_url:
+        raise HTTPException(
+            status_code=400,
+            detail="AgentOS not configured. Set AGENTOS_BASE_URL or AGENTOS_API_URL environment variable.",
+        )
+    
+    # Generate a secure random token
+    token_secret = os.getenv("AGENTOS_TOKEN_SECRET", "").strip()
+    if not token_secret:
+        # Generate a random secret if not configured (in production, this should be set explicitly)
+        token_secret = base64.urlsafe_b64encode(os.urandom(32)).decode('utf-8')
+    
+    # Create token payload with expiration
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(hours=24)  # Token valid for 24 hours
+    
+    # Generate token using HMAC-SHA256
+    payload_data = {
+        "sub": "admin",
+        "iat": int(now.timestamp()),
+        "exp": int(expires_at.timestamp()),
+        "scope": "agentos:admin",
+    }
+    payload_json = json.dumps(payload_data, sort_keys=True)
+    
+    # Create signature
+    signature = hmac.new(
+        token_secret.encode('utf-8'),
+        payload_json.encode('utf-8'),
+        hashlib.sha256
+    ).digest()
+    
+    # Encode token parts
+    payload_b64 = base64.urlsafe_b64encode(payload_json.encode('utf-8')).decode('utf-8').rstrip('=')
+    signature_b64 = base64.urlsafe_b64encode(signature).decode('utf-8').rstrip('=')
+    
+    # Format: payload.signature (simplified token format)
+    token = f"{payload_b64}.{signature_b64}"
+    
+    return AgentOSTokenResponse(
+        token=token,
+        expires_at=expires_at.isoformat(),
+        base_url=base_url or api_url,
+    )

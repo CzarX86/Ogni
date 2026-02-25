@@ -1,5 +1,5 @@
-# Use official lightweight Python image (AMD64 for Cloud Run compatibility)
-FROM --platform=linux/amd64 python:3.12-slim
+# Use official lightweight Python image
+FROM python:3.12-slim
 
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -28,23 +28,15 @@ USER app
 COPY --chown=app:app requirements.txt .
 RUN pip install --no-cache-dir --user -r requirements.txt
 
-# Copy Firebase credentials if they exist
-COPY --chown=app:app gestio-digital-firebase-adminsdk-fbsvc-4428de4bc5.json /app/serviceAccountKey.json
-
 # Copy project
 COPY --chown=app:app . .
-
-# Set environment variable for Firebase credentials
-ENV FIREBASE_SERVICE_ACCOUNT_PATH=/app/serviceAccountKey.json
-# Add user's local bin to PATH for uvicorn
-ENV PATH=/home/app/.local/bin:$PATH
 
 # Expose port
 EXPOSE 8080
 
 # Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')" || exit 1
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD curl -f http://localhost:8080/health || exit 1
 
 # Command to run the application
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
