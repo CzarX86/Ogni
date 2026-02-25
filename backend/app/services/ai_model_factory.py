@@ -6,9 +6,13 @@ Reduces code duplication and simplifies model configuration.
 """
 
 import os
+from dotenv import load_dotenv
 from typing import Optional, Tuple
 from agno.models.openai import OpenAIChat
 from agno.models.deepseek import DeepSeek
+
+# Load environment variables from .env file (defensive loading)
+load_dotenv()
 
 
 def create_ai_model(model_id: Optional[str] = None, provider: Optional[str] = None, raise_on_missing_key: bool = True) -> Tuple[str, Optional[object]]:

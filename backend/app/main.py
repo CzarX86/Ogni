@@ -4,9 +4,13 @@ import logging
 import json
 import time
 import os
+from dotenv import load_dotenv
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
+
+# Load environment variables from .env file
+load_dotenv()
 
 from app.api.usage import router as usage_router
 from app.api.patients import router as patient_router
