@@ -1,0 +1,300 @@
+"""Agno Tools Module
+
+Tools implemented using Agno's @tool decorator for better integration.
+"""
+import logging
+from typing import Optional, List, Dict, Any
+from datetime import datetime, timezone
+
+try:
+    from agno.tools import tool
+    AGNO_TOOLS_AVAILABLE = True
+except ImportError:
+    AGNO_TOOLS_AVAILABLE = False
+    tool = None
+
+from app.services.firebase import firebase_service
+from app.services.agno_knowledge import AgnoKnowledgeService
+
+logger = logging.getLogger(__name__)
+
+
+class AgnoToolsFactory:
+    """
+    Factory for creating Agno tools with @tool decorator.
+    
+    These tools provide better integration with Agno agents:
+    - Automatic documentation
+    - Type validation
+    - Better error handling
+    - Built-in monitoring
+    """
+    
+    def __init__(self, tenant_id: str):
+        self.tenant_id = tenant_id
+        self.db = firebase_service.db
+    
+    def get_scheduler_tools(self) -> List:
+        """Get all scheduler tools using Agno @tool decorator."""
+        if not AGNO_TOOLS_AVAILABLE:
+            return []
+        
+        return [
+            self._list_appointments_tool(),
+            self._check_availability_tool(),
+        ]
+    
+    def get_patient_tools(self) -> List:
+        """Get all patient tools using Agno @tool decorator."""
+        if not AGNO_TOOLS_AVAILABLE:
+            return []
+        
+        return [
+            self._search_patients_tool(),
+            self._get_patient_details_tool(),
+        ]
+    
+    def get_knowledge_tools(self) -> List:
+        """Get knowledge tools using Agno @tool decorator."""
+        if not AGNO_TOOLS_AVAILABLE:
+            return []
+        
+        return [
+            self._search_clinical_knowledge_tool(),
+        ]
+    
+    def _list_appointments_tool(self):
+        """Create list_appointments tool."""
+        @tool
+        def list_appointments(date: str) -> str:
+            """
+            List all appointments for a given date.
+            
+            Args:
+                date: Date in YYYY-MM-DD format
+            
+            Returns:
+                JSON string with appointments list
+            """
+            try:
+                query = (
+                    self.db.collection("appointments")
+                    .where("psychologist_id", "==", self.tenant_id)
+                    .where("date", "==", date)
+                    .get()
+                )
+                
+                appointments = []
+                for doc in query:
+                    data = doc.to_dict()
+                    appointments.append({
+                        "id": doc.id,
+                        "patient_id": data.get("patient_id"),
+                        "hour": data.get("hour"),
+                        "status": data.get("status"),
+                    })
+                
+                import json
+                return json.dumps({
+                    "date": date,
+                    "count": len(appointments),
+                    "appointments": appointments,
+                })
+            
+            except Exception as e:
+                logger.error(f"Error listing appointments: {e}")
+                return f"Error: {str(e)}"
+        
+        return list_appointments
+    
+    def _check_availability_tool(self):
+        """Create check_availability tool."""
+        @tool
+        def check_availability(date: str, time: str, duration: int = 50) -> str:
+            """
+            Check if a time slot is available.
+            
+            Args:
+                date: Date in YYYY-MM-DD format
+                time: Time in HH:MM format
+                duration: Duration in minutes (default: 50)
+            
+            Returns:
+                "Available" or "Occupied"
+            """
+            try:
+                query = (
+                    self.db.collection("appointments")
+                    .where("psychologist_id", "==", self.tenant_id)
+                    .where("date", "==", date)
+                    .where("hour", "==", time)
+                    .where("status", "!=", "cancelled")
+                    .get()
+                )
+                
+                if query:
+                    return "Occupied"
+                return "Available"
+            
+            except Exception as e:
+                logger.error(f"Error checking availability: {e}")
+                return f"Error: {str(e)}"
+        
+        return check_availability
+    
+    def _search_patients_tool(self):
+        """Create search_patients tool."""
+        @tool
+        def search_patients(name: str) -> str:
+            """
+            Search patients by name.
+            
+            Args:
+                name: Patient name or partial name
+            
+            Returns:
+                JSON string with matching patients
+            """
+            try:
+                query = (
+                    self.db.collection("patients")
+                    .where("psychologist_id", "==", self.tenant_id)
+                    .get()
+                )
+                
+                patients = []
+                name_lower = name.lower()
+                for doc in query:
+                    data = doc.to_dict()
+                    patient_name = data.get("name", "").lower()
+                    if name_lower in patient_name:
+                        patients.append({
+                            "id": doc.id,
+                            "name": data.get("name"),
+                            "phone": data.get("phone"),
+                        })
+                
+                import json
+                return json.dumps({
+                    "query": name,
+                    "count": len(patients),
+                    "patients": patients,
+                })
+            
+            except Exception as e:
+                logger.error(f"Error searching patients: {e}")
+                return f"Error: {str(e)}"
+        
+        return search_patients
+    
+    def _get_patient_details_tool(self):
+        """Create get_patient_details tool."""
+        @tool
+        def get_patient_details(patient_id: str) -> str:
+            """
+            Get detailed patient information.
+            
+            Args:
+                patient_id: Patient ID
+            
+            Returns:
+                JSON string with patient details
+            """
+            try:
+                doc_ref = self.db.collection("patients").document(patient_id)
+                doc = doc_ref.get()
+                
+                if not doc.exists:
+                    return "Error: Patient not found"
+                
+                data = doc.to_dict()
+                
+                # Get recent notes
+                notes_query = (
+                    self.db.collection("evolution_notes")
+                    .where("patient_id", "==", patient_id)
+                    .order_by("date", direction="DESCENDING")
+                    .limit(5)
+                    .get()
+                )
+                
+                recent_notes = []
+                for note_doc in notes_query:
+                    note_data = note_doc.to_dict()
+                    recent_notes.append({
+                        "date": note_data.get("date"),
+                        "content": note_data.get("content")[:200],
+                    })
+                
+                import json
+                return json.dumps({
+                    "id": patient_id,
+                    "name": data.get("name"),
+                    "phone": data.get("phone"),
+                    "email": data.get("email"),
+                    "recent_notes": recent_notes,
+                })
+            
+            except Exception as e:
+                logger.error(f"Error getting patient details: {e}")
+                return f"Error: {str(e)}"
+        
+        return get_patient_details
+    
+    def _search_clinical_knowledge_tool(self):
+        """Create search_clinical_knowledge tool."""
+        @tool
+        def search_clinical_knowledge(query: str, top_k: int = 5) -> str:
+            """
+            Search clinical knowledge base.
+            
+            Args:
+                query: Search query
+                top_k: Number of results (default: 5)
+            
+            Returns:
+                JSON string with search results
+            """
+            try:
+                knowledge_service = AgnoKnowledgeService(self.tenant_id)
+                results = knowledge_service.search(query, top_k=top_k)
+                
+                import json
+                return json.dumps({
+                    "query": query,
+                    "count": len(results),
+                    "results": results,
+                })
+            
+            except Exception as e:
+                logger.error(f"Error searching knowledge: {e}")
+                return f"Error: {str(e)}"
+        
+        return search_clinical_knowledge
+
+
+def get_agno_tools(tenant_id: str, tool_type: str = "all") -> List:
+    """
+    Get Agno tools for a tenant.
+    
+    Args:
+        tenant_id: Tenant identifier
+        tool_type: Type of tools ("scheduler", "patient", "knowledge", "all")
+    
+    Returns:
+        List of Agno tools
+    """
+    factory = AgnoToolsFactory(tenant_id)
+    
+    if tool_type == "scheduler":
+        return factory.get_scheduler_tools()
+    elif tool_type == "patient":
+        return factory.get_patient_tools()
+    elif tool_type == "knowledge":
+        return factory.get_knowledge_tools()
+    else:
+        return (
+            factory.get_scheduler_tools() +
+            factory.get_patient_tools() +
+            factory.get_knowledge_tools()
+        )
