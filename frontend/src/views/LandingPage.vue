@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { 
   MessageSquare, 
@@ -142,6 +142,13 @@ const mainNav = sectionNav.filter((section) => section.id !== 'hero')
 // --- Phase 2: PRICING TOGGLE ---
 const isYearly = ref(false)
 const showComparisonTable = ref(false) // New: Toggle for alternative view
+
+// Re-initialize reveal observer when toggling views
+watch(showComparisonTable, () => {
+  nextTick(() => {
+    setupScrollReveals()
+  })
+})
 
 const comparisonFeatures = [
   { name: 'Gestão de Pacientes', essencia: 'Até 20', jornada: 'Ilimitado', plenitude: 'Ilimitado' },
@@ -900,7 +907,7 @@ onUnmounted(() => {
 <template>
   <div ref="paperCanvasRef" class="paper-canvas min-h-screen bg-paper text-slate-900 selection:bg-paper-darker selection:text-slate-900 relative">
     <!-- Global Cube Texture Overlay (Subtle global presence) -->
-    <div class="fixed inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-[0.1] pointer-events-none z-[5]"></div>
+    <div class="fixed inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-[0.15] pointer-events-none z-[15]"></div>
     
     <svg class="ink-filter-defs" width="0" height="0" aria-hidden="true" focusable="false">
       <defs>
@@ -1738,21 +1745,7 @@ onUnmounted(() => {
   --orb-progress: 0;
   background-image:
     radial-gradient(circle at 16% 14%, rgba(255, 255, 255, 0.3), transparent 30%),
-    radial-gradient(circle at 86% 84%, rgba(166, 135, 90, 0.11), transparent 30%),
-    repeating-linear-gradient(
-      90deg,
-      rgba(118, 92, 54, 0.018) 0,
-      rgba(118, 92, 54, 0.018) 1px,
-      transparent 1px,
-      transparent 6px
-    ),
-    repeating-linear-gradient(
-      0deg,
-      rgba(118, 92, 54, 0.015) 0,
-      rgba(118, 92, 54, 0.015) 1px,
-      transparent 1px,
-      transparent 4px
-    );
+    radial-gradient(circle at 86% 84%, rgba(166, 135, 90, 0.11), transparent 30%);
 }
 
 .orb-morph-layer {

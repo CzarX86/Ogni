@@ -35,6 +35,7 @@ const AdminApprovalTasks = () => import('../views/AdminApprovalTasks.vue')
 const AdminAIToolLogs = () => import('../views/AdminAIToolLogs.vue')
 const AdminAgentOps = () => import('../views/AdminAgentOps.vue')
 const AdminOrbStudio = () => import('../views/AdminOrbStudio.vue')
+const AdminDesignSystem = () => import('../views/AdminDesignSystem.vue')
 const OrbTest = () => import('../views/OrbTest.vue')
 const NeumorphicBento = () => import('../views/NeumorphicBento.vue')
 const AccountantAffiliateLanding = () => import('../views/AccountantAffiliateLanding.vue')
@@ -358,6 +359,20 @@ const routes = [
       inventory: {
         title: 'Orb Studio',
         description: 'Ferramenta administrativa para ajustes do Orb.',
+        group: 'Superfícies administrativas',
+        access: 'owner',
+      },
+    }
+  },
+  {
+    path: '/admin/design-system',
+    name: 'AdminDesignSystem',
+    component: AdminDesignSystem,
+    meta: {
+      requiresAuth: true,
+      inventory: {
+        title: 'Design System Auditor',
+        description: 'Monitor de compliance e detecção de desvios do design system.',
         group: 'Superfícies administrativas',
         access: 'owner',
       },

@@ -370,16 +370,26 @@ const normalize = (raw: any): OrbBrandingConfig => {
 }
 
 const fetchPublicOrbBranding = async () => {
-  const data = await api.get('/ai/orb-config')
-  state.value = normalize(data)
-  isLoaded.value = true
+  try {
+    const data = await api.get('/ai/orb-config')
+    state.value = normalize(data)
+  } catch (err) {
+    console.error('Failed to load public orb branding, using defaults:', err)
+  } finally {
+    isLoaded.value = true
+  }
   return state.value
 }
 
 const fetchAdminOrbBranding = async () => {
-  const data = await api.get('/admin/orb-config')
-  state.value = normalize(data)
-  isLoaded.value = true
+  try {
+    const data = await api.get('/admin/orb-config')
+    state.value = normalize(data)
+  } catch (err) {
+    console.error('Failed to load admin orb branding, using defaults:', err)
+  } finally {
+    isLoaded.value = true
+  }
   return state.value
 }
 
