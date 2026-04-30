@@ -582,15 +582,17 @@ async def chat_interaction(request: ChatRequest, user = Depends(get_current_user
                 settings=settings,
                 prompt_id="secretary.system_prompt",
             )
-        
+
         secretary = RorschSecretary(tenant_id=tenant_id, model_id=model_id, user_id=user["uid"])
-        
+
+        # Passa model_id explicitamente para respeitar preferência do usuário
         response_text, actions, message_id = await secretary.get_response(
             request.message,
             images=request.images,
             context=request.context,
+            model_id=model_id,  # NOVO: passa preferência do usuário
         )
-        
+
         return ChatResponse(response=str(response_text), actions=actions, message_id=message_id)
     except AIExecutionDeadlineError as e:
         print(f"Chat deadline exceeded: {e}")

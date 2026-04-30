@@ -241,3 +241,36 @@ def resolve_finance_scope_for_user(user: dict, target_psychologist_id: Optional[
 async def is_accountant(user = Security(get_current_user)) -> bool:
     roles = get_roles_for_user(user)
     return "accountant" in roles
+
+
+def resolve_tenant_id(user: dict) -> str:
+    """
+    Resolves the tenant_id (psychologist_id) for the current user.
+    
+    - For owners and psychologists: returns their own uid
+    - For accountants: returns the first psychologist_id from their custom claims
+    
+    Returns:
+        str: The tenant_id to use for data access
+    """
+    uid = user.get("uid")
+    if not uid:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuário inválido.")
+    
+    email = user.get("email", "").lower()
+    owner = email in _normalized_owner_emails()
+    
+    if owner:
+        return uid
+    
+    roles = get_roles_for_user(user, owner=owner)
+    if "accountant" in roles:
+        allowed_targets = get_accountant_psychologist_ids(user)
+        if not allowed_targets:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Conta de contador sem vínculo com psicólogo."
+            )
+        return allowed_targets[0]
+    
+    return uid
