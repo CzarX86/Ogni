@@ -18,22 +18,29 @@ autenticação e dados base (psychologists + patients).
 **Plans:** 5 plans
 
 Plans:
-- [ ] 01-01-PLAN.md — Infraestrutura Supabase local + Inventário Firestore + Migration inicial
-- [ ] 01-02-PLAN.md — Schema PostgreSQL + RLS (todas tabelas de negócio) + Schema Push [BLOCKING]
-- [ ] 01-03-PLAN.md — Backend: Migração Auth (Firebase -> Supabase) + SupabaseClient singleton
-- [ ] 01-04-PLAN.md — Frontend: Substituição Firebase Auth -> Supabase Auth
+- [x] 01-01-PLAN.md — Infraestrutura Supabase local + Inventário Firestore + Migration inicial
+- [x] 01-02-PLAN.md — Schema PostgreSQL + RLS (todas tabelas de negócio) + Schema Push [BLOCKING]
+- [x] 01-03-PLAN.md — Backend: Migração Auth (Firebase -> Supabase) + SupabaseClient singleton
+- [x] 01-04-PLAN.md — Frontend: Substituição Firebase Auth -> Supabase Auth
 - [x] 01-05-PLAN.md — Patient CRUD: Migração Firebase -> PostgreSQL via supabase-py
 
 ## Fase 2: MVP Core — Agenda, Presença e Cobrança
-**Objetivo:** Psicóloga consegue cadastrar pacientes, gerenciar agenda, registrar presença e cobrar.
+**Objetivo:** Psicóloga consegue gerenciar agenda, registrar presença e cobrar.
 **Entregas:**
-- CRUD de pacientes (1:n com psicóloga)
 - Gerenciamento de agenda (visualização, slots, agendamento, cancelamento)
 - Registro de presença em consultas
 - Cálculo de valor a cobrar (pacotes mensais + consultas avulsas)
 - Integração com gateway de pagamento ASAAS (boleto, cartão, Pix)
-**Status:** Pending
+**Status:** Planning
 **Dependências:** Fase 1
+**Plans:** 5 plans
+
+Plans:
+- [ ] 02-01-PLAN.md — Schema Evolution (migration 00010: start_time/end_time, EXCLUDE constraint, financial_records additions) + Dependency Installation (tenacity, @fullcalendar/*) [BLOCKING]
+- [ ] 02-02-PLAN.md — Backend: Appointments API (CRUD, status workflow, scheduling) + Attendance (status transition -> billing trigger) + Billing Calculation Engine [BLOCKING]
+- [ ] 02-03-PLAN.md — Backend: ASAAS Integration (AsaasClient, charge creation, webhook receiver, PGMQ worker)
+- [ ] 02-04-PLAN.md — Frontend: Agenda Calendar (FullCalendar, AppointmentForm, Agenda view, BR locale)
+- [ ] 02-05-PLAN.md — Frontend: Billing Flow (BillingSummary confirmation modal, PaymentHistory, ASAAS charge confirmation)
 
 ## Fase 3: Mensageria WhatsApp
 **Objetivo:** Disparos automáticos de confirmação, lembretes e comunicação via WhatsApp (Evolution API).

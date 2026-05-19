@@ -2,14 +2,14 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: Executing Phase 1
-last_updated: "2026-05-19T21:59:06.330Z"
+status: Planning Phase 2
+last_updated: "2026-05-19T22:15:00.000Z"
 progress:
-  total_phases: 1
-  completed_phases: 0
+  total_phases: 5
+  completed_phases: 1
   total_plans: 5
-  completed_plans: 4
-  percent: 80
+  completed_plans: 5
+  percent: 20
 ---
 
 # State: PsicoSecretary
@@ -18,14 +18,14 @@ progress:
 
 **Core value:** Uma psicóloga consegue gerenciar sua agenda, registrar presença de pacientes e cobrar corretamente (pacotes mensais ou consultas avulsas) com o mínimo de trabalho manual.
 
-**Current focus:** Phase 1 — Fundação Supabase + Auth + Inventário
+**Current focus:** Phase 2 — MVP Core (Agenda, Presença e Cobrança)
 
 ## Phase Status
 
 | Phase | Status | Started | Completed |
 |-------|--------|---------|-----------|
-| Fase 1: Fundação Supabase + Auth + Inventário | 80% (4/5 plans) | 2026-05-19 | — |
-| Fase 2: MVP Core | Pending | — | — |
+| Fase 1: Fundação Supabase + Auth + Inventário | Complete | 2026-05-19 | 2026-05-19 |
+| Fase 2: MVP Core | Planning | 2026-05-19 | — |
 | Fase 3: Mensageria WhatsApp | Pending | — | — |
 | Fase 4: Migração Funcionalidades Existentes | Pending | — | — |
 | Fase 5: Multi-tenant SaaS | Future | — | — |
@@ -42,7 +42,8 @@ progress:
 | Multi-tenant schema from day 1 | 2026-05-19 | Approved |
 | Supabase local first development | 2026-05-19 | Approved |
 | ASAAS as payment gateway | 2026-05-19 | Approved |
-| Patient CRUD migrated to supabase-py with service_role singleton | 2026-05-19 | Approved |
+| Patient CRUD migrated to supabase-py | 2026-05-19 | Approved |
+| Frontend auth fully migrated to Supabase | 2026-05-19 | Approved |
 
 ## Open Risks
 
@@ -52,7 +53,7 @@ progress:
 
 ## Next Action
 
-Plan 01-05 completed. Phase 1: 4/5 plans done (80%). Next: execute remaining plan 01-01 infrastructure or advance to Phase 2.
+Planning Phase 2 (MVP Core — Agenda, Presença e Cobrança). Research in progress.
 
 ---
-*Last updated: 2026-05-19 after initialization*
+*Last updated: 2026-05-19 after Phase 1 completion*
