@@ -22,7 +22,7 @@ Plans:
 - [ ] 01-02-PLAN.md — Schema PostgreSQL + RLS (todas tabelas de negócio) + Schema Push [BLOCKING]
 - [ ] 01-03-PLAN.md — Backend: Migração Auth (Firebase -> Supabase) + SupabaseClient singleton
 - [ ] 01-04-PLAN.md — Frontend: Substituição Firebase Auth -> Supabase Auth
-- [ ] 01-05-PLAN.md — Patient CRUD: Migração Firebase -> PostgreSQL via supabase-py
+- [x] 01-05-PLAN.md — Patient CRUD: Migração Firebase -> PostgreSQL via supabase-py
 
 ## Fase 2: MVP Core — Agenda, Presença e Cobrança
 **Objetivo:** Psicóloga consegue cadastrar pacientes, gerenciar agenda, registrar presença e cobrar.
