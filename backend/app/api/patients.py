@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Depends
 from app.services.firebase import firebase_service
 from app.services.auth import get_psychologist_id
+from app.services.supabase import get_supabase_client
 from app.services.clinical_ai import get_clinical_ai_service
 from app.services.evolution_ai import get_evolution_ai_service
 from app.services.model_router import resolve_model_for_task
@@ -25,10 +26,11 @@ from app.models.schemas import (
 
 
 def _get_owned_patient(patient_id: str, psychologist_id: str) -> Patient:
-    patient = firebase_service.get("patients", patient_id, Patient)
-    if not patient or patient.psychologist_id != psychologist_id:
+    supabase = get_supabase_client()
+    result = supabase.table("patients").select("*").eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
+    if not result.data:
         raise HTTPException(status_code=404, detail="Patient not found or access denied")
-    return patient
+    return Patient(**result.data[0])
 
 
 def _hash_text(text: str) -> str:
@@ -84,8 +86,11 @@ async def create_patient(patient_in: PatientCreate, psychologist_id: str = Depen
         **avatar_fields,
         psychologist_id=psychologist_id
     )
-    patient_id = firebase_service.create("patients", patient, user_id=psychologist_id)
-    return patient_id
+    supabase = get_supabase_client()
+    result = supabase.table("patients").insert(patient.model_dump()).execute()
+    if not result.data:
+        raise HTTPException(status_code=500, detail="Failed to create patient")
+    return result.data[0]["id"]
 
 @router.get("", response_model=List[Patient])
 @router.get("/", response_model=List[Patient])
@@ -93,9 +98,9 @@ async def list_patients(psychologist_id: str = Depends(get_psychologist_id)):
     """
     Lists all patients for the authenticated psychologist.
     """
-    filters = [("psychologist_id", "==", psychologist_id)]
-    patients = firebase_service.list("patients", Patient, filters=filters)
-    return patients
+    supabase = get_supabase_client()
+    result = supabase.table("patients").select("*").eq("psychologist_id", psychologist_id).order("name").execute()
+    return [Patient(**item) for item in result.data]
 
 @router.get("/{patient_id}", response_model=Patient)
 async def get_patient(patient_id: str, psychologist_id: str = Depends(get_psychologist_id)):
@@ -119,7 +124,10 @@ async def update_patient(patient_id: str, updates: dict, psychologist_id: str = 
     )
     updates = {**updates, **avatar_fields}
 
-    firebase_service.update("patients", patient_id, updates, user_id=psychologist_id)
+    supabase = get_supabase_client()
+    result = supabase.table("patients").update(updates).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
+    if not result.data:
+        raise HTTPException(status_code=404, detail="Patient not found")
     return {"message": "Patient updated successfully"}
 
 
@@ -136,22 +144,27 @@ async def refresh_patient_avatar(patient_id: str, psychologist_id: str = Depends
         existing=existing.model_dump(),
         force_refresh_whatsapp=True,
     )
-    firebase_service.update("patients", patient_id, avatar_fields, user_id=psychologist_id)
-    refreshed = firebase_service.get("patients", patient_id, Patient)
-    if not refreshed:
+    supabase = get_supabase_client()
+    supabase.table("patients").update(avatar_fields).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
+    refreshed = supabase.table("patients").select("*").eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
+    if not refreshed.data:
         raise HTTPException(status_code=500, detail="Failed to refresh patient avatar")
-    return refreshed
+    return Patient(**refreshed.data[0])
 
 @router.delete("/{patient_id}")
 async def delete_patient(patient_id: str, psychologist_id: str = Depends(get_psychologist_id)):
     """
-    Deletes a patient.
+    Deactivates (soft-deletes) a patient by setting active=False.
     """
-    existing = _get_owned_patient(patient_id, psychologist_id)
-        
-    firebase_service.delete("patients", patient_id, user_id=psychologist_id)
-    return {"message": "Patient deleted successfully"}
+    _get_owned_patient(patient_id, psychologist_id)
 
+    supabase = get_supabase_client()
+    result = supabase.table("patients").update({"active": False}).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
+    if not result.data:
+        raise HTTPException(status_code=404, detail="Patient not found")
+    return {"message": "Patient deactivated successfully"}
+
+# TODO Phase 4: Migrate evolution_notes, trackers, AI endpoints from firebase_service to supabase-py
 @router.get("/{patient_id}/evolution-notes", response_model=List[EvolutionNote])
 async def list_evolution_notes(patient_id: str, psychologist_id: str = Depends(get_psychologist_id)):
     """
