@@ -10,7 +10,7 @@ import pytest
 import sys
 import os
 import types
-from unittest.mock import MagicMock, patch, PropertyMock
+from unittest.mock import MagicMock, AsyncMock, patch, PropertyMock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -64,6 +64,12 @@ for mod_name in [
     m = MagicMock()
     _svc_mocks[mod_name] = m
     sys.modules[mod_name] = m
+
+# Special handling: avatar_resolver needs async build_patient_avatar_fields
+avatar_mod = MagicMock()
+avatar_mod.build_patient_avatar_fields = AsyncMock(return_value={})
+avatar_mod.resolve_avatar_url = AsyncMock(return_value=None)
+sys.modules["app.services.avatar_resolver"] = avatar_mod
 
 # Set up firebase_service mock
 sys.modules["app.services.firebase"].firebase_service = MagicMock()
@@ -364,3 +370,133 @@ class TestPatientCRUDMigration:
             headers={"Authorization": "Bearer test-token"},
         )
         assert response.status_code == 200
+
+
+class TestPatientSearchFilter:
+    """Tests for Task 2: Search/filter params and reactivate endpoint."""
+
+    @patch("app.api.patients.get_supabase_client")
+    def test_list_patients_defaults_active_true(self, mock_get_client):
+        """list_patients should default to filtering by active=True"""
+        mock_supabase = MagicMock()
+        mock_get_client.return_value = mock_supabase
+        mock_query = MockSupabaseQueryBuilder(return_data=[
+            {"id": "p1", "name": "Alice", "psychologist_id": TEST_PSYCHOLOGIST_ID, "active": True},
+        ])
+        mock_supabase.table.return_value = mock_query
+
+        response = client.get(
+            "/patients",
+            headers={"Authorization": "Bearer test-token"},
+        )
+
+        assert response.status_code == 200
+        calls = [m for m in mock_query._method_calls if m[0] == "eq"]
+        eq_fields = [c[1] for c in calls]
+        assert "active" in eq_fields, f"Expected active filter, got: {eq_fields}"
+
+    @patch("app.api.patients.get_supabase_client")
+    def test_list_patients_supports_active_param(self, mock_get_client):
+        """list_patients should accept active=False to show archived"""
+        mock_supabase = MagicMock()
+        mock_get_client.return_value = mock_supabase
+        mock_query = MockSupabaseQueryBuilder(return_data=[])
+        mock_supabase.table.return_value = mock_query
+
+        response = client.get(
+            "/patients?active=false",
+            headers={"Authorization": "Bearer test-token"},
+        )
+
+        assert response.status_code == 200
+        calls = [m for m in mock_query._method_calls if m[0] == "eq"]
+        eq_fields = [c[1] for c in calls]
+        assert "active" in eq_fields
+
+    @patch("app.api.patients.get_supabase_client")
+    def test_list_patients_supports_search_param(self, mock_get_client):
+        """list_patients should accept search param and use ilike via or_"""
+        mock_supabase = MagicMock()
+        mock_get_client.return_value = mock_supabase
+        mock_query = MockSupabaseQueryBuilder(return_data=[
+            {"id": "p1", "name": "Alice Silva", "psychologist_id": TEST_PSYCHOLOGIST_ID, "active": True},
+        ])
+        mock_supabase.table.return_value = mock_query
+
+        response = client.get(
+            "/patients?search=Alice",
+            headers={"Authorization": "Bearer test-token"},
+        )
+
+        assert response.status_code == 200
+        # Should contain or_() or ilike() calls
+        has_or = any(m[0] == "or_" for m in mock_query._method_calls)
+        has_ilike = any(m[0] == "ilike" for m in mock_query._method_calls)
+        assert has_or or has_ilike, f"Expected or_ or ilike in query, got: {mock_query._method_calls}"
+
+    @patch("app.api.patients.get_supabase_client")
+    def test_list_patients_supports_sort_params(self, mock_get_client):
+        """list_patients should accept sort_by and sort_order params"""
+        mock_supabase = MagicMock()
+        mock_get_client.return_value = mock_supabase
+        mock_query = MockSupabaseQueryBuilder(return_data=[])
+        mock_supabase.table.return_value = mock_query
+
+        response = client.get(
+            "/patients?sort_by=created_at&sort_order=desc",
+            headers={"Authorization": "Bearer test-token"},
+        )
+
+        assert response.status_code == 200
+        order_calls = [m for m in mock_query._method_calls if m[0] == "order"]
+        assert len(order_calls) >= 1, f"Expected order() call, got: {mock_query._method_calls}"
+
+    @patch("app.api.patients.get_supabase_client")
+    def test_list_patients_supports_pagination(self, mock_get_client):
+        """list_patients should accept limit and offset params"""
+        mock_supabase = MagicMock()
+        mock_get_client.return_value = mock_supabase
+        mock_query = MockSupabaseQueryBuilder(return_data=[])
+        mock_supabase.table.return_value = mock_query
+
+        response = client.get(
+            "/patients?limit=10&offset=20",
+            headers={"Authorization": "Bearer test-token"},
+        )
+
+        assert response.status_code == 200
+        range_calls = [m for m in mock_query._method_calls if m[0] == "range"]
+        assert len(range_calls) >= 1, f"Expected range() call, got: {mock_query._method_calls}"
+
+    @patch("app.api.patients.get_supabase_client")
+    def test_reactivate_patient_endpoint(self, mock_get_client):
+        """reactivate_patient should set active=True on a deactivated patient"""
+        mock_supabase = MagicMock()
+        mock_get_client.return_value = mock_supabase
+
+        patient_id = "archived-patient-uuid"
+
+        # Ownership check returns archived patient
+        mock_get_query = MockSupabaseQueryBuilder(return_data=[
+            {"id": patient_id, "name": "Alice", "psychologist_id": TEST_PSYCHOLOGIST_ID, "active": False},
+        ])
+
+        # Reactivate operation
+        mock_reactivate_query = MockSupabaseQueryBuilder(return_data=[
+            {"id": patient_id, "name": "Alice", "psychologist_id": TEST_PSYCHOLOGIST_ID, "active": True},
+        ])
+
+        mock_supabase.table.side_effect = [mock_get_query, mock_reactivate_query]
+
+        response = client.post(
+            f"/patients/{patient_id}/reactivate",
+            headers={"Authorization": "Bearer test-token"},
+        )
+
+        assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
+        assert response.json()["message"] == "Patient reactivated successfully"
+
+        # Verify reactivate used update with active=True
+        update_calls = [m for m in mock_reactivate_query._method_calls if m[0] == "update"]
+        assert len(update_calls) == 1
+        assert update_calls[0][1] == {"active": True}, f"Expected active=True, got: {update_calls[0][1]}"
