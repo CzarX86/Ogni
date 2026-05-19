@@ -1,6 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { auth } from '../services/firebase'
-import { onAuthStateChanged } from 'firebase/auth'
+import { supabase } from '@/services/supabase'
 import { api } from '../services/api'
 import { APP_STORAGE_KEYS, clearClientPersistence, getSessionValue, setSessionValue } from '@/services/clientStorage'
 import { useUIPreferences } from '@/composables/useUIPreferences'
@@ -474,14 +473,10 @@ router.beforeEach(async (to, _from, next) => {
   // Check if we already have a user (e.g. dev login)
   let currentUser = authUser.value
 
-  // If no local user, wait for firebase
+  // If no local user, check Supabase session
   if (!currentUser) {
-    currentUser = await new Promise((resolve) => {
-      const unsubscribe = onAuthStateChanged(auth, (u) => {
-        unsubscribe()
-        resolve(u)
-      })
-    })
+    const { data: { session } } = await supabase.auth.getSession()
+    currentUser = session?.user ?? null
   }
 
   if (to.meta.public) {
@@ -489,16 +484,15 @@ router.beforeEach(async (to, _from, next) => {
   }
 
   const isVerifiedUser = !!currentUser && (
-    !!(currentUser as any)?.isDev ||
     !currentUser.email ||
-    currentUser.emailVerified
+    currentUser.email_confirmed_at
   )
 
   if (requiresAuth && !currentUser) {
     next('/login')
   } else if (requiresAuth && currentUser && !isVerifiedUser) {
     try {
-      await auth.signOut()
+      await supabase.auth.signOut()
     } catch {
       // Ignore signOut failures here; route protection still applies.
     }

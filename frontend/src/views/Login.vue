@@ -1,22 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { auth } from '../services/firebase'
-import {
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  GoogleAuthProvider,
-  signInWithPopup,
-  signInWithRedirect,
-  getRedirectResult,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signOut,
-  signInWithCustomToken,
-} from 'firebase/auth'
+import { supabase } from '../services/supabase'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Mail, Lock, User, Sparkles, ChevronRight } from 'lucide-vue-next'
+import { Mail, Lock, User, ChevronRight } from 'lucide-vue-next'
 import { useMagneticTooltip } from '../composables/useMagneticTooltip'
 import { useAuth } from '../composables/useAuth'
 import { api } from '../services/api'
@@ -25,16 +13,8 @@ import { APP_STORAGE_KEYS, setSessionValue } from '@/services/clientStorage'
 const router = useRouter()
 const route = useRoute()
 const { show: showTooltip, hide: hideTooltip } = useMagneticTooltip()
-const { devLogin } = useAuth()
+const { signUp, signIn, resetPassword } = useAuth()
 const WHATSAPP_PHONE_PREFILL_TTL_MS = 1000 * 60 * 60 * 24
-
-const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
-const allowDevLogin = import.meta.env.VITE_ALLOW_DEV_LOGIN !== 'false'
-
-const handleDevLogin = () => {
-  devLogin()
-  router.push('/dashboard')
-}
 
 const email = ref('')
 const phone = ref('')
@@ -98,17 +78,21 @@ const isSubmitDisabled = computed(() => {
   return false
 })
 
-const authErrorMessage = (error: any, context: 'signup' | 'login' | 'verification' | 'reset') => {
-  const code = error?.code as string | undefined
-  if (code === 'auth/invalid-email') return 'Formato de e-mail inválido.'
-  if (code === 'auth/email-already-in-use') return 'Esse e-mail já está em uso.'
-  if (code === 'auth/weak-password') return 'A senha está fraca. Atenda todos os critérios.'
-  if (code === 'auth/too-many-requests') return 'Muitas tentativas. Aguarde alguns minutos e tente novamente.'
-  if (code === 'auth/user-not-found' || code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+const authErrorMessage = (error: any, context: 'signup' | 'login' | 'reset') => {
+  const message = error?.message || ''
+  if (message.includes('already registered') || message.includes('already exists')) {
+    return 'Esse e-mail já está em uso.'
+  }
+  if (message.includes('Invalid login') || message.includes('Invalid email')) {
     return 'E-mail ou senha incorretos.'
   }
+  if (message.includes('Email not confirmed')) {
+    return 'E-mail ainda não confirmado. Verifique sua caixa de entrada.'
+  }
+  if (message.includes('rate limit') || message.includes('too many')) {
+    return 'Muitas tentativas. Aguarde alguns minutos e tente novamente.'
+  }
   if (context === 'signup') return 'Erro ao criar conta. Verifique os dados e tente novamente.'
-  if (context === 'verification') return 'Não foi possível enviar o e-mail de verificação agora.'
   if (context === 'reset') return 'Não foi possível enviar o e-mail de redefinição.'
   return 'Falha no login. Tente novamente.'
 }
@@ -129,41 +113,7 @@ const resetWhatsappFlow = () => {
   pendingWhatsappPhoneDigits.value = ''
 }
 
-const isMobileUserAgent = () => {
-  const ua = navigator.userAgent || navigator.vendor || ''
-  return /Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i.test(ua)
-}
-
 const currentWhatsappPurpose = () => (isSignup.value ? 'signup' : 'login') as 'login' | 'signup'
-
-const handleGoogleLogin = async () => {
-  const provider = new GoogleAuthProvider()
-  try {
-    isLoading.value = true
-    clearFeedback()
-    if (isMobileUserAgent()) {
-      await signInWithRedirect(auth, provider)
-      return
-    }
-
-    await signInWithPopup(auth, provider)
-    router.push('/dashboard')
-  } catch (error: any) {
-    if (error?.code === 'auth/popup-blocked') {
-      errorMessage.value = 'O pop-up foi bloqueado neste dispositivo. Tentando redirecionamento...'
-      try {
-        await signInWithRedirect(auth, provider)
-        return
-      } catch (redirectError: any) {
-        errorMessage.value = authErrorMessage(redirectError, 'login')
-      }
-      return
-    }
-    errorMessage.value = authErrorMessage(error, 'login')
-  } finally {
-    isLoading.value = false
-  }
-}
 
 const handleForgotPassword = async () => {
   if (!isEmailFormatValid.value) {
@@ -174,7 +124,8 @@ const handleForgotPassword = async () => {
   try {
     isLoading.value = true
     errorMessage.value = ''
-    await sendPasswordResetEmail(auth, normalizedEmail.value)
+    const { error } = await resetPassword(normalizedEmail.value)
+    if (error) throw error
     infoMessage.value = `Enviamos um link de redefinição para ${normalizedEmail.value}.`
   } catch (error: any) {
     errorMessage.value = authErrorMessage(error, 'reset')
@@ -184,50 +135,18 @@ const handleForgotPassword = async () => {
 }
 
 const handleResendVerificationEmail = async () => {
-  if (!isEmailFormatValid.value || !password.value) {
-    errorMessage.value = 'Informe e-mail e senha para reenviar a verificação.'
+  if (!isEmailFormatValid.value) {
+    errorMessage.value = 'Informe um e-mail válido para reenviar a verificação.'
     return
   }
 
   try {
     isLoading.value = true
     clearFeedback()
-    const credential = await signInWithEmailAndPassword(auth, normalizedEmail.value, password.value)
-    await sendEmailVerification(credential.user, {
-      url: `${window.location.origin}/login`,
-      handleCodeInApp: false,
-    })
+    const { error } = await supabase.auth.resend({ type: 'signup', email: normalizedEmail.value })
+    if (error) throw error
     verificationSentTo.value = normalizedEmail.value
     infoMessage.value = `Reenviamos o link de verificação para ${verificationSentTo.value}.`
-    await signOut(auth)
-  } catch (error: any) {
-    errorMessage.value = authErrorMessage(error, 'verification')
-  } finally {
-    isLoading.value = false
-  }
-}
-
-const handleCheckVerificationStatus = async () => {
-  if (!isEmailFormatValid.value || !password.value) {
-    errorMessage.value = 'Informe e-mail e senha para validar o acesso.'
-    return
-  }
-
-  try {
-    isLoading.value = true
-    errorMessage.value = ''
-    const credential = await signInWithEmailAndPassword(auth, normalizedEmail.value, password.value)
-    await credential.user.reload()
-
-    if (!credential.user.emailVerified) {
-      await signOut(auth)
-      errorMessage.value = 'Seu e-mail ainda não foi confirmado. Abra o link recebido e tente novamente.'
-      return
-    }
-
-    requiresEmailVerification.value = false
-    infoMessage.value = ''
-    router.push('/dashboard')
   } catch (error: any) {
     errorMessage.value = authErrorMessage(error, 'login')
   } finally {
@@ -297,7 +216,6 @@ const verifyWhatsappCode = async () => {
     if (verifiedPhone) {
       setSessionValue(APP_STORAGE_KEYS.whatsappPhonePrefill, verifiedPhone, WHATSAPP_PHONE_PREFILL_TTL_MS)
     }
-    await signInWithCustomToken(auth, res.custom_token)
     resetWhatsappFlow()
     router.push('/dashboard')
   } catch (error: any) {
@@ -337,12 +255,8 @@ const handleAuth = async () => {
     clearFeedback()
 
     if (isSignup.value) {
-      const credential = await createUserWithEmailAndPassword(auth, normalizedEmail.value, password.value)
-      await sendEmailVerification(credential.user, {
-        url: `${window.location.origin}/login`,
-        handleCodeInApp: false,
-      })
-      await signOut(auth)
+      const { error } = await signUp(normalizedEmail.value, password.value)
+      if (error) throw error
       verificationSentTo.value = normalizedEmail.value
       requiresEmailVerification.value = true
       infoMessage.value = `Conta criada. Enviamos um link de validação para ${verificationSentTo.value}.`
@@ -350,14 +264,8 @@ const handleAuth = async () => {
       password.value = ''
       return
     } else {
-      const credential = await signInWithEmailAndPassword(auth, normalizedEmail.value, password.value)
-      if (!credential.user.emailVerified) {
-        requiresEmailVerification.value = true
-        verificationSentTo.value = normalizedEmail.value
-        infoMessage.value = 'Seu e-mail ainda não foi verificado. Valide para concluir o login.'
-        await signOut(auth)
-        return
-      }
+      const { error } = await signIn(normalizedEmail.value, password.value)
+      if (error) throw error
     }
 
     router.push('/dashboard')
@@ -394,17 +302,6 @@ onMounted(() => {
     requiresEmailVerification.value = true
     infoMessage.value = 'Para continuar, valide seu e-mail e depois faça login.'
   }
-
-  void (async () => {
-    try {
-      const result = await getRedirectResult(auth)
-      if (result?.user) {
-        router.push('/dashboard')
-      }
-    } catch (error: any) {
-      errorMessage.value = authErrorMessage(error, 'login')
-    }
-  })()
 })
 </script>
 
@@ -489,30 +386,6 @@ onMounted(() => {
           ></div>
           <button @click="isSignup = false" :class="!isSignup ? 'text-slate-900' : 'text-slate-400'" class="flex-1 text-sm font-bold transition-all duration-300 z-10"> Login </button>
           <button @click="isSignup = true" :class="isSignup ? 'text-slate-900' : 'text-slate-400'" class="flex-1 text-sm font-bold transition-all duration-300 z-10"> Cadastro </button>
-        </div>
-
-        <!-- Social Login -->
-        <div v-if="!isWhatsappMode" class="grid grid-cols-1 gap-4">
-          <Button 
-            variant="outline" 
-            class="h-12 rounded-xl border-slate-200 font-bold gap-3 hover:bg-slate-50 hover:border-slate-300 transition-all hover:scale-[1.02] active:scale-[0.98]"
-            @click="handleGoogleLogin"
-            :disabled="isLoading"
-          >
-            <img src="https://www.google.com/favicon.ico" class="w-4 h-4" alt="Google" />
-            Continuar com Google
-          </Button>
-
-          <!-- Dev Bypass -->
-          <Button 
-            v-if="isLocalhost && allowDevLogin"
-            variant="ghost" 
-            class="h-12 rounded-xl font-bold gap-3 text-amber-600 bg-amber-50 hover:bg-amber-100 transition-all"
-            @click="handleDevLogin"
-          >
-             <Sparkles class="w-4 h-4" />
-             Entrar como Dev (Local)
-          </Button>
         </div>
 
         <div class="p-1 bg-slate-100 rounded-2xl flex relative h-12 shadow-inner border border-slate-200/50">
@@ -688,15 +561,6 @@ onMounted(() => {
               @click="handleResendVerificationEmail"
             >
               Reenviar verificação por e-mail
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              class="w-full h-11 rounded-xl font-bold"
-              :disabled="isLoading"
-              @click="handleCheckVerificationStatus"
-            >
-              Já validei meu e-mail
             </Button>
           </div>
 

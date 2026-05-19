@@ -2,7 +2,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../services/api'
-import { auth } from '../services/firebase'
+import { user as authUser } from '../composables/useAuth'
 import MarkdownIt from 'markdown-it'
 
 import { Card } from '@/components/ui/card'
@@ -132,7 +132,7 @@ const handleBioGenerated = (bio: string) => {
 
 const applyPhonePrefillIfNeeded = () => {
   if (profile.value.phone?.trim()) return
-  const fromAuth = normalizePhoneToE164(auth.currentUser?.phoneNumber || '')
+  const fromAuth = normalizePhoneToE164(authUser.value?.phone || '')
   const fromStorage = normalizePhoneToE164(
     getSessionValue(APP_STORAGE_KEYS.whatsappPhonePrefill) ||
     migrateLocalToSession(APP_STORAGE_KEYS.whatsappPhonePrefill) ||

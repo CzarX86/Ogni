@@ -1,5 +1,4 @@
-import { getAuth, onAuthStateChanged } from "firebase/auth";
-import { APP_STORAGE_KEYS, getSessionValue, migrateLocalToSession } from "./clientStorage";
+import { supabase } from './supabase'
 
 const trimTrailingSlash = (value: string) => value.replace(/\/+$/, "");
 const rawConfiguredApiUrl = String(import.meta.env.VITE_API_URL || "").trim();
@@ -22,73 +21,17 @@ const buildApiUrl = (endpoint: string) => {
     return BASE_URL ? `${BASE_URL}${normalizedEndpoint}` : normalizedEndpoint;
 };
 
-let authInitPromise: Promise<void> | null = null;
-
-async function waitForAuthInitialization(timeoutMs = 2500): Promise<void> {
-    const auth = getAuth();
-    if (auth.currentUser) return;
-
-    if (import.meta.env.DEV) {
-        const stored = getSessionValue(APP_STORAGE_KEYS.devUser) || migrateLocalToSession(APP_STORAGE_KEYS.devUser);
-        if (stored) return;
-    }
-
-    if (!authInitPromise) {
-        authInitPromise = new Promise((resolve) => {
-            let settled = false;
-            const finish = () => {
-                if (settled) return;
-                settled = true;
-                resolve();
-            };
-
-            const timer = window.setTimeout(() => {
-                unsubscribe();
-                finish();
-            }, timeoutMs);
-
-            const unsubscribe = onAuthStateChanged(auth, () => {
-                window.clearTimeout(timer);
-                unsubscribe();
-                finish();
-            });
-        });
-    }
-
-    await authInitPromise;
-}
-
 async function getHeaders() {
-    const auth = getAuth();
-    await waitForAuthInitialization();
-
-    let token: string | null = null;
-    
-    const user = auth.currentUser;
-    if (user) {
-        token = await user.getIdToken();
-    } else if (import.meta.env.DEV) {
-        // Fallback for mock auth in dev mode
-        const stored = getSessionValue(APP_STORAGE_KEYS.devUser) || migrateLocalToSession(APP_STORAGE_KEYS.devUser);
-        if (stored) {
-            try {
-                const devUser = JSON.parse(stored);
-                if (devUser.isDev) token = 'local-dev-token';
-            } catch (e) {
-                console.error('Failed to parse dev user from session storage', e);
-            }
-        }
-    }
-
     const headers: Record<string, string> = {
         "Content-Type": "application/json",
-    };
-
-    if (token) {
-        headers["Authorization"] = `Bearer ${token}`;
     }
 
-    return headers;
+    const { data: { session } } = await supabase.auth.getSession()
+    if (session?.access_token) {
+        headers["Authorization"] = `Bearer ${session.access_token}`
+    }
+
+    return headers
 }
 
 async function throwApiError(response: Response): Promise<never> {
