@@ -38,7 +38,7 @@ autenticação e dados base (psychologists + patients).
 **Dependências:** Fase 2
 
 ## Fase 4: Migração de Funcionalidades Existentes
-**Objetivo:** Migrar gradativamente o restante das funcionalidades do Firestore para PostgreSQL.
+**Objetivo:** Migrar o restante das funcionalidades clínicas e financeiras diretamente para o PostgreSQL (Supabase), completando a transição definitiva.
 **Entregas:**
 - Notas de evolução
 - Supervisão clínica

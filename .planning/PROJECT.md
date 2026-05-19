@@ -75,12 +75,12 @@ Alerta de qualidade do codebase existente:
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| Strangler Fig migration | Migrar Firebase → Supabase uma funcionalidade por vez, sem big bang | — Pending |
-| Multi-tenant schema from day 1 | `psychologist_id` FK + RLS mesmo com 1 psicóloga, evita retrabalho | — Pending |
-| Supabase local first | CLI + Docker para dev; cloud só após MVP funcional | — Pending |
-| Zero data migration | Sistema não está em prod, sem usuários/dados pra migrar | — Pending |
-| ASAAS como gateway | Boleto, cartão e Pix; adequado para mercado brasileiro | — Pending |
-| Frontend mantido (Vue/Vite) | Sem reescrita de frontend, apenas adaptação de SDKs | — Pending |
+| Direct migration (One-shot) | Sistema não está em produção; migração direta evita complexidade de DataAdapters e Dual Auth | — Approved |
+| Multi-tenant schema from day 1 | `psychologist_id` FK + RLS mesmo com 1 psicóloga, evita retrabalho | — Approved |
+| Supabase local first | CLI + Docker para dev; cloud só após MVP funcional | — Approved |
+| Zero production data migration | Sistema não está em prod, sem usuários/dados reais para migrar | — Approved |
+| ASAAS como gateway | Boleto, cartão e Pix; adequado para mercado brasileiro | — Approved |
+| Frontend mantido (Vue/Vite) | Sem reescrita de frontend, apenas adaptação de SDKs | — Approved |
 
 ## Evolution
 
