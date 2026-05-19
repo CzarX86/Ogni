@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Query
 from app.services.firebase import firebase_service
 from app.services.auth import get_psychologist_id
 from app.services.supabase import get_supabase_client
@@ -7,7 +7,7 @@ from app.services.evolution_ai import get_evolution_ai_service
 from app.services.model_router import resolve_model_for_task
 from app.services.avatar_resolver import build_patient_avatar_fields
 from app.services.ai_execution import AIExecutionDeadlineError, AIExecutionAttemptsExhaustedError
-from typing import List, Dict
+from typing import List, Dict, Optional
 from datetime import datetime, timezone
 import hashlib
 import difflib
@@ -94,12 +94,35 @@ async def create_patient(patient_in: PatientCreate, psychologist_id: str = Depen
 
 @router.get("", response_model=List[Patient])
 @router.get("/", response_model=List[Patient])
-async def list_patients(psychologist_id: str = Depends(get_psychologist_id)):
+async def list_patients(
+    psychologist_id: str = Depends(get_psychologist_id),
+    search: Optional[str] = Query(None),
+    active: Optional[bool] = Query(True),
+    sort_by: str = Query("name"),
+    sort_order: str = Query("asc"),
+    limit: int = Query(50, le=200),
+    offset: int = Query(0, ge=0),
+):
     """
-    Lists all patients for the authenticated psychologist.
+    Lists patients for the authenticated psychologist with optional search/filter/pagination.
     """
     supabase = get_supabase_client()
-    result = supabase.table("patients").select("*").eq("psychologist_id", psychologist_id).order("name").execute()
+    query = supabase.table("patients").select("*").eq("psychologist_id", psychologist_id)
+
+    if active is not None:
+        query = query.eq("active", active)
+
+    if search:
+        search_term = f"%{search}%"
+        query = query.or_(
+            f"name.ilike.{search_term},phone.ilike.{search_term},email.ilike.{search_term},cpf.ilike.{search_term}"
+        )
+
+    order_direction = "desc" if sort_order.lower() == "desc" else "asc"
+    query = query.order(sort_by, desc=(order_direction == "desc"))
+    query = query.range(offset, offset + limit - 1)
+
+    result = query.execute()
     return [Patient(**item) for item in result.data]
 
 @router.get("/{patient_id}", response_model=Patient)
@@ -163,6 +186,21 @@ async def delete_patient(patient_id: str, psychologist_id: str = Depends(get_psy
     if not result.data:
         raise HTTPException(status_code=404, detail="Patient not found")
     return {"message": "Patient deactivated successfully"}
+
+
+@router.post("/{patient_id}/reactivate")
+async def reactivate_patient(patient_id: str, psychologist_id: str = Depends(get_psychologist_id)):
+    """
+    Reactivates a previously deactivated (archived) patient.
+    """
+    _get_owned_patient(patient_id, psychologist_id)
+
+    supabase = get_supabase_client()
+    result = supabase.table("patients").update({"active": True}).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
+    if not result.data:
+        raise HTTPException(status_code=404, detail="Patient not found")
+    return {"message": "Patient reactivated successfully"}
+
 
 # TODO Phase 4: Migrate evolution_notes, trackers, AI endpoints from firebase_service to supabase-py
 @router.get("/{patient_id}/evolution-notes", response_model=List[EvolutionNote])
