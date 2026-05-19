@@ -15,6 +15,14 @@ autenticação e dados base (psychologists + patients).
 **Status:** Pending
 **Dependências:** Nenhuma
 **Nota:** O inventário está incluso nesta fase como pré-requisito interno. Não é fase separada.
+**Plans:** 5 plans
+
+Plans:
+- [ ] 01-01-PLAN.md — Infraestrutura Supabase local + Inventário Firestore + Migration inicial
+- [ ] 01-02-PLAN.md — Schema PostgreSQL + RLS (todas tabelas de negócio) + Schema Push [BLOCKING]
+- [ ] 01-03-PLAN.md — Backend: Migração Auth (Firebase -> Supabase) + SupabaseClient singleton
+- [ ] 01-04-PLAN.md — Frontend: Substituição Firebase Auth -> Supabase Auth
+- [ ] 01-05-PLAN.md — Patient CRUD: Migração Firebase -> PostgreSQL via supabase-py
 
 ## Fase 2: MVP Core — Agenda, Presença e Cobrança
 **Objetivo:** Psicóloga consegue cadastrar pacientes, gerenciar agenda, registrar presença e cobrar.

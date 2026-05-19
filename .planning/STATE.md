@@ -2,8 +2,8 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: Ready to execute
-last_updated: "2026-05-19T19:39:58.469Z"
+status: Executing Phase 1
+last_updated: "2026-05-19T19:44:04.211Z"
 progress:
   total_phases: 1
   completed_phases: 0
@@ -18,7 +18,7 @@ progress:
 
 **Core value:** Uma psicóloga consegue gerenciar sua agenda, registrar presença de pacientes e cobrar corretamente (pacotes mensais ou consultas avulsas) com o mínimo de trabalho manual.
 
-**Current focus:** Fase 1 — Fundação Supabase + Auth + Inventário
+**Current focus:** Phase 1 — Fundação Supabase + Auth + Inventário
 
 ## Phase Status
 
