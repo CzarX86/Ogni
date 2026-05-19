@@ -49,7 +49,7 @@
   "project_code": null,
   "phase_naming": "sequential",
   "agent_skills": {},
-  "claude_md_path": "./copilot-instructions.md",
+  "claude_md_path": "./CLAUDE.md",
   "resolve_model_ids": "omit",
   "branching_strategy": "milestone",
   "quick_branch_template": null,
