@@ -1,26 +1,39 @@
 # Roadmap — PsicoSecretary
 
-## Fase 1: Fundação Supabase + Auth
-**Objetivo:** Setup inicial do Supabase, migração de autenticação e modelo de dados base.
+## Fase 1: Fundação Supabase + Auth + Inventário
+**Objetivo:** Setup do Supabase local, inventário de collections Firestore, modelagem PostgreSQL,
+autenticação e dados base (psychologists + patients).
+**Entregas:**
+- Supabase CLI + Docker rodando localmente
+- Inventário completo das collections Firestore com triagem de dead code
+- Modelagem PostgreSQL de todas as collections (inclusive as que serão migradas depois)
+- Schema com `psychologist_id` em todas as tabelas e RLS configurada
+- Supabase Auth substituindo Firebase Auth (email/password)
+- Endpoints de auth migrados (login, registro, reset de senha)
+- Tabelas `psychologists` e `patients` criadas
+- Mock auth para desenvolvimento local
 **Status:** Pending
 **Dependências:** Nenhuma
+**Nota:** O inventário está incluso nesta fase como pré-requisito interno. Não é fase separada.
 
-## Fase 2: MVP Core — Agenda, Pacientes e Presença
-**Objetivo:** Psicóloga consegue cadastrar pacientes, gerenciar agenda e registrar presença.
+## Fase 2: MVP Core — Agenda, Presença e Cobrança
+**Objetivo:** Psicóloga consegue cadastrar pacientes, gerenciar agenda, registrar presença e cobrar.
 **Entregas:**
 - CRUD de pacientes (1:n com psicóloga)
-- Gerenciamento de agenda (visualização, agendamento, cancelamento)
+- Gerenciamento de agenda (visualização, slots, agendamento, cancelamento)
 - Registro de presença em consultas
-- Cálculo de valor a cobrar (pacotes mensais + avulsas)
+- Cálculo de valor a cobrar (pacotes mensais + consultas avulsas)
+- Integração com gateway de pagamento ASAAS (boleto, cartão, Pix)
 **Status:** Pending
 **Dependências:** Fase 1
 
 ## Fase 3: Mensageria WhatsApp
-**Objetivo:** Disparos automáticos de confirmação, lembretes e comunicação.
+**Objetivo:** Disparos automáticos de confirmação, lembretes e comunicação via WhatsApp (Evolution API).
 **Entregas:**
 - Confirmação automática de consulta via WhatsApp
 - Lembretes de consulta
 - Comunicação psicóloga-paciente
+- Templates de mensagem aprovados
 **Status:** Pending
 **Dependências:** Fase 2
 
@@ -29,8 +42,8 @@
 **Entregas:**
 - Notas de evolução
 - Supervisão clínica
-- Financeiro completo
-- AI agents e assistente
+- Financeiro completo (registros, despesas recorrentes, saldos)
+- AI agents e assistente (conforme necessidade)
 **Status:** Pending
 **Dependências:** Fase 1
 
@@ -40,6 +53,8 @@
 - Onboarding multi-tenant
 - Convites
 - Faturamento por tenant
-- Métricas e admin
+- Métricas e admin por tenant
 **Status:** Future
 **Dependências:** Fase 4
+**Nota:** Schema já inclui `psychologist_id` desde a Fase 1. O trabalho aqui é
+interface de onboarding, gestão de múltiplos tenants e faturamento da plataforma.

@@ -9,41 +9,55 @@ priority: high
 ## Objetivo
 Mapear todas as collections do Firestore e modelar as tabelas equivalentes no PostgreSQL (Supabase).
 
-## Collections Firestore Existentes (para mapear)
+## Passo 0: Triagem de Dead Code
+Antes de mapear, classificar cada collection:
 
-Core:
-- psychologists
-- patients
-- appointments
-- invitations
+| Categoria | Critério | Ação |
+|-----------|----------|------|
+| **Migrar Agora** | Necessária para Fase 1-2 (MVP) | Mapear e criar migration |
+| **Migrar Depois** | Usada em features pós-MVP | Mapear schema, migration futura |
+| **Dead Code** | Não referenciada no código, legado, ou substituída | Não migrar |
 
-Clínicas:
-- evolution_notes
-- patient_followups
-- supervision
+Critério para identificar dead code: grepar no backend e frontend por referências à collection.
+Se não houver nenhuma referência em código ativo → dead code.
 
-Financeiras:
-- financial_records
-- recurring_expenses
-- patient_balances
+## Collections Firestore Existentes
 
-AI/Tenant:
-- ai_usage_logs
-- ai_status
-- tenant_preferences
-- tenant_configs
-- ai_sessions
-- ai_pre_reports
-- ai_followup_batches
-- ai_daily_pre_report_runs
-- clinic_notifications
-- ai_safety_events
+### Core (provavelmente Migrar Agora)
+- [ ] psychologists
+- [ ] patients
+- [ ] appointments
+
+### Provavelmente Migrar Depois
+- [ ] invitations — multi-tenant, Fase 5
+- [ ] evolution_notes — Fase 4
+- [ ] patient_followups — Fase 4
+- [ ] supervision — Fase 4
+
+### Financeiras
+- [ ] financial_records — Fase 4 (ou parcial na Fase 2)
+- [ ] recurring_expenses — Fase 4
+- [ ] patient_balances — Fase 2 (cobrança depende)
+
+### AI/Tenant — Verificar dead code
+- [ ] ai_usage_logs — verificar se é usado
+- [ ] ai_status — verificar se é usado
+- [ ] tenant_preferences — verificar se é usado
+- [ ] tenant_configs — verificar se é usado
+- [ ] ai_sessions — verificar se é usado
+- [ ] ai_pre_reports — verificar se é usado
+- [ ] ai_followup_batches — verificar se é usado
+- [ ] ai_daily_pre_report_runs — verificar se é usado
+- [ ] clinic_notifications — verificar se é usado
+- [ ] ai_safety_events — verificar se é usado
 
 ## Tarefas
-- [ ] Mapear schema de cada collection Firestore (campos, tipos, índices)
-- [ ] Desenhar modelagem PostgreSQL com chaves estrangeiras, índices, constraints
-- [ ] Decidir quais collections migrar agora (core) e quais depois
-- [ ] Criar migration SQL inicial para Supabase
+- [ ] Fazer triagem: grep em backend/app e frontend/src pra cada collection
+- [ ] Classificar cada collection como Migrar Agora / Migrar Depois / Dead Code
+- [ ] Para collections "Migrar Agora": mapear campos, tipos, índices, constraints
+- [ ] Desenhar schema PostgreSQL com chaves estrangeiras, índices, RLS policies
+- [ ] Incluir `psychologist_id` FK em todas as tabelas (multi-tenant desde dia 1)
+- [ ] Criar primeira migration SQL para Supabase
 
 ## Referências
 - `.planning/notes/supabase-migration-strategy.md`
