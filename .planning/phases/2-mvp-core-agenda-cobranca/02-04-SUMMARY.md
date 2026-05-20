@@ -126,3 +126,12 @@ None - all FullCalendar packages are already in package.json dependencies.
 *Phase: 2-mvp-core-agenda-cobranca*
 *Plan: 04 (Agenda Calendar Frontend)*
 *Completed: 2026-05-20*
+
+## Self-Check: PASSED
+
+- `frontend/src/composables/useAppointments.ts` - FOUND
+- `frontend/src/components/agenda/AgendaCalendar.vue` - FOUND
+- `frontend/src/components/agenda/AppointmentForm.vue` - FOUND
+- `frontend/src/views/Agenda.vue` - FOUND
+- `.planning/phases/2-mvp-core-agenda-cobranca/02-04-SUMMARY.md` - FOUND
+- Commits: ff41087f, cf33b89d, 44002a63, b013ec64 - All FOUND
