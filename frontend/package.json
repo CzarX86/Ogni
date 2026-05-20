@@ -9,11 +9,16 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fullcalendar/core": "^6.1.20",
+    "@fullcalendar/daygrid": "^6.1.20",
+    "@fullcalendar/interaction": "^6.1.20",
+    "@fullcalendar/timegrid": "^6.1.20",
+    "@fullcalendar/vue3": "^6.1.20",
     "@internationalized/date": "^3.10.1",
+    "@supabase/supabase-js": "^2.106.0",
     "@vueuse/core": "^14.1.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "@supabase/supabase-js": "^2.106.0",
     "lucide-vue-next": "^0.563.0",
     "markdown-it": "^14.1.0",
     "reka-ui": "^2.8.0",
