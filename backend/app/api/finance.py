@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException, Depends, Security, Query
 from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from app.services.auth import (
     get_psychologist_id,
     get_current_user,
@@ -945,12 +946,24 @@ async def get_dashboard(psychologist_id: str = Depends(get_psychologist_id)):
             "trend": []
         }
 
-@router.get("/records", response_model=List[FinancialRecord])
-async def list_records(patient_id: Optional[str] = None, psychologist_id: str = Depends(get_psychologist_id)):
-    filters = [("psychologist_id", "==", psychologist_id)]
+@router.get("/records")
+async def list_records(
+    psychologist_id: str = Depends(get_psychologist_id),
+    patient_id: Optional[str] = Query(None),
+    limit: int = Query(50, le=200),
+    offset: int = Query(0, ge=0),
+):
+    supabase = get_supabase_client()
+    query = (
+        supabase.table("financial_records")
+        .select("*")
+        .eq("psychologist_id", psychologist_id)
+    )
     if patient_id:
-        filters.append(("patient_id", "==", patient_id))
-    return firebase_service.list("financial_records", FinancialRecord, filters=filters)
+        query = query.eq("patient_id", patient_id)
+    query = query.order("due_date", desc=True).range(offset, offset + limit - 1)
+    result = query.execute()
+    return result.data
 
 @router.post("/records", response_model=str)
 async def create_record(record_in: FinancialRecordCreate, psychologist_id: str = Depends(get_psychologist_id)):
