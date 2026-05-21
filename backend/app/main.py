@@ -15,6 +15,7 @@ load_dotenv()
 from app.api.usage import router as usage_router
 from app.api.patients import router as patient_router
 from app.api.appointments import router as appointment_router
+from app.api.attendance import router as attendance_router
 from app.api.psychologists import router as psychologist_router
 from app.api.finance import router as finance_router
 from app.api.chat import router as chat_router
@@ -104,6 +105,7 @@ app.add_middleware(
 app.include_router(usage_router)
 app.include_router(patient_router)
 app.include_router(appointment_router)
+app.include_router(attendance_router)
 app.include_router(chat_router)
 app.include_router(whatsapp_router)
 app.include_router(psychologist_router)
