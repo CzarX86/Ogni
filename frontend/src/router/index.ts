@@ -38,6 +38,7 @@ const AdminDesignSystem = () => import('../views/AdminDesignSystem.vue')
 const OrbTest = () => import('../views/OrbTest.vue')
 const NeumorphicBento = () => import('../views/NeumorphicBento.vue')
 const AccountantAffiliateLanding = () => import('../views/AccountantAffiliateLanding.vue')
+const Agenda = () => import('../views/Agenda.vue')
 const SupervisionHub = () => import('../views/SupervisionHub.vue')
 
 
@@ -240,6 +241,13 @@ const routes = [
     alias: ['/ajustes', '/configuracoes'],
     name: 'Settings',
     component: Settings,
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/agenda',
+    alias: ['/agenda', '/calendario'],
+    name: 'Agenda',
+    component: Agenda,
     meta: { requiresAuth: true }
   },
   {
