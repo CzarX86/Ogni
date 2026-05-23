@@ -21,6 +21,8 @@ from app.api.finance import router as finance_router
 from app.api.chat import router as chat_router
 from app.api.whatsapp import router as whatsapp_router
 from app.api.invitations import router as invitations_router
+from app.api.billing import router as billing_router
+from app.api.asaas_webhooks import router as asaas_webhooks_router
 from app.api.feedback import router as feedback_router
 from app.api.ai import router as ai_router
 from app.api.clinical_ai import router as clinical_ai_router
@@ -110,6 +112,8 @@ app.include_router(chat_router)
 app.include_router(whatsapp_router)
 app.include_router(psychologist_router)
 app.include_router(finance_router)
+app.include_router(billing_router)
+app.include_router(asaas_webhooks_router)
 app.include_router(invitations_router)
 app.include_router(ai_router)
 app.include_router(clinical_ai_router)
