@@ -31,16 +31,16 @@ Plans:
 - Registro de presença em consultas
 - Cálculo de valor a cobrar (pacotes mensais + consultas avulsas)
 - Integração com gateway de pagamento ASAAS (boleto, cartão, Pix)
-**Status:** Planning
+**Status:** Complete
 **Dependências:** Fase 1
 **Plans:** 5 plans
 
 Plans:
-- [ ] 02-01-PLAN.md — Schema Evolution (migration 00010: start_time/end_time, EXCLUDE constraint, financial_records additions) + Dependency Installation (tenacity, @fullcalendar/*) [BLOCKING]
-- [ ] 02-02-PLAN.md — Backend: Appointments API (CRUD, status workflow, scheduling) + Attendance (status transition -> billing trigger) + Billing Calculation Engine [BLOCKING]
-- [ ] 02-03-PLAN.md — Backend: ASAAS Integration (AsaasClient, charge creation, webhook receiver, PGMQ worker)
-- [ ] 02-04-PLAN.md — Frontend: Agenda Calendar (FullCalendar, AppointmentForm, Agenda view, BR locale)
-- [ ] 02-05-PLAN.md — Frontend: Billing Flow (BillingSummary confirmation modal, PaymentHistory, ASAAS charge confirmation)
+- [x] 02-01-PLAN.md — Schema Evolution (migration 00010: start_time/end_time, EXCLUDE constraint, financial_records additions) + Dependency Installation (tenacity, @fullcalendar/*) [BLOCKING]
+- [x] 02-02-PLAN.md — Backend: Appointments API (CRUD, status workflow, scheduling) + Attendance (status transition -> billing trigger) + Billing Calculation Engine [BLOCKING]
+- [x] 02-03-PLAN.md — Backend: ASAAS Integration (AsaasClient, charge creation, webhook receiver, PGMQ worker)
+- [x] 02-04-PLAN.md — Frontend: Agenda Calendar (FullCalendar, AppointmentForm, Agenda view, BR locale)
+- [x] 02-05-PLAN.md — Frontend: Billing Flow (BillingSummary confirmation modal, PaymentHistory, ASAAS charge confirmation)
 
 ## Fase 3: Mensageria WhatsApp
 **Objetivo:** Disparos automáticos de confirmação, lembretes e comunicação via WhatsApp (Evolution API).
