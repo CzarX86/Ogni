@@ -8,6 +8,7 @@ import ptBrLocale from '@fullcalendar/core/locales/pt-br'
 import { useAppointments, type Appointment } from '@/composables/useAppointments'
 import { api } from '@/services/api'
 import AppointmentForm from './AppointmentForm.vue'
+import BillingSummary from '@/components/finance/BillingSummary.vue'
 import { Spinner } from '@/components/ui/spinner'
 
 const { appointments, isLoading, fetchAppointments, createSlot, schedulePatient, updateStatus } = useAppointments()
@@ -22,6 +23,13 @@ const contextMenuY = ref(0)
 const activeEventId = ref<string | null>(null)
 const loading = ref(false)
 const patients = ref<any[]>([])
+
+const showBilling = ref(false)
+const billingChargeAmount = ref(0)
+const billingNote = ref('')
+const billingPatientName = ref('')
+const billingAppointmentDate = ref('')
+const billingFinancialRecordId = ref('')
 
 onMounted(async () => {
   try {
@@ -102,8 +110,18 @@ async function handleStatusChange(newStatus: string) {
 
   try {
     loading.value = true
-    await updateStatus(activeEventId.value, newStatus)
-    // Refresh calendar
+    const result = await updateStatus(activeEventId.value, newStatus)
+
+    if (newStatus === 'realizado' && result?.billing_info) {
+      const event = calendarEvents.value.find(e => e.id === activeEventId.value)
+      billingChargeAmount.value = result.billing_info.charge_amount || 0
+      billingNote.value = result.billing_info.note || ''
+      billingPatientName.value = event?.extendedProps?.patient?.name || event?.title || 'Paciente'
+      billingAppointmentDate.value = event?.start || ''
+      billingFinancialRecordId.value = result.billing_info.financial_record_id || ''
+      showBilling.value = true
+    }
+
     const calendarApi = calendarRef.value?.getApi()
     if (calendarApi) {
       calendarApi.refetchEvents()
@@ -202,6 +220,17 @@ const calendarOptions = computed(() => ({
       :patients="patients"
       @save="handleSave"
       @close="showForm = false"
+    />
+
+    <BillingSummary
+      v-if="showBilling"
+      :patient-name="billingPatientName"
+      :appointment-date="billingAppointmentDate"
+      :charge-amount="billingChargeAmount"
+      :billing-note="billingNote"
+      :financial-record-id="billingFinancialRecordId"
+      appointment-id=""
+      @close="showBilling = false"
     />
 
     <!-- Status context menu (click on existing appointment) -->
