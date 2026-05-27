@@ -107,10 +107,12 @@ async def calculate_charge_for_appointment(
         # else: included_sessions == 0, treat as no package benefit
         # charge_amount remains session_value
 
+    financial_record_id = None
+
     # 5. If charge_amount > 0: create financial_record + update patient_balances
     if charge_amount > 0:
         # Create financial record
-        supabase.table("financial_records").insert({
+        record_result = supabase.table("financial_records").insert({
             "psychologist_id": psychologist_id,
             "patient_id": patient_id,
             "type": "receita",
@@ -120,6 +122,9 @@ async def calculate_charge_for_appointment(
             "description": f"Consulta {today.isoformat()}",
             "appointment_id": appointment_id,
         }).execute()
+
+        if record_result.data:
+            financial_record_id = record_result.data[0]["id"]
 
         # UPSERT patient_balances: check if exists, then insert or update
         balance_result = (
@@ -151,8 +156,11 @@ async def calculate_charge_for_appointment(
     elif charge_amount > 0 and not has_active_package:
         note = "Per-session charge (no active package)"
 
-    return {
+    result = {
         "charge_amount": charge_amount,
         "has_package": has_active_package,
         "note": note,
     }
+    if financial_record_id:
+        result["financial_record_id"] = financial_record_id
+    return result
