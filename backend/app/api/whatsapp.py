@@ -447,3 +447,277 @@ async def update_whatsapp_settings(
     }).eq("id", psychologist_id).execute()
 
     return {"ok": True, **DEFAULT_WHATSAPP_SETTINGS, **current_whatsapp}
+
+
+# ---------------------------------------------------------------------------
+# Webhook handler (Evolution API callback)
+# ---------------------------------------------------------------------------
+
+WEBHOOK_STATUS_MAP = {
+    "READ": "read",
+    "DELIVERY_ACK": "delivered",
+    "SENT": "sent",
+}
+
+
+@router.post("/webhook")
+async def whatsapp_webhook(payload: dict):
+    """Receive webhook callbacks from Evolution API.
+
+    Always returns 200 OK first. Handles:
+    - ``messages.upsert`` — inbound messages from patients
+    - ``messages.update`` — delivery/read status updates
+    """
+    logger.info("WhatsApp webhook received", extra={
+        "event": payload.get("event"),
+        "instance": payload.get("instance"),
+    })
+
+    event = payload.get("event", "")
+    instance = payload.get("instance", "")
+    data = payload.get("data", {})
+
+    if not event or not instance:
+        return {"ok": True}
+
+    try:
+        if event == "messages.upsert":
+            _process_webhook_upsert(data, instance)
+        elif event == "messages.update":
+            _process_webhook_update(data)
+    except Exception as exc:
+        logger.exception("Error processing webhook event=%s: %s", event, exc)
+
+    return {"ok": True}
+
+
+def _process_webhook_upsert(data: dict, instance: str) -> None:
+    """Process an incoming (inbound) message from the webhook."""
+    key = data.get("key", {}) if isinstance(data.get("key"), dict) else {}
+    message = data.get("message", {}) if isinstance(data.get("message"), dict) else {}
+    remote_jid = key.get("remoteJid", "")
+    from_me = key.get("fromMe", False)
+    message_id = key.get("id", "")
+
+    message_text = (
+        message.get("conversation", "")
+        or (message.get("extendedTextMessage") or {}).get("text", "")
+    )
+
+    if from_me or not message_text:
+        return
+
+    phone = remote_jid.split("@")[0] if "@" in remote_jid else remote_jid
+
+    # Extract psychologist_id from instance name (convention: tenant_<uid>)
+    if not instance.startswith("tenant_"):
+        logger.warning("Webhook instance name does not start with tenant_: %s", instance)
+        return
+    psychologist_id = instance[len("tenant_"):]
+
+    supabase = get_supabase_client()
+
+    # Find patient by phone number
+    patient_result = (
+        supabase.table("patients")
+        .select("id, name")
+        .eq("phone", phone)
+        .execute()
+    )
+    patient_id = None
+    if patient_result.data:
+        patient_id = patient_result.data[0]["id"]
+    else:
+        logger.warning("Patient not found for phone=%s on instance=%s", phone, instance)
+
+    # Sanitize body per T-03-05 mitigation
+    sanitized_body = _sanitize_html(message_text)
+
+    # Store inbound message in chat_messages
+    supabase.table("chat_messages").insert({
+        "psychologist_id": psychologist_id,
+        "patient_id": patient_id,
+        "direction": "inbound",
+        "body": sanitized_body,
+        "status": "received",
+        "whatsapp_message_id": message_id,
+        "created_at": "now()",
+    }).execute()
+
+
+def _process_webhook_update(data: dict) -> None:
+    """Process a delivery/read status update from the webhook."""
+    key = data.get("key", {}) if isinstance(data.get("key"), dict) else {}
+    update = data.get("update", {}) if isinstance(data.get("update"), dict) else {}
+    provider_message_id = key.get("id", "")
+    status_raw = update.get("status", "")
+
+    new_status = WEBHOOK_STATUS_MAP.get(status_raw)
+    if not provider_message_id or not new_status:
+        return
+
+    supabase = get_supabase_client()
+
+    # Update whatsapp_outbox
+    supabase.table("whatsapp_outbox").update({
+        "status": new_status,
+    }).eq("provider_message_id", provider_message_id).execute()
+
+    # Also update chat_messages
+    supabase.table("chat_messages").update({
+        "status": new_status,
+    }).eq("whatsapp_message_id", provider_message_id).execute()
+
+
+# ---------------------------------------------------------------------------
+# Chat API
+# ---------------------------------------------------------------------------
+
+
+@router.get("/chat/{patient_id}")
+async def get_chat_history(
+    patient_id: str,
+    limit: int = 50,
+    before: Optional[str] = None,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    """Get chat message history for a patient.
+
+    Query parameters:
+    - ``limit``: Max messages (default 50, max 100)
+    - ``before``: ISO timestamp cursor for cursor-based pagination
+    """
+    supabase = get_supabase_client()
+
+    # Verify patient belongs to this psychologist
+    patient_check = (
+        supabase.table("patients")
+        .select("id")
+        .eq("id", patient_id)
+        .eq("psychologist_id", psychologist_id)
+        .execute()
+    )
+    if not patient_check.data:
+        raise HTTPException(status_code=404, detail="Paciente nao encontrado")
+
+    limit = min(limit, 100)
+    query = (
+        supabase.table("chat_messages")
+        .select("*")
+        .eq("psychologist_id", psychologist_id)
+        .eq("patient_id", patient_id)
+        .order("created_at", desc=True)
+        .limit(limit)
+    )
+    if before:
+        query = query.lt("created_at", before)
+
+    result = query.execute()
+
+    # Return in ascending order (oldest first for UI convenience)
+    messages = list(reversed(result.data)) if result.data else []
+    return messages
+
+
+@router.post("/chat/send")
+async def send_chat_message(
+    body: ChatSendRequest,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    """Send a chat message to a patient via WhatsApp.
+
+    Validates patient existence, phone number, and notification toggle
+    before dispatching via WhatsAppService.
+    """
+    if not body.body.strip():
+        raise HTTPException(status_code=422, detail="Mensagem nao pode estar vazia")
+    if not body.patient_id.strip():
+        raise HTTPException(status_code=422, detail="patient_id invalido")
+
+    supabase = get_supabase_client()
+
+    # Fetch patient with ownership verification
+    patient_result = (
+        supabase.table("patients")
+        .select("id, phone, name, whatsapp_notifications_enabled")
+        .eq("id", body.patient_id)
+        .eq("psychologist_id", psychologist_id)
+        .execute()
+    )
+    if not patient_result.data:
+        raise HTTPException(status_code=404, detail="Paciente nao encontrado")
+
+    patient = patient_result.data[0]
+
+    if not patient.get("whatsapp_notifications_enabled", True):
+        raise HTTPException(
+            status_code=422,
+            detail="Paciente com notificacoes WhatsApp desabilitadas.",
+        )
+
+    phone = patient.get("phone", "")
+    if not phone:
+        raise HTTPException(
+            status_code=422,
+            detail="Paciente sem numero de telefone cadastrado.",
+        )
+
+    # Normalize phone number
+    try:
+        normalized_phone = whatsapp_service.normalize_phone_to_e164_like(phone)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+    instance_name = f"tenant_{psychologist_id}"
+    idempotency_key = f"chat_{body.patient_id}_{uuid4()}"
+
+    # Sanitize body per T-03-05
+    sanitized_body = _sanitize_html(body.body.strip())
+
+    send_result = await whatsapp_service.send_message(
+        instance_name, normalized_phone, sanitized_body,
+    )
+
+    if "error" not in send_result:
+        # Extract provider_message_id from the send result
+        key = send_result.get("key") if isinstance(send_result.get("key"), dict) else None
+        provider_message_id = key.get("id") if key else None
+
+        insert_result = (
+            supabase.table("chat_messages")
+            .insert({
+                "psychologist_id": psychologist_id,
+                "patient_id": body.patient_id,
+                "direction": "outbound",
+                "body": sanitized_body,
+                "status": "sent",
+                "whatsapp_message_id": provider_message_id,
+                "created_at": "now()",
+            })
+            .execute()
+        )
+
+        inserted_id = insert_result.data[0]["id"] if insert_result.data else None
+        return {"ok": True, "message_id": inserted_id, "status": "sent"}
+
+    # Humanize provider error
+    status_code, detail = humanize_whatsapp_error(send_result, operation="send_message")
+    raise HTTPException(status_code=status_code, detail=detail)
+
+
+@router.get("/chat/unread")
+async def get_unread_count(
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    """Count unread inbound messages for the current psychologist."""
+    supabase = get_supabase_client()
+    result = (
+        supabase.table("chat_messages")
+        .select("*", count="exact")
+        .eq("psychologist_id", psychologist_id)
+        .eq("direction", "inbound")
+        .eq("status", "received")
+        .execute()
+    )
+    count = result.count if hasattr(result, "count") and result.count is not None else len(result.data)
+    return {"count": count}
