@@ -49,7 +49,7 @@ Plans:
 - Lembretes de consulta
 - Comunicação psicóloga-paciente
 - Templates de mensagem aprovados
-**Status:** Pending
+**Status:** Planned
 **Dependências:** Fase 2
 **Plans:** 5 plans
 
