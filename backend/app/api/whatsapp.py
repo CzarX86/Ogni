@@ -2,13 +2,17 @@
 
 from fastapi import APIRouter, HTTPException, Depends
 from app.services.whatsapp_service import whatsapp_service
-from app.services.auth import get_current_user
+from app.services.auth import get_current_user, get_psychologist_id
 from app.services.whatsapp_qr import normalize_qr_payload
 from app.services.whatsapp_errors import humanize_whatsapp_error
 from app.services.firebase import firebase_service
-from typing import Dict, Any
+from app.services.supabase import get_supabase_client
+from pydantic import BaseModel
+from typing import Dict, Any, Optional
 from datetime import datetime, timezone
 import logging
+import html
+from uuid import uuid4
 """WhatsApp instance management endpoints.
 
 Expose tenant-scoped endpoints to inspect, connect and disconnect a WhatsApp
@@ -19,6 +23,64 @@ the psychologist's settings for UI consumption.
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 logger = logging.getLogger("psicosecretary")
+
+# ---------------------------------------------------------------------------
+# Validation constants
+# ---------------------------------------------------------------------------
+
+VALID_EVENT_TYPES = {
+    "confirmacao", "lembrete_24h", "lembrete_1h",
+    "boas_vindas", "lembrete_pagamento", "custom",
+}
+DEFAULT_EVENT_TYPES = {
+    "confirmacao", "lembrete_24h", "lembrete_1h",
+    "boas_vindas", "lembrete_pagamento",
+}
+VALID_TRIGGER_MOMENTS = {"agendamento", "confirmacao", "ambos"}
+DEFAULT_WHATSAPP_SETTINGS = {
+    "confirmations_enabled": True,
+    "reminders_24h_enabled": True,
+    "reminders_1h_enabled": False,
+    "trigger_moment": "ambos",
+}
+
+# ---------------------------------------------------------------------------
+# Pydantic models
+# ---------------------------------------------------------------------------
+
+
+class TemplateCreate(BaseModel):
+    event_type: str
+    body: str
+    is_active: bool = True
+
+
+class TemplateUpdate(BaseModel):
+    event_type: Optional[str] = None
+    body: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class WhatsAppSettingsUpdate(BaseModel):
+    confirmations_enabled: Optional[bool] = None
+    reminders_24h_enabled: Optional[bool] = None
+    reminders_1h_enabled: Optional[bool] = None
+    trigger_moment: Optional[str] = None
+
+
+class ChatSendRequest(BaseModel):
+    patient_id: str
+    body: str
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+
+def _sanitize_html(text: str) -> str:
+    """Escape HTML special characters to prevent XSS in stored messages."""
+    return html.escape(text, quote=True)
 
 def _is_not_found(result: Dict[str, Any]) -> bool:
     """Return True when the provider result represents a 404 / not found.
@@ -185,3 +247,203 @@ async def disconnect(user = Depends(get_current_user)):
         extra={"disconnected_at": datetime.now(timezone.utc).isoformat()},
     )
     return {"message": "WhatsApp disconnected."}
+
+
+# ---------------------------------------------------------------------------
+# Templates CRUD
+# ---------------------------------------------------------------------------
+
+
+@router.get("/templates")
+async def list_templates(
+    event_type: Optional[str] = None,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    """List message templates for the current psychologist.
+
+    Optional ``event_type`` query parameter filters by event type.
+    """
+    supabase = get_supabase_client()
+    query = (
+        supabase.table("message_templates")
+        .select("*")
+        .eq("psychologist_id", psychologist_id)
+    )
+    if event_type:
+        query = query.eq("event_type", event_type)
+    result = query.order("created_at", desc=True).execute()
+    return result.data
+
+
+@router.post("/templates", status_code=201)
+async def create_template(
+    body: TemplateCreate,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    """Create a new message template."""
+    if body.event_type not in VALID_EVENT_TYPES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"event_type deve ser um de: {', '.join(sorted(VALID_EVENT_TYPES))}",
+        )
+    if not body.body.strip():
+        raise HTTPException(status_code=422, detail="body nao pode estar vazio")
+
+    supabase = get_supabase_client()
+    result = (
+        supabase.table("message_templates")
+        .insert({
+            "psychologist_id": psychologist_id,
+            "event_type": body.event_type,
+            "body": body.body.strip(),
+            "is_active": body.is_active,
+        })
+        .execute()
+    )
+    return result.data[0] if result.data else {}
+
+
+@router.put("/templates/{template_id}")
+async def update_template(
+    template_id: str,
+    body: TemplateUpdate,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    """Update an existing message template.
+
+    Only provided fields are updated. Returns 404 if the template is not
+    found or does not belong to the current psychologist.
+    """
+    if body.event_type is not None and body.event_type not in VALID_EVENT_TYPES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"event_type deve ser um de: {', '.join(sorted(VALID_EVENT_TYPES))}",
+        )
+    if body.body is not None and not body.body.strip():
+        raise HTTPException(status_code=422, detail="body nao pode estar vazio")
+
+    update_data = {k: v for k, v in body.model_dump(exclude_none=True).items()}
+    if not update_data:
+        raise HTTPException(status_code=400, detail="Nenhum campo para atualizar")
+    if "body" in update_data:
+        update_data["body"] = update_data["body"].strip()
+
+    supabase = get_supabase_client()
+    result = (
+        supabase.table("message_templates")
+        .update(update_data)
+        .eq("id", template_id)
+        .eq("psychologist_id", psychologist_id)
+        .execute()
+    )
+    if not result.data:
+        raise HTTPException(status_code=404, detail="Template nao encontrado")
+    return result.data[0]
+
+
+@router.delete("/templates/{template_id}")
+async def delete_template(
+    template_id: str,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    """Delete a message template.
+
+    Default templates (confirmacao, lembrete_24h, lembrete_1h, boas_vindas,
+    lembrete_pagamento) cannot be deleted — use ``is_active=false`` instead.
+    Returns 404 if not found, 403 if default.
+    """
+    supabase = get_supabase_client()
+
+    existing = (
+        supabase.table("message_templates")
+        .select("event_type")
+        .eq("id", template_id)
+        .eq("psychologist_id", psychologist_id)
+        .execute()
+    )
+    if not existing.data:
+        raise HTTPException(status_code=404, detail="Template nao encontrado")
+
+    if existing.data[0].get("event_type") in DEFAULT_EVENT_TYPES:
+        raise HTTPException(
+            status_code=403,
+            detail="Templates padrao nao podem ser excluidos. Use is_active=false para desativar.",
+        )
+
+    supabase.table("message_templates").delete().eq("id", template_id).eq(
+        "psychologist_id", psychologist_id
+    ).execute()
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Settings endpoints
+# ---------------------------------------------------------------------------
+
+
+@router.get("/settings")
+async def get_whatsapp_settings(
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    """Read WhatsApp notification settings for the current psychologist.
+
+    Returns defaults merged with stored preferences from
+    ``psychologists.settings.whatsapp``.
+    """
+    supabase = get_supabase_client()
+    result = (
+        supabase.table("psychologists")
+        .select("settings")
+        .eq("id", psychologist_id)
+        .execute()
+    )
+    if not result.data:
+        raise HTTPException(status_code=404, detail="Psicologo nao encontrado")
+
+    current_settings = result.data[0].get("settings", {}) or {}
+    whatsapp_settings = current_settings.get("whatsapp", {})
+    return {**DEFAULT_WHATSAPP_SETTINGS, **whatsapp_settings}
+
+
+@router.put("/settings")
+async def update_whatsapp_settings(
+    body: WhatsAppSettingsUpdate,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    """Update WhatsApp notification settings.
+
+    Performs a Python-side merge of the provided fields into the existing
+    ``settings.whatsapp`` JSONB object.
+    """
+    if body.trigger_moment is not None and body.trigger_moment not in VALID_TRIGGER_MOMENTS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"trigger_moment deve ser um de: {', '.join(sorted(VALID_TRIGGER_MOMENTS))}",
+        )
+
+    supabase = get_supabase_client()
+
+    # Fetch current settings
+    result = (
+        supabase.table("psychologists")
+        .select("settings")
+        .eq("id", psychologist_id)
+        .execute()
+    )
+    if not result.data:
+        raise HTTPException(status_code=404, detail="Psicologo nao encontrado")
+
+    current_settings = result.data[0].get("settings", {}) or {}
+    current_whatsapp = dict(current_settings.get("whatsapp", {}))
+
+    # Merge provided fields (only non-None values)
+    update_data = body.model_dump(exclude_none=True)
+    current_whatsapp.update(update_data)
+    current_settings["whatsapp"] = current_whatsapp
+
+    # Update full settings object
+    supabase.table("psychologists").update({
+        "settings": current_settings,
+    }).eq("id", psychologist_id).execute()
+
+    return {"ok": True, **DEFAULT_WHATSAPP_SETTINGS, **current_whatsapp}
