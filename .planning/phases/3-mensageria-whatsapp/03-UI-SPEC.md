@@ -71,15 +71,16 @@ The project uses the existing font stack and sizes. No new typography tokens are
 
 | Role | Size | Weight | Line Height | Usage |
 |------|------|--------|-------------|-------|
-| Body | 16px | 400 (normal) | 1.5 | Chat messages, template body, settings descriptions |
-| Label | 14px | 500 (medium) | 1.4 | Form labels, toggle labels, timestamp labels |
-| Small | 12px | 400 (normal) | 1.3 | Message status text, secondary metadata, helper text |
+| Body | 16px | 400 (regular) | 1.5 | Chat messages, template body, settings descriptions |
+| Label | 14px | 600 (semibold) | 1.4 | Form labels, toggle labels, timestamp labels |
+| Small | 12px | 400 (regular) | 1.3 | Message status text, secondary metadata, helper text |
 | Heading | 20px | 600 (semibold) | 1.2 | Section titles in settings, chat header title |
-| Display | 30px | 700 (bold) | 1.1 | Page title (`--app-title-size`), already defined |
 
-**Font weights used**: 400 (regular), 500 (medium), 600 (semibold), 700 (bold) — consistent with existing project.
+**Font weights used**: 400 (regular), 600 (semibold).
 
 **Font family**: `--font-ios: "SF Pro Display", "Inter", system-ui, sans-serif` (unchanged).
+
+> The 30px Display size is already defined via the existing `--app-title-size` CSS custom property and does not need re-declaration per phase.
 
 ---
 
@@ -120,6 +121,26 @@ The accent (interactive/message-identity) colors are reserved for:
 | Message status (delivered) | — | `oklch(0.556 0 0)` | — |
 | Message status (read) | — | `oklch(0.5 0.15 240)` (blue tint) | — |
 | Message status (failed) | — | `--destructive` | — |
+
+---
+
+## Visual Hierarchy
+
+### Chat Tab (PatientDetails.vue > "Chat" tab)
+
+The **message list** is the primary visual anchor. It occupies approximately 70% of the chat panel height, positioned with newest messages aligned to the bottom. Auto-scroll keeps the latest message visible at all times.
+
+Secondary elements below the message list (in descending order of visual weight):
+1. **Input area** — Textarea + send button, anchored to the bottom of the chat panel, visually separated from messages by a `--border` top divider
+2. **Chat header** — Patient avatar + name at the top of the chat panel, reduced visual weight compared to the message list
+
+### Settings WhatsApp Tab (Settings.vue > "WhatsApp" tab)
+
+The **toggle group** (confirmations, reminders) is the primary focal point. Each toggle is a full-width row with label, helper text, and Switch — the repeated vertical rhythm establishes scannability.
+
+Secondary elements (in descending order of visual weight):
+1. **Connection status panel** — Badge + connect/disconnect button, positioned at the top as the first section
+2. **Template section** — List of template cards with "Novo template" button below the toggles
 
 ---
 
@@ -395,9 +416,9 @@ The following copywriting elements should be confirmed by the user before implem
 ## Checker Sign-Off
 
 - [ ] Dimension 1 Copywriting: PENDING
-- [ ] Dimension 2 Visuals: PASS
+- [ ] Dimension 2 Visuals: FIXED
 - [ ] Dimension 3 Color: PASS
-- [ ] Dimension 4 Typography: PASS
+- [ ] Dimension 4 Typography: FIXED
 - [ ] Dimension 5 Spacing: PASS
 - [ ] Dimension 6 Registry Safety: PASS
 
