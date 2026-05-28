@@ -53,6 +53,103 @@ async def process_whatsapp_retry_queue_job():
     except Exception as exc:
         logger.error(f"Failed to process WhatsApp retry queue: {exc}")
 
+
+async def check_whatsapp_reminders():
+    """
+    APScheduler job: verifica appointments com lembretes pendentes a cada 15 min.
+    Enfileira lembretes no whatsapp_outbox se toggles permitirem.
+    """
+    from datetime import datetime, timedelta, timezone
+    from app.services.supabase import get_supabase_client
+    from app.services.placeholder_engine import substitute_placeholders, build_message_context
+
+    supabase = get_supabase_client()
+    now = datetime.now(timezone.utc)
+
+    reminders_config = [
+        {"event_type": "lembrete_24h", "hours_before": 24, "tolerance_minutes": 15},
+        {"event_type": "lembrete_1h", "hours_before": 1, "tolerance_minutes": 5},
+    ]
+
+    for reminder in reminders_config:
+        window_start = now + timedelta(hours=reminder["hours_before"] - 0.5)
+        window_end = now + timedelta(hours=reminder["hours_before"] + 0.5)
+
+        # Pitfall 3 mitigation: filter start_time >= now() to avoid backfill
+        if window_start < now:
+            window_start = now
+
+        appointments = supabase.table("appointments").select(
+            "*, patient:patients(*), psychologist:psychologists!inner(id, name, settings)"
+        ).gte("start_time", window_start.isoformat()).lte(
+            "start_time", window_end.isoformat()
+        ).in_("status", ["agendado", "confirmado"]).execute()
+
+        for apt in appointments.data or []:
+            try:
+                # Check patient data
+                patient = apt.get("patient") or {}
+                if not patient.get("phone"):
+                    continue
+                if not patient.get("whatsapp_notifications_enabled", True):
+                    continue
+
+                # Check global toggle
+                psychologist = apt.get("psychologist") or {}
+                settings = psychologist.get("settings") or {}
+                whatsapp_settings = settings.get("whatsapp", {}) if isinstance(settings.get("whatsapp"), dict) else {}
+
+                reminder_key = f"reminders_{reminder['event_type']}_enabled"
+                if not whatsapp_settings.get(reminder_key, True):
+                    continue
+
+                # Idempotency check
+                idempotency_key = f"reminder_{reminder['event_type']}_{apt['id']}"
+                existing = supabase.table("whatsapp_outbox").select("id").eq(
+                    "idempotency_key", idempotency_key
+                ).execute()
+                if existing.data:
+                    continue
+
+                # Get template
+                template = supabase.table("message_templates").select("body").eq(
+                    "psychologist_id", apt["psychologist_id"]
+                ).eq("event_type", reminder["event_type"]).eq("is_active", True).execute()
+                if not template.data:
+                    continue
+
+                # Substitute placeholders
+                context = build_message_context(
+                    apt, patient,
+                    {"name": psychologist.get("name", "")}
+                )
+                body = substitute_placeholders(template.data[0]["body"], context)
+
+                # Enqueue
+                supabase.table("whatsapp_outbox").upsert({
+                    "idempotency_key": idempotency_key,
+                    "psychologist_id": apt["psychologist_id"],
+                    "patient_id": patient["id"],
+                    "instance_name": f"tenant_{apt['psychologist_id']}",
+                    "number": patient["phone"],
+                    "body": body,
+                    "status": "pending",
+                    "context_type": reminder["event_type"],
+                    "context_id": apt["id"],
+                    "attempts": 0,
+                    "max_attempts": 5,
+                    "metadata": {},
+                }, on_conflict="idempotency_key").execute()
+
+                logger.info(json.dumps({
+                    "job": "check_whatsapp_reminders",
+                    "event_type": reminder["event_type"],
+                    "appointment_id": apt["id"],
+                    "patient_id": patient["id"],
+                }))
+            except Exception as e:
+                logger.error(f"Erro ao processar lembrete {reminder['event_type']} para appointment {apt.get('id')}: {e}")
+
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
     start = time.time()
@@ -155,6 +252,20 @@ if retry_scheduler_enabled:
     )
 else:
     logger.info("WhatsApp retry scheduler disabled by config.")
+
+    # Reminder job (a cada 15 minutos) — D-14
+    reminders_scheduler_enabled = os.getenv("WHATSAPP_REMINDERS_SCHEDULER_ENABLED", "1") != "0"
+    if reminders_scheduler_enabled:
+        scheduler.add_job(
+            check_whatsapp_reminders,
+            IntervalTrigger(minutes=15),
+            id="check_whatsapp_reminders",
+            name="Check WhatsApp Reminders",
+        )
+        jobs_registered = True
+        logger.info("WhatsApp reminders scheduler enabled (interval: 15 minutes).")
+    else:
+        logger.info("WhatsApp reminders scheduler disabled by config.")
 
 if jobs_registered:
     scheduler.start()
