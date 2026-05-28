@@ -12,7 +12,6 @@ from typing import Dict, Any, Optional
 from datetime import datetime, timezone
 import logging
 import html
-from uuid import uuid4
 """WhatsApp instance management endpoints.
 
 Expose tenant-scoped endpoints to inspect, connect and disconnect a WhatsApp
@@ -669,7 +668,6 @@ async def send_chat_message(
         raise HTTPException(status_code=422, detail=str(e))
 
     instance_name = f"tenant_{psychologist_id}"
-    idempotency_key = f"chat_{body.patient_id}_{uuid4()}"
 
     # Sanitize body per T-03-05
     sanitized_body = _sanitize_html(body.body.strip())
