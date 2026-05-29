@@ -162,19 +162,17 @@ class AgnoToolsFactory:
                     self.supabase.table("patients")
                     .select("id, name, phone")
                     .eq("psychologist_id", self.tenant_id)
+                    .ilike("name", f"%{name}%")
                     .execute()
                 )
 
                 patients = []
-                name_lower = name.lower()
                 for row in result.data or []:
-                    patient_name = (row.get("name") or "").lower()
-                    if name_lower in patient_name:
-                        patients.append({
-                            "id": row.get("id"),
-                            "name": row.get("name"),
-                            "phone": row.get("phone"),
-                        })
+                    patients.append({
+                        "id": row.get("id"),
+                        "name": row.get("name"),
+                        "phone": row.get("phone"),
+                    })
                 
                 import json
                 return json.dumps({
@@ -207,6 +205,7 @@ class AgnoToolsFactory:
                     self.supabase.table("patients")
                     .select("*")
                     .eq("id", patient_id)
+                    .eq("psychologist_id", self.tenant_id)
                     .execute()
                 )
 
