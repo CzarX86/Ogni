@@ -261,7 +261,8 @@ if health_service and health_service.is_enabled():
         health_service.perform_daily_check,
         CronTrigger(hour="4,12,20", minute=0),  # A cada 8 horas: 4:00, 12:00, 20:00
         id="health_check",
-        name="Evolution API Health Check"
+        name="Evolution API Health Check",
+        replace_existing=True,
     )
     jobs_registered = True
     logger.info("Evolution health-check scheduler enabled.")
@@ -276,6 +277,7 @@ if retry_scheduler_enabled:
         IntervalTrigger(minutes=retry_interval_minutes),
         id="whatsapp_retry_queue",
         name="WhatsApp Retry Queue Processor",
+        replace_existing=True,
     )
     jobs_registered = True
     logger.info(
@@ -292,6 +294,7 @@ if reminders_scheduler_enabled:
         IntervalTrigger(minutes=15),
         id="check_whatsapp_reminders",
         name="Check WhatsApp Reminders",
+        replace_existing=True,
     )
     jobs_registered = True
     logger.info("WhatsApp reminders scheduler enabled (interval: 15 minutes).")
@@ -342,7 +345,5 @@ async def get_system_health():
 if __name__ == "__main__":
     import uvicorn
     port = int(os.environ.get("PORT", 8000))
-    # Note: reload=True only works if passed as a string "app.main:app"
-    # For now, we'll suggest the user use uvicorn --reload if they want automatic restarts
-    # or we can change how we run it.
-    uvicorn.run("app.main:app", host="0.0.0.0", port=port, reload=True)
+    # Use `uvicorn app.main:app --reload` for development with auto-reload.
+    uvicorn.run("app.main:app", host="0.0.0.0", port=port)
