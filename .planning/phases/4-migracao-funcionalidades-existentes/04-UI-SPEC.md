@@ -1,7 +1,8 @@
 ---
 phase: 4
 slug: migracao-funcionalidades-existentes
-status: draft
+status: approved
+reviewed_at: 2026-05-29
 shadcn_initialized: true
 preset: shadcn-vue (new-york, neutral base, CSS variables)
 created: 2026-05-29
@@ -44,7 +45,7 @@ The project uses a density-variable system. Default mode is **comfortable** (`--
 **Exceptions:**
 - Touch targets (icon buttons): minimum 44x44px per iOS HIG. Override via `min-h-[44px] min-w-[44px]` on icon-only controls.
 - Semantic search result items: use 12px top/bottom padding for dense preview list (`py-3`).
-- Recurring expense inline rows: use 6px vertical padding (`py-1.5`) for dense table-like layout.
+- Recurring expense inline rows: use 8px vertical padding (`py-2`) for dense table-like layout while maintaining 4px grid alignment.
 
 **Source:** Pre-populated from `style.css` density tokens. Values confirmed by existing component usage (button height `h-10` = 40px, card padding `1rem` = 16px).
 
@@ -52,16 +53,18 @@ The project uses a density-variable system. Default mode is **comfortable** (`--
 
 ## Typography
 
+Two weights only: 400 (regular) for body and label text, 600 (semibold) for headings and display. This keeps the visual hierarchy clean without excessive weight variation.
+
 | Role | Size | Weight | Line Height | Usage in Phase 4 |
 |------|------|--------|-------------|------------------|
 | Body | 16px (1rem) | 400 (regular) | 1.5 | Clinical note body text, supervision request descriptions, expense descriptions, invitation instructions |
-| Label | 14px (0.875rem) | 500 (medium) | 1.4 | Form labels, table headers, note metadata (date, type, patient name), tag chips, metric values |
+| Label | 14px (0.875rem) | 400 (regular) | 1.4 | Form labels, table headers, note metadata (date, type, patient name), tag chips, metric values |
 | Heading | 24px (1.5rem) | 600 (semibold) | 1.1 | Feature section titles (e.g. "Notas de Evolucao", "Supervisao", "Despesas Recorrentes") |
-| Display | 30px (1.875rem) | 700 (bold) | 1.1 | Page-level titles (e.g. "Prontuario", "Financeiro"). Uses `--app-title-size` token |
+| Display | 30px (1.875rem) | 600 (semibold) | 1.1 | Page-level titles (e.g. "Prontuario", "Financeiro"). Uses `--app-title-size` token |
 
 **Special case -- note excerpt previews in search results:** 14px at weight 400, line-height 1.4, with `line-clamp-3` truncation. Matches label size but with regular weight for readability.
 
-**Source:** Pre-populated from `style.css` (`--app-title-size: 1.875rem`, `--app-subtitle-size: 0.875rem`, `--font-ios`). Heading and body sizes are standard shadcn defaults confirmed by existing views.
+**Source:** Pre-populated from `style.css` (`--app-title-size: 1.875rem`, `--app-subtitle-size: 0.875rem`, `--font-ios`). Heading and body sizes are standard shadcn defaults confirmed by existing views. Font weights reduced to 2 (400 + 600) per UI checker finding.
 
 ---
 
@@ -105,8 +108,11 @@ The following components already exist and will be reused or minimally adapted. 
 
 ### 1. Semantic Search for Clinical Notes (Records.vue)
 
+**Primary visual anchor for this phase.** The semantic search bar is the most consequential new interaction in Phase 4. It sits at the top of Records.vue, above the default notes list, and drives the pgvector-powered query experience.
+
 **Pattern:** Type-ahead search with debounced pgvector query.
 
+- Search input is the primary visual anchor: prominent placement at the top of Records.vue, full-width within the content area, with a search icon (lucide `Search`) inside the input. All icon-only buttons in the search area (and across Phase 4 views) MUST carry an `aria-label` attribute (e.g., `aria-label="Buscar"` on the search icon, `aria-label="Fechar"` on close buttons, `aria-label="Limpar busca"` on the clear button).
 - User types in search input (min 2 characters)
 - 300ms debounce before query fires to `/patients/evolution-notes/search?q={term}`
 - Results stream in as a list of note cards with relevance indicator
@@ -120,6 +126,14 @@ The following components already exist and will be reused or minimally adapted. 
 - **Empty (query, no results):** "Nenhuma nota encontrada para \"{term}\". Tente outros termos."
 - **Error:** "Erro ao buscar notas. Verifique sua conexao e tente novamente."
 - **Relevance badge:** Small chip showing "80% relevante" opacity 0.6, positioned top-right of result card
+
+**Accessibility convention for icon-only buttons (applies to entire phase):**
+All icon-only buttons MUST include an `aria-label` attribute describing the action. Examples:
+- Search button: `aria-label="Buscar"`
+- Clear search: `aria-label="Limpar busca"`
+- Close modal/dialog: `aria-label="Fechar"`
+- Delete action: `aria-label="Excluir {item name}"`
+- Edit action: `aria-label="Editar {item name}"`
 
 ### 2. AI Agent Assistant Integration
 
@@ -139,6 +153,7 @@ The following components already exist and will be reused or minimally adapted. 
 - Save button sends PATCH to migrated endpoint
 - Cancel button reverts to original data
 - "Nova despesa" button at bottom of list adds a blank editable row
+- Recurring expense rows use 8px vertical padding (`py-2`) to maintain 4px grid alignment while keeping a dense layout.
 
 **States:**
 - **Loading:** Row shows skeleton placeholder
