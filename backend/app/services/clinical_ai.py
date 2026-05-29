@@ -56,23 +56,30 @@ class ClinicalAIService:
             return None
 
         raw = text.strip()
-        if raw.startswith("```"):
-            raw = re.sub(r"^```(?:json)?", "", raw).strip()
-            raw = re.sub(r"```$", "", raw).strip()
-
+        # Try direct parse first
         try:
             return json.loads(raw)
         except Exception:
             pass
 
-        match = re.search(r"(\{.*\}|\[.*\])", raw, re.DOTALL)
-        if not match:
-            return None
+        # Try removing markdown code fences
+        if raw.startswith("```"):
+            raw = re.sub(r"^```(?:json)?", "", raw).strip()
+            raw = re.sub(r"```$", "", raw).strip()
+            try:
+                return json.loads(raw)
+            except Exception:
+                pass
 
-        try:
-            return json.loads(match.group(1))
-        except Exception:
-            return None
+        # Fallback: regex search for JSON object or array
+        match = re.search(r"(\{.*\}|\[.*\])", raw, re.DOTALL)
+        if match:
+            try:
+                return json.loads(match.group(1))
+            except Exception:
+                pass
+
+        return None
 
     def _notes_snippet(self, notes: List[EvolutionNote], max_items: int = 8) -> str:
         if not notes:
