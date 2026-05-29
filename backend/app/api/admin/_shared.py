@@ -151,7 +151,7 @@ def _monthly_subscription_amount(amount: float, billing_cycle: str) -> float:
 # Data Fetching Helpers
 # ============================================================================
 
-async def _get_psychologist_data(db, psychologist_id: str) -> Optional[Dict]:
+async def _get_psychologist_data(psychologist_id: str) -> Optional[Dict]:
     """Fetch psychologist data from Supabase."""
     from app.services.supabase import get_supabase_client
     supabase = get_supabase_client()
