@@ -317,7 +317,7 @@ onMounted(() => {
         <div class="w-10 h-10 rounded-xl bg-white flex items-center justify-center">
           <div class="w-5 h-5 bg-slate-900 rounded-sm rotate-45"></div>
         </div>
-        <span class="text-white font-bold text-xl tracking-tight">PsicoSecretary</span>
+        <span class="text-white font-bold text-xl tracking-tight">Ogni</span>
       </div>
 
       <div class="relative z-10 space-y-8 max-w-[540px]">
@@ -348,7 +348,7 @@ onMounted(() => {
       </div>
 
       <div class="relative z-10 text-slate-500 text-xs font-bold uppercase tracking-[0.2em]">
-        © 2024 PsicoSecretary • Privacidade & Segurança
+        © 2024 Ogni • Privacidade & Segurança
       </div>
     </div>
 
@@ -366,7 +366,7 @@ onMounted(() => {
             <div class="w-12 h-12 rounded-2xl bg-slate-900 flex items-center justify-center shadow-xl">
                  <div class="w-6 h-6 bg-white rounded-md rotate-45"></div>
             </div>
-            <h2 class="text-2xl font-black text-slate-900 tracking-tight">PsicoSecretary</h2>
+            <h2 class="text-2xl font-black text-slate-900 tracking-tight">Ogni</h2>
         </div>
 
         <div class="text-center space-y-2">

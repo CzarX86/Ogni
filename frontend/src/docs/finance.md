@@ -1,6 +1,6 @@
 # Gestão Financeira
 
-Ter clareza sobre a saúde financeira da sua clínica é essencial para a sustentabilidade da sua prática. O RorschApp oferece ferramentas simples e poderosas para controle de fluxo de caixa.
+Ter clareza sobre a saúde financeira da sua clínica é essencial para a sustentabilidade da sua prática. O Ogni oferece ferramentas simples e poderosas para controle de fluxo de caixa.
 
 ## Recursos Financeiros
 

@@ -328,7 +328,7 @@ onMounted(() => {
           <div class="md:w-1/2 bg-slate-900 p-6 md:p-12 flex flex-col justify-between text-white relative">
             <div class="relative z-10">
               <div class="w-16 h-16 rounded-2xl bg-white/10 backdrop-blur-xl flex items-center justify-center text-4xl font-bold mb-8">R</div>
-              <h1 class="text-3xl md:text-4xl font-bold leading-tight mb-4">Bem-vindo ao RorschApp.</h1>
+              <h1 class="text-3xl md:text-4xl font-bold leading-tight mb-4">Bem-vindo ao Ogni.</h1>
               <p class="text-slate-400 leading-relaxed">Sua jornada para uma gestão clínica integrada e inteligente começa aqui.</p>
             </div>
             <div class="relative z-10 p-6 rounded-3xl bg-white/5 border border-white/10 backdrop-blur-md">

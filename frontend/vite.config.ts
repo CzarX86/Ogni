@@ -17,8 +17,8 @@ export default defineConfig({
       filename: 'sw.ts',
       includeAssets: ['vite.svg', 'pwa-icon-192.png', 'pwa-icon-512.png'],
       manifest: {
-        name: 'RorschApp',
-        short_name: 'RorschApp',
+        name: 'Ogni',
+        short_name: 'Ogni',
         description: 'Sua secretária virtual inteligente para gestão clínica.',
         theme_color: '#f9f7f2',
         background_color: '#f9f7f2',

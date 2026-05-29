@@ -192,6 +192,9 @@ class EvolutionAIService:
             },
         }
 
+EvolutionAI = EvolutionAIService  # backwards-compat alias
+
+
 # Helper function
 def get_evolution_ai_service(tenant_id: str, user_id: Optional[str] = None, model_id: Optional[str] = None):
     return EvolutionAIService(tenant_id=tenant_id, user_id=user_id, model_id=model_id)

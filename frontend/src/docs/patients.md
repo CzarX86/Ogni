@@ -4,7 +4,7 @@ O módulo de **Pacientes** é projetado para centralizar todas as informações 
 
 ## Cadastro e Prontuário Digital
 
-Um cadastro bem preenchido é a base para um acompanhamento clínico de excelência. No RorschApp, você pode gerenciar:
+Um cadastro bem preenchido é a base para um acompanhamento clínico de excelência. No Ogni, você pode gerenciar:
 
 ### Informações Estruturadas
 
@@ -30,7 +30,7 @@ A IA facilita a gestão de cadastros complexos através de comandos naturais:
 ---
 
 > [!IMPORTANT]
-> **Privacidade por Design**: O RorschApp utiliza criptografia para garantir que os dados sensíveis dos pacientes sejam acessíveis apenas por você. Nunca compartilhe suas credenciais de acesso.
+> **Privacidade por Design**: O Ogni utiliza criptografia para garantir que os dados sensíveis dos pacientes sejam acessíveis apenas por você. Nunca compartilhe suas credenciais de acesso.
 
 > [!TIP]
 > **Dica de Especialista**: Mantenha o campo "Observações Gerais" sempre atualizado com informações de contexto (ex: "prefere sessões matinais", "contato de emergência é o cônjuge") para que a IA possa te dar insights mais precisos quando solicitada.

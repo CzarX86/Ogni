@@ -3,6 +3,7 @@ from firebase_admin import credentials, firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 import os
 import uuid
+import logging
 from datetime import datetime, timezone
 from dotenv import load_dotenv
 from typing import List, Optional, Type, TypeVar, Any
@@ -12,10 +13,30 @@ load_dotenv()
 
 T = TypeVar('T', bound=BaseModel)
 
+logger = logging.getLogger("ogni")
+
+MIGRATION_WARNING = (
+    "Firebase is deprecated. Use app.services.supabase.get_supabase_client() instead. "
+    "See Fase 1: Fundacao Supabase + Auth + Inventario"
+)
+
 class FirebaseService:
     def __init__(self):
+        self._db = None
+        self._initialized = False
+
+    @property
+    def db(self):
+        if self._db is None:
+            self._init()
+        return self._db
+
+    def _init(self):
+        if self._initialized:
+            return
+        self._initialized = True
+
         if not firebase_admin._apps:
-            # Check for emulator
             if os.getenv("FIRESTORE_EMULATOR_HOST"):
                 firebase_admin.initialize_app(options={'projectId': 'demo-psico-secretary'})
             else:
@@ -24,13 +45,29 @@ class FirebaseService:
                     cred = credentials.Certificate(cred_path)
                     firebase_admin.initialize_app(cred)
                 else:
-                    # Fallback to default credentials (useful for GCP environments)
-                    firebase_admin.initialize_app()
-        
-        self.db = firestore.client()
+                    logger.warning(
+                        "Firebase credentials not configured. Firebase operations will fail. "
+                        "Set FIREBASE_SERVICE_ACCOUNT_PATH or FIRESTORE_EMULATOR_HOST."
+                    )
+                    return
 
+        try:
+            self._db = firestore.client()
+        except Exception as exc:
+            logger.warning("Firebase Firestore client init failed: %s. %s", exc, MIGRATION_WARNING)
+            self._db = None
+
+
+    def _require_db(self):
+        if self.db is None:
+            raise RuntimeError(
+                "Firebase is not configured. "
+                "Set FIREBASE_SERVICE_ACCOUNT_PATH or FIRESTORE_EMULATOR_HOST. "
+                + MIGRATION_WARNING
+            )
 
     def create(self, collection: str, data: Any, user_id: str = "system") -> str:
+        self._require_db()
         if hasattr(data, "model_dump"):
             doc_data = data.model_dump()
             doc_id = data.id if hasattr(data, "id") else str(uuid.uuid4())
@@ -54,12 +91,14 @@ class FirebaseService:
         return doc_id
 
     def get(self, collection: str, doc_id: str, model_class: Type[T]) -> Optional[T]:
+        self._require_db()
         doc = self.db.collection(collection).document(doc_id).get()
         if doc.exists:
             return model_class(**doc.to_dict())
         return None
 
     def list(self, collection: str, model_class: Type[T], filters: List[tuple] = None, limit: Optional[int] = None) -> List[T]:
+        self._require_db()
         query = self.db.collection(collection)
         if filters:
             for field, op, value in filters:
@@ -71,6 +110,7 @@ class FirebaseService:
         return [model_class(**doc.to_dict()) for doc in docs]
 
     def update(self, collection: str, doc_id: str, data: Any, user_id: str = "system"):
+        self._require_db()
         # Fetch previous state for audit
         prev_doc = self.db.collection(collection).document(doc_id).get()
         prev_data = prev_doc.to_dict() if prev_doc.exists else None
@@ -98,6 +138,7 @@ class FirebaseService:
         )
 
     def delete(self, collection: str, doc_id: str, user_id: str = "system"):
+        self._require_db()
         prev_doc = self.db.collection(collection).document(doc_id).get()
         prev_data = prev_doc.to_dict() if prev_doc.exists else None
 
@@ -151,15 +192,20 @@ class FirebaseService:
         Executes a function within a Firestore transaction.
         The function must accept `transaction` as its first argument.
         """
+        self._require_db()
         transaction = self.db.transaction()
         return transaction_func(transaction, *args, **kwargs)
 
-# Singleton instance
+# Singleton instance — lazy init, no crash on import
 firebase_service = FirebaseService()
 
 
 def get_firestore_client():
     """
     Returns the shared Firestore client used across the backend.
+    Returns None if Firebase is not configured.
     """
-    return firebase_service.db
+    try:
+        return firebase_service.db
+    except Exception:
+        return None

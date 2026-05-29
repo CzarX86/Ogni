@@ -1,10 +1,10 @@
 # Visão Geral do Sistema
 
-Bem-vindo ao **RorschApp**. Esta plataforma foi projetada para ser o centro de controle da sua prática clínica, unindo eficiência operacional e inteligência artificial para que você possa focar no que realmente importa: seus pacientes.
+Bem-vindo ao **Ogni**. Esta plataforma foi projetada para ser o centro de controle da sua prática clínica, unindo eficiência operacional e inteligência artificial para que você possa focar no que realmente importa: seus pacientes.
 
-O RorschApp não é apenas um software de gestão; é um ecossistema integrado que automatiza tarefas administrativas e oferece suporte clínico inteligente através da nossa Secretária Virtual.
+O Ogni não é apenas um software de gestão; é um ecossistema integrado que automatiza tarefas administrativas e oferece suporte clínico inteligente através da nossa Secretária Virtual.
 
-## Pilares do RorschApp
+## Pilares do Ogni
 
 ### 1. Centralização e Organização
 
@@ -32,6 +32,6 @@ A conformidade com a privacidade de dados é nossa prioridade. Todos os registro
 ---
 
 > [!TIP]
-> **Dica de Especialista**: Para uma navegação fluida, utilize os atalhos laterais na documentação. Caso precise retornar ao sistema, basta alternar entre as abas do seu navegador. O RorschApp mantém seu estado de navegação intacto.
+> **Dica de Especialista**: Para uma navegação fluida, utilize os atalhos laterais na documentação. Caso precise retornar ao sistema, basta alternar entre as abas do seu navegador. O Ogni mantém seu estado de navegação intacto.
 
 Pronto para explorar? Comece pela seção de **[Agenda](/docs/agenda)** para configurar seus primeiros atendimentos.

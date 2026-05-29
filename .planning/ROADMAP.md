@@ -67,18 +67,18 @@ Plans:
 - Supervisão clínica
 - Financeiro completo (registros, despesas recorrentes, saldos)
 - AI agents e assistente (conforme necessidade)
-**Status:** Planned
+**Status:** In Progress
 **Dependências:** Fase 1
 **Plans:** 9 plans
 
 Plans:
 - [x] 04-01-PLAN.md — Schema Foundation: migrations + embedding service (pgvector, clinical_notes, supervision, admin tables)
-- [ ] 04-02-PLAN.md — Invitations: invitations.py data layer swap + PatientInvitation.vue adaptation
-- [ ] 04-03-PLAN.md — Finance Core: finance.py + billing_catalog + mock_payments migration + Finance.vue
-- [ ] 04-04-PLAN.md — Clinical Notes + pgvector: pre_consultation_pipeline + clinical_ai + Records.vue semantic search (AI-01, AI-02)
+- [x] 04-02-PLAN.md — Invitations: invitations.py data layer swap + PatientInvitation.vue adaptation
+- [x] 04-03-PLAN.md — Finance Core: finance.py + billing_catalog + mock_payments migration + Finance.vue
+- [x] 04-04-PLAN.md — Clinical Notes + pgvector: pre_consultation_pipeline + clinical_ai + Records.vue semantic search (AI-01, AI-02)
 - [ ] 04-05-PLAN.md — Supervision: supervision.py data layer swap + SupervisionHub.vue (SUP-01, SUP-02)
-- [ ] 04-06-PLAN.md — Admin Refactoring: admin.py sub-routers + migrate all admin/ sub-routers (CLI-01, CLI-02, CLI-03)
-- [ ] 04-07-PLAN.md — Services Migration: prompt_registry + approval_manager + usage_tracker + feature_access + orb_branding + agent_manager + model_router
+- [x] 04-06-PLAN.md — Admin Refactoring: admin.py sub-routers + migrate all admin/ sub-routers (CLI-01, CLI-02, CLI-03)
+- [x] 04-07-PLAN.md — Services Migration: prompt_registry + approval_manager + usage_tracker + feature_access + orb_branding + agent_manager + model_router
 - [ ] 04-08-PLAN.md — AI Agents + Frontend: 7 tool files + ai.py + chat.py + whatsapp.py + feedback.py (AI-03, AI-04)
 - [ ] 04-09-PLAN.md — Cleanup: FirebaseService removal + secondary API files + Firebase Admin SDK removal
 

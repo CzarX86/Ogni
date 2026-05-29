@@ -1,6 +1,6 @@
 # Agenda e Gerenciamento de Consultas
 
-A **Agenda** é o ponto de partida para a sua produtividade diária. No RorschApp, ela foi desenhada para oferecer uma visão clara do seu tempo, permitindo agendamentos rápidos e um acompanhamento rigoroso do status de cada atendimento.
+A **Agenda** é o ponto de partida para a sua produtividade diária. No Ogni, ela foi desenhada para oferecer uma visão clara do seu tempo, permitindo agendamentos rápidos e um acompanhamento rigoroso do status de cada atendimento.
 
 ## Fluxo de Trabalho Recomendado
 

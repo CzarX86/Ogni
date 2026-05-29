@@ -56,11 +56,27 @@ def sanitize_whatsapp_result(result: Dict[str, Any]) -> Dict[str, Any]:
 
 class WhatsAppDispatcher:
     def __init__(self) -> None:
-        self.supabase = get_supabase_client()
-        self._firestore = get_firebase_firestore_client()  # kept for clinic_notifications only (not migrated)
+        self._supabase = None
+        self._firestore = None
         self.max_attempts = int(os.getenv("WHATSAPP_OUTBOX_MAX_ATTEMPTS", "5"))
         self.base_retry_seconds = int(os.getenv("WHATSAPP_OUTBOX_BASE_RETRY_SECONDS", "30"))
         self.retry_deadline_seconds = int(os.getenv("WHATSAPP_OUTBOX_RETRY_DEADLINE_SECONDS", "900"))
+
+    @property
+    def supabase(self):
+        if self._supabase is None:
+            self._supabase = get_supabase_client()
+        return self._supabase
+
+    @property
+    def _firestore(self):
+        if self.__firestore is None:
+            self.__firestore = get_firebase_firestore_client()
+        return self.__firestore
+
+    @_firestore.setter
+    def _firestore(self, value):
+        self.__firestore = value
 
     @staticmethod
     def _coerce_utc_datetime(value: Any) -> Optional[datetime]:

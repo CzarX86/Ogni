@@ -191,7 +191,7 @@ const isConnected = computed(() => status.value?.instance?.state === 'open')
                 :disabled="isLoading"
                 variant="outline"
                 class="flex-1 rounded-2xl h-12 border-red-100 text-red-600 hover:bg-red-50 transition-all font-bold"
-                @mouseenter="handleMouseEnter('Encerrar a sessão do WhatsApp no RorschApp.')"
+                @mouseenter="handleMouseEnter('Encerrar a sessão do WhatsApp no Ogni.')"
                 @mouseleave="handleMouseLeave"
               >
                 <LogOut class="w-4 h-4 mr-2" />

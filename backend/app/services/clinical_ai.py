@@ -394,5 +394,8 @@ class ClinicalAIService:
         return "\n".join(parts).strip()
 
 
+ClinicalAI = ClinicalAIService  # backwards-compat alias
+
+
 def get_clinical_ai_service(tenant_id: str, user_id: Optional[str] = None, model_id: Optional[str] = None):
     return ClinicalAIService(tenant_id=tenant_id, model_id=model_id, user_id=user_id)

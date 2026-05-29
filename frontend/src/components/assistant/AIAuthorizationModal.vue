@@ -62,7 +62,7 @@ const handleCancel = () => emit('cancel')
         </div>
         <DialogTitle class="text-2xl font-bold text-slate-900 leading-tight">Autorização de Privacidade (LGPD)</DialogTitle>
         <DialogDescription class="text-slate-500 text-base mt-2">
-          Para sua segurança, a RorschApp exige que você autorize as capacidades da IA de interagir com sua interface.
+          Para sua segurança, o Ogni exige que você autorize as capacidades da IA de interagir com sua interface.
         </DialogDescription>
       </DialogHeader>
 

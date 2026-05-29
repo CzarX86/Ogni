@@ -441,3 +441,20 @@ def get_ai_feature_price(subscription: Optional[Dict[str, Any]], feature_code: s
         return float(prices.get(feature_code, 0.0))
     except Exception:
         return 0.0
+
+
+get_billing_catalog = list_billing_catalog  # backwards-compat alias
+
+
+def resolve_plan_pricing(tenant_id: str, as_of: Optional[datetime] = None) -> Dict[str, Any]:
+    """Resolve plan pricing for a tenant. Stub — full implementation pending subscription lookup."""
+    catalog = list_billing_catalog(as_of=as_of)
+    starter = catalog.get("starter", {})
+    return {
+        "plan_code": "starter",
+        "plan_name": starter.get("plan_name", "Starter"),
+        "base_price": starter.get("base_price", 0),
+        "billing_cycle": starter.get("billing_cycle", "monthly"),
+        "ai_feature_prices": starter.get("ai_feature_prices", {}),
+        "feature_bundle": starter.get("features", {}),
+    }

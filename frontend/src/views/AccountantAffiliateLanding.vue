@@ -83,7 +83,7 @@ const submitLead = async () => {
             Convite para contadores parceiros
           </div>
           <h1 class="text-4xl md:text-6xl font-black leading-[1.05] tracking-tight">
-            Parceria contábil para a rede PsicoSecretary
+            Parceria contábil para a rede Ogni
           </h1>
           <p class="text-slate-600 text-lg leading-relaxed max-w-2xl">
             Estamos formando uma rede de contadores especializados no atendimento de psicólogos. Aqui você pode conhecer o projeto, entender o papel do parceiro contábil e enviar sua proposta de preço por psicólogo atendido.

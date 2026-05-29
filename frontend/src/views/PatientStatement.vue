@@ -172,7 +172,7 @@ onMounted(fetchStatement)
 
             <!-- Footer for printing -->
             <footer class="mt-20 border-t border-slate-200 pt-10 text-center hidden print:block">
-                <p class="text-sm font-bold text-slate-800">Relatório gerado automaticamente por PsicoSecretary</p>
+                <p class="text-sm font-bold text-slate-800">Relatório gerado automaticamente por Ogni</p>
                 <p class="text-xs text-slate-500 mt-2">Este documento tem caráter informativo e comprobatório de comparecimento e quitação.</p>
                 <div class="mt-16 border-t border-slate-300 w-64 mx-auto pt-2">
                     <p class="text-xs font-bold text-slate-700">Assinatura do Profissional</p>

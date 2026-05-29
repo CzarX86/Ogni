@@ -296,7 +296,7 @@ onMounted(async () => {
           </div>
           <h2 class="app-title">Minha Assinatura</h2>
         </div>
-        <p class="app-subtitle mt-0">Detalhes do seu plano do SaaS PsicoSecretary.</p>
+        <p class="app-subtitle mt-0">Detalhes do seu plano do SaaS Ogni.</p>
       </div>
 
       <Button variant="outline" class="rounded-full gap-2" @click="fetchSubscription" :disabled="loading || !canViewSubscription">

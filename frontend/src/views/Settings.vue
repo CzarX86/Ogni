@@ -272,7 +272,7 @@ onMounted(async () => {
           </div>
           <h2 class="app-title">Painel de Controle</h2>
         </div>
-        <p class="app-subtitle ml-10">Configure o comportamento e a estética do RorschApp.</p>
+        <p class="app-subtitle ml-10">Configure o comportamento e a estética do Ogni.</p>
       </div>
       <Button @click="handleSave" :disabled="isSaving" variant="neu" class="rounded-2xl px-8 bg-slate-900 text-white h-12 shadow-lg hover:shadow-xl hover:-translate-y-0.5 active:scale-95 transition-all duration-300 w-full md:w-auto">
         <Save v-if="!isSaving" class="w-4 h-4 mr-2" />

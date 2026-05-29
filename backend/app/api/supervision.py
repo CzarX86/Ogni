@@ -23,7 +23,7 @@ from app.models.schemas import (
 from app.services.auth import get_psychologist_id
 from app.services.auth import is_owner
 from app.services.calendar_links import build_google_calendar_link
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from app.services.supervision_privacy_guard import inspect_case_payload
 from app.services.supervision_profile_prefill import generate_supervision_profile_prefill
 from app.services.whatsapp_dispatcher import whatsapp_dispatcher
@@ -87,31 +87,35 @@ def _profile_completion_score(payload: Dict[str, Any]) -> int:
 
 
 def _get_psychologist_or_404(psychologist_id: str) -> Psychologist:
-    psychologist = firebase_service.get("psychologists", psychologist_id, Psychologist)
-    if not psychologist:
+    supabase = get_supabase_client()
+    result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
+    if not result.data:
         raise HTTPException(status_code=404, detail="Psicólogo não encontrado.")
-    return psychologist
+    return Psychologist(**result.data[0])
 
 
 def _get_profile_or_none(psychologist_id: str) -> Optional[Dict[str, Any]]:
-    doc = firebase_service.db.collection(SUPERVISION_PROFILES_COLLECTION).document(psychologist_id).get()
-    if not doc.exists:
+    supabase = get_supabase_client()
+    result = supabase.table(SUPERVISION_PROFILES_COLLECTION).select("*").eq("psychologist_id", psychologist_id).execute()
+    if not result.data:
         return None
-    return doc.to_dict() or None
+    return result.data[0]
 
 
 def _get_request_or_404(request_id: str) -> Dict[str, Any]:
-    doc = firebase_service.db.collection(SUPERVISION_REQUESTS_COLLECTION).document(request_id).get()
-    if not doc.exists:
+    supabase = get_supabase_client()
+    result = supabase.table(SUPERVISION_REQUESTS_COLLECTION).select("*").eq("id", request_id).execute()
+    if not result.data:
         raise HTTPException(status_code=404, detail="Solicitação de supervisão não encontrada.")
-    return doc.to_dict() or {}
+    return result.data[0]
 
 
 def _get_session_or_404(session_id: str) -> Dict[str, Any]:
-    doc = firebase_service.db.collection(SUPERVISION_SESSIONS_COLLECTION).document(session_id).get()
-    if not doc.exists:
+    supabase = get_supabase_client()
+    result = supabase.table(SUPERVISION_SESSIONS_COLLECTION).select("*").eq("id", session_id).execute()
+    if not result.data:
         raise HTTPException(status_code=404, detail="Sessão de supervisão não encontrada.")
-    return doc.to_dict() or {}
+    return result.data[0]
 
 
 def _assert_request_participant(request_data: Dict[str, Any], user_id: str) -> None:
@@ -201,12 +205,9 @@ def _has_schedule_conflict(
     end_time: datetime,
     ignore_session_id: Optional[str] = None,
 ) -> bool:
-    appointments = firebase_service.list(
-        "appointments",
-        Appointment,
-        filters=[("psychologist_id", "==", supervisor_id)],
-        limit=400,
-    )
+    supabase = get_supabase_client()
+    result = supabase.table("appointments").select("*").eq("psychologist_id", supervisor_id).limit(400).execute()
+    appointments = [Appointment(**item) for item in result.data] if result.data else []
     ignored_statuses = {AppointmentStatus.CANCELED, AppointmentStatus.NOSHOW}
     for appointment in appointments:
         status = str(appointment.status or "").strip().lower()
@@ -217,10 +218,9 @@ def _has_schedule_conflict(
         if start_time < current_end and end_time > current_start:
             return True
 
-    session_docs = firebase_service.db.collection(SUPERVISION_SESSIONS_COLLECTION).where("supervisor_id", "==", supervisor_id).stream()
-    for doc in session_docs:
-        item = doc.to_dict() or {}
-        if ignore_session_id and (item.get("id") == ignore_session_id or doc.id == ignore_session_id):
+    session_result = supabase.table(SUPERVISION_SESSIONS_COLLECTION).select("*").eq("supervisor_id", supervisor_id).execute()
+    for item in (session_result.data or []):
+        if ignore_session_id and item.get("id") == ignore_session_id:
             continue
         if str(item.get("status") or "").lower() != SupervisionSessionStatus.SCHEDULED.value:
             continue
@@ -245,14 +245,13 @@ def _build_notification_payload(
 ) -> Dict[str, Any]:
     now = _utc_now_naive()
     return {
-        "tenant_id": tenant_id,
+        "psychologist_id": tenant_id,
         "title": title,
-        "message": message,
+        "body": message,
         "type": ntype,
-        "status": "unread",
-        "metadata": metadata or {},
+        "data": metadata or {},
+        "read": False,
         "created_at": now,
-        "updated_at": now,
     }
 
 
@@ -271,7 +270,8 @@ def _create_notification(
         ntype=ntype,
         metadata=metadata,
     )
-    firebase_service.create(CLINIC_NOTIFICATIONS_COLLECTION, payload, user_id=tenant_id)
+    supabase = get_supabase_client()
+    supabase.table(CLINIC_NOTIFICATIONS_COLLECTION).insert(payload).execute()
 
 
 def _get_auth_whatsapp_instance_name() -> str:
@@ -430,9 +430,10 @@ def _serialize_supervision_request(data: Dict[str, Any]) -> Dict[str, Any]:
 
 @router.get("/profile/me")
 async def get_my_supervision_profile(psychologist_id: str = Depends(get_psychologist_id)):
-    doc = firebase_service.db.collection(SUPERVISION_PROFILES_COLLECTION).document(psychologist_id).get()
-    if doc.exists:
-        return doc.to_dict()
+    supabase = get_supabase_client()
+    result = supabase.table(SUPERVISION_PROFILES_COLLECTION).select("*").eq("psychologist_id", psychologist_id).execute()
+    if result.data:
+        return result.data[0]
 
     psychologist = _get_psychologist_or_404(psychologist_id)
     now = _utc_now_naive()
@@ -516,7 +517,8 @@ async def upsert_my_supervision_profile(
 
     # Validate through schema normalization before persisting.
     normalized = SupervisionProfile(**profile_doc).model_dump()
-    firebase_service.db.collection(SUPERVISION_PROFILES_COLLECTION).document(psychologist_id).set(normalized, merge=True)
+    supabase = get_supabase_client()
+    supabase.table(SUPERVISION_PROFILES_COLLECTION).upsert(normalized).execute()
 
     _create_notification(
         tenant_id=psychologist_id,
@@ -553,7 +555,9 @@ async def list_supervisors(
 ):
     _get_psychologist_or_404(psychologist_id)
 
-    docs = firebase_service.db.collection(SUPERVISION_PROFILES_COLLECTION).where("is_active", "==", True).stream()
+    supabase = get_supabase_client()
+    all_profiles = supabase.table(SUPERVISION_PROFILES_COLLECTION).select("*").eq("is_active", True).execute()
+    docs = all_profiles.data or []
     rows: List[Dict[str, Any]] = []
 
     normalized_search = search.strip().lower()
@@ -562,8 +566,7 @@ async def list_supervisors(
     normalized_modality = (modality or "").strip().lower()
     normalized_timezone = (timezone_name or "").strip().lower()
 
-    for doc in docs:
-        item = doc.to_dict() or {}
+    for item in docs:
         if not bool(item.get("visibility_consent")):
             continue
         if str(item.get("psychologist_id") or "") == psychologist_id:
@@ -674,7 +677,8 @@ async def create_supervision_request(
     }
 
     normalized_doc = SupervisionRequest(**request_doc).model_dump()
-    firebase_service.db.collection(SUPERVISION_REQUESTS_COLLECTION).document(request_id).set(normalized_doc)
+    supabase = get_supabase_client()
+    supabase.table(SUPERVISION_REQUESTS_COLLECTION).insert(normalized_doc).execute()
 
     _create_notification(
         tenant_id=supervisor_id,
@@ -684,7 +688,7 @@ async def create_supervision_request(
         metadata={"request_id": request_id, "urgency": normalized_doc.get("urgency")},
     )
 
-    firebase_service.db.collection(SUPERVISION_EVENTS_COLLECTION).document(str(uuid.uuid4())).set(
+    supabase.table(SUPERVISION_EVENTS_COLLECTION).insert(
         {
             "id": str(uuid.uuid4()),
             "event": "request_created",
@@ -693,7 +697,7 @@ async def create_supervision_request(
             "supervisor_id": supervisor_id,
             "created_at": now,
         }
-    )
+    ).execute()
 
     return _serialize_supervision_request(normalized_doc)
 
@@ -706,14 +710,17 @@ async def list_supervision_requests(
     psychologist_id: str = Depends(get_psychologist_id),
 ):
     _get_psychologist_or_404(psychologist_id)
-    field = "requester_id" if role == "requester" else "supervisor_id"
+    supabase = get_supabase_client()
 
-    docs = firebase_service.db.collection(SUPERVISION_REQUESTS_COLLECTION).where(field, "==", psychologist_id).stream()
     rows: List[Dict[str, Any]] = []
-
     wanted_status = (status or "").strip().lower()
-    for doc in docs:
-        data = doc.to_dict() or {}
+
+    if role == "requester":
+        result = supabase.table(SUPERVISION_REQUESTS_COLLECTION).select("*").eq("psychologist_id", psychologist_id).execute()
+    else:
+        result = supabase.table(SUPERVISION_REQUESTS_COLLECTION).select("*").eq("supervisor_id", psychologist_id).execute()
+
+    for data in (result.data or []):
         current_status = str(data.get("status") or "").lower()
         if wanted_status and current_status != wanted_status:
             continue
@@ -755,15 +762,15 @@ async def send_supervision_message(
         created_at=now,
     ).model_dump()
 
-    firebase_service.db.collection(SUPERVISION_REQUESTS_COLLECTION).document(request_id).collection("messages").document(message_id).set(message_doc)
+    supabase = get_supabase_client()
+    supabase.table("supervision_messages").insert(message_doc).execute()
 
-    firebase_service.db.collection(SUPERVISION_REQUESTS_COLLECTION).document(request_id).set(
+    supabase.table(SUPERVISION_REQUESTS_COLLECTION).update(
         {
             "updated_at": now,
             "last_message_at": now,
-        },
-        merge=True,
-    )
+        }
+    ).eq("id", request_id).execute()
 
     counterpart_id = (
         str(request_data.get("supervisor_id"))
@@ -790,21 +797,14 @@ async def list_supervision_messages(
     request_data = _get_request_or_404(request_id)
     _assert_request_participant(request_data, psychologist_id)
 
-    docs = (
-        firebase_service.db.collection(SUPERVISION_REQUESTS_COLLECTION)
-        .document(request_id)
-        .collection("messages")
-        .limit(limit)
-        .stream()
-    )
+    supabase = get_supabase_client()
+    result = supabase.table("supervision_messages").select("*").eq("request_id", request_id).limit(limit).order("created_at").execute()
 
     rows: List[Dict[str, Any]] = []
-    for doc in docs:
-        item = doc.to_dict() or {}
+    for item in (result.data or []):
         item["created_at"] = _to_iso(item.get("created_at"))
         rows.append(item)
 
-    rows.sort(key=lambda item: item.get("created_at") or "")
     return rows
 
 
@@ -836,13 +836,13 @@ async def propose_supervision_slot(
         normalized_slots.append(slot_time)
 
     now = _utc_now_naive()
-    firebase_service.db.collection(SUPERVISION_REQUESTS_COLLECTION).document(request_id).set(
+    supabase = get_supabase_client()
+    supabase.table(SUPERVISION_REQUESTS_COLLECTION).update(
         {
-            "proposed_slots": sorted(normalized_slots),
+            "proposed_slots": [s.isoformat() for s in sorted(normalized_slots)],
             "updated_at": now,
-        },
-        merge=True,
-    )
+        }
+    ).eq("id", request_id).execute()
 
     counterpart_id = (
         str(request_data.get("supervisor_id"))
@@ -905,13 +905,13 @@ async def unlock_blocked_slot(
     unlocks.append(unlock_item)
 
     now = _utc_now_naive()
-    firebase_service.db.collection(SUPERVISION_REQUESTS_COLLECTION).document(request_id).set(
+    supabase = get_supabase_client()
+    supabase.table(SUPERVISION_REQUESTS_COLLECTION).update(
         {
             "unlocked_blocked_slots": unlocks,
             "updated_at": now,
-        },
-        merge=True,
-    )
+        }
+    ).eq("id", request_id).execute()
 
     _create_notification(
         tenant_id=str(request_data.get("requester_id")),
@@ -1003,16 +1003,16 @@ async def confirm_supervision_slot(
         updated_at=now,
     ).model_dump()
 
-    firebase_service.db.collection(SUPERVISION_SESSIONS_COLLECTION).document(session_id).set(session_doc, merge=True)
-    firebase_service.db.collection(SUPERVISION_REQUESTS_COLLECTION).document(request_id).set(
+    supabase = get_supabase_client()
+    supabase.table(SUPERVISION_SESSIONS_COLLECTION).upsert(session_doc).execute()
+    supabase.table(SUPERVISION_REQUESTS_COLLECTION).update(
         {
             "status": SupervisionRequestStatus.SCHEDULED.value,
-            "selected_slot": slot_time,
+            "selected_slot": slot_time.isoformat(),
             "session_id": session_id,
             "updated_at": now,
-        },
-        merge=True,
-    )
+        }
+    ).eq("id", request_id).execute()
 
     refreshed_request = _get_request_or_404(request_id)
     dispatch = await _dispatch_session_whatsapp(
@@ -1061,13 +1061,13 @@ async def update_supervision_request_status(
         raise HTTPException(status_code=400, detail="Status inválido para solicitação.")
 
     now = _utc_now_naive()
-    firebase_service.db.collection(SUPERVISION_REQUESTS_COLLECTION).document(request_id).set(
+    supabase = get_supabase_client()
+    supabase.table(SUPERVISION_REQUESTS_COLLECTION).update(
         {
             "status": next_status,
             "updated_at": now,
-        },
-        merge=True,
-    )
+        }
+    ).eq("id", request_id).execute()
 
     session_id = request_data.get("session_id")
     if session_id and next_status in {
@@ -1079,13 +1079,12 @@ async def update_supervision_request_status(
             if next_status == SupervisionRequestStatus.CANCELED.value
             else SupervisionSessionStatus.COMPLETED.value
         )
-        firebase_service.db.collection(SUPERVISION_SESSIONS_COLLECTION).document(str(session_id)).set(
+        supabase.table(SUPERVISION_SESSIONS_COLLECTION).update(
             {
                 "status": session_status,
                 "updated_at": now,
-            },
-            merge=True,
-        )
+            }
+        ).eq("id", str(session_id)).execute()
 
     counterpart_id = (
         str(request_data.get("supervisor_id"))
@@ -1131,19 +1130,15 @@ async def send_supervision_whatsapp_notification(
 
 async def process_due_supervision_reminders(limit: int = 120) -> Dict[str, Any]:
     now = _utc_now_naive()
-    docs = (
-        firebase_service.db.collection(SUPERVISION_SESSIONS_COLLECTION)
-        .where("status", "==", SupervisionSessionStatus.SCHEDULED.value)
-        .limit(max(1, limit))
-        .stream()
-    )
+    supabase = get_supabase_client()
+    result = supabase.table(SUPERVISION_SESSIONS_COLLECTION).select("*").eq("status", SupervisionSessionStatus.SCHEDULED.value).limit(max(1, limit)).execute()
+    docs = result.data or []
 
     processed = 0
     notified = 0
     skipped = 0
 
-    for doc in docs:
-        session = doc.to_dict() or {}
+    for session in docs:
         reminders = session.get("reminders") if isinstance(session.get("reminders"), dict) else {}
         changed = False
 
@@ -1181,13 +1176,12 @@ async def process_due_supervision_reminders(limit: int = 120) -> Dict[str, Any]:
 
         if changed:
             processed += 1
-            firebase_service.db.collection(SUPERVISION_SESSIONS_COLLECTION).document(str(session.get("id") or doc.id)).set(
+            supabase.table(SUPERVISION_SESSIONS_COLLECTION).update(
                 {
                     "reminders": reminders,
                     "updated_at": _utc_now_naive(),
-                },
-                merge=True,
-            )
+                }
+            ).eq("id", str(session.get("id") or "")).execute()
 
     return {
         "processed_sessions": processed,

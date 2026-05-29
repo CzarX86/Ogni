@@ -1,6 +1,6 @@
 # Prontuário e Evoluções Clínicas
 
-O **Prontuário Eletrônico** do RorschApp é o local sagrado onde a prática clínica é documentada. Ele foi desenvolvido para garantir a rastreabilidade histórica do paciente, oferecendo segurança jurídica e suporte ao raciocínio clínico.
+O **Prontuário Eletrônico** do Ogni é o local sagrado onde a prática clínica é documentada. Ele foi desenvolvido para garantir a rastreabilidade histórica do paciente, oferecendo segurança jurídica e suporte ao raciocínio clínico.
 
 ## Estrutura de Registros
 

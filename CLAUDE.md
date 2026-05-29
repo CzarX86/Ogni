@@ -1,4 +1,4 @@
-# PsicoSecretary
+# Ogni
 
 Sistema de gestão para psicólogas clínicas com Supabase. Em migração de Firebase/Firestore para Supabase.
 
@@ -33,3 +33,7 @@ See `.planning/STATE.md` for current state.
 - Supabase local via CLI + Docker
 - Mock auth for development
 - RLS on all tables, no exceptions
+
+## Coding Style
+
+Follow `andrej-karpathy-skills:karpathy-guidelines` skill — invoke on every session.

@@ -74,7 +74,7 @@ const groupedDocs = docRegistry.reduce((acc, doc) => {
         <span class="font-bold text-xl tracking-tight text-slate-800 underline decoration-slate-300 underline-offset-4">Documentação</span>
       </div>
       <div class="flex items-center gap-4">
-        <span class="text-xs font-medium text-slate-400 uppercase tracking-widest hidden sm:block">RorschApp v1.0</span>
+        <span class="text-xs font-medium text-slate-400 uppercase tracking-widest hidden sm:block">Ogni v1.0</span>
       </div>
     </header>
 

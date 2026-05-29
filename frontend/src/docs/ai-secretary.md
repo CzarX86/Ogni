@@ -1,6 +1,6 @@
 # Secretária Virtual Inteligente (Agno)
 
-A **Secretária IA** é o diferencial tecnológico do RorschApp. Alimentada pelo framework **Agno**, ela não é apenas um chatbot, mas um agente inteligente capaz de interagir com as ferramentas da sua clínica para automatizar seu fluxo de trabalho.
+A **Secretária IA** é o diferencial tecnológico do Ogni. Alimentada pelo framework **Agno**, ela não é apenas um chatbot, mas um agente inteligente capaz de interagir com as ferramentas da sua clínica para automatizar seu fluxo de trabalho.
 
 ## Capacidades Avançadas
 
@@ -63,7 +63,7 @@ A interface da Secretária IA é representada por uma **Orbe Rorschach**. Ela n�
 
 ### Comparativo de Evolução: Personalidade e Tom
 
-Para alinhar a inteligência ao visual enigmático, a personalidade da RorschApp foi elevada:
+Para alinhar a inteligência ao visual enigmático, a personalidade da Ogni foi elevada:
 
 | Atributo       | Versão Legada (Secretária)       | Versão Rorschach (Analista de Fluxo)               |
 | :------------- | :------------------------------- | :------------------------------------------------- |

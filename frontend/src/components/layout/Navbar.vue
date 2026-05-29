@@ -462,7 +462,7 @@ watch(recentTasks, (tasks) => {
     <div class="flex h-16 items-center px-4 md:px-8 max-w-7xl mx-auto justify-between">
       <div class="flex items-center gap-3">
         <AssistantOrb :size="36" variant="logo" state="idle" :audio-reactive="false" class="flex-shrink-0" />
-        <span class="font-bold text-lg hidden md:block text-slate-900">RorschApp</span>
+        <span class="font-bold text-lg hidden md:block text-slate-900">Ogni</span>
       </div>
 
       <div class="hidden md:flex items-center gap-2">
@@ -669,7 +669,7 @@ watch(recentTasks, (tasks) => {
           <SheetContent side="left" class="w-[300px] sm:w-[350px] flex flex-col gap-6">
             <div class="flex items-center gap-3 px-2">
               <AssistantOrb :size="36" variant="logo" state="idle" :audio-reactive="false" class="flex-shrink-0" />
-              <span class="font-bold text-lg">RorschApp</span>
+              <span class="font-bold text-lg">Ogni</span>
             </div>
 
             <Separator />

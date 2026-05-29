@@ -1,6 +1,6 @@
 # Integração com WhatsApp
 
-O RorschApp utiliza o WhatsApp como canal principal de comunicação e autenticação, garantindo que o psicólogo e seus pacientes estejam sempre conectados de forma fluida e segura.
+O Ogni utiliza o WhatsApp como canal principal de comunicação e autenticação, garantindo que o psicólogo e seus pacientes estejam sempre conectados de forma fluida e segura.
 
 ## Autenticação via WhatsApp (Login)
 
