@@ -49,16 +49,16 @@ Plans:
 - Lembretes de consulta
 - Comunicação psicóloga-paciente
 - Templates de mensagem aprovados
-**Status:** Planned
+**Status:** Complete
 **Dependências:** Fase 2
 **Plans:** 5 plans
 
 Plans:
-- [ ] 03-01-PLAN.md — Schema (message_templates, whatsapp_outbox, chat_messages) + RLS + seed defaults + WhatsAppDispatcher storage migration (Firestore -> PostgreSQL) [BLOCKING]
-- [ ] 03-02-PLAN.md — Backend: Placeholder engine + Webhook handler + Chat/Templates/Settings API endpoints
-- [ ] 03-03-PLAN.md — Backend: Confirmation trigger (attendance.py status->confirmado) + Reminder scheduler (APScheduler, 15min)
-- [ ] 03-04-PLAN.md — Frontend: Service layer (whatsapp.ts) + Composables (useChat, useTemplates, useWhatsAppSettings)
-- [ ] 03-05-PLAN.md — Frontend: PatientChat.vue + MessageTemplateEditor.vue + WhatsAppNotificationToggles.vue + integracao nas views
+- [x] 03-01-PLAN.md — Schema (message_templates, whatsapp_outbox, chat_messages) + RLS + seed defaults + WhatsAppDispatcher storage migration (Firestore -> PostgreSQL) [BLOCKING]
+- [x] 03-02-PLAN.md — Backend: Placeholder engine + Webhook handler + Chat/Templates/Settings API endpoints
+- [x] 03-03-PLAN.md — Backend: Confirmation trigger (attendance.py status->confirmado) + Reminder scheduler (APScheduler, 15min)
+- [x] 03-04-PLAN.md — Frontend: Service layer (whatsapp.ts) + Composables (useChat, useTemplates, useWhatsAppSettings)
+- [x] 03-05-PLAN.md — Frontend: PatientChat.vue + MessageTemplateEditor.vue + WhatsAppNotificationToggles.vue + integracao nas views
 
 ## Fase 4: Migração de Funcionalidades Existentes
 **Objetivo:** Migrar o restante das funcionalidades clínicas e financeiras diretamente para o PostgreSQL (Supabase), completando a transição definitiva.
