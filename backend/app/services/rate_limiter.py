@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Tuple
+import logging
 import threading
 
 
@@ -12,6 +13,18 @@ class RateLimitExceeded(Exception):
 
 
 # In-memory rate limiter (replaces Firestore-based implementation)
+# WARNING: This state is lost on server restart and does not work across
+# multiple instances (horizontal scaling). After restart, rate limits reset,
+# allowing an attacker to bypass per-hour limits by timing requests around
+# restarts. For production with multiple workers, switch to PostgreSQL-based
+# rate limiting or Redis.
+logger = logging.getLogger("psicosecretary")
+logger.warning(
+    "Rate limiter is in-memory only. State is lost on restart and does not "
+    "scale across multiple instances. Consider using PostgreSQL or Redis for "
+    "production deployments."
+)
+
 _cache: Dict[str, Tuple[int, datetime, int]] = {}  # key -> (count, window_end, window_seconds)
 _cache_lock = threading.Lock()
 
