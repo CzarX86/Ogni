@@ -1,8 +1,7 @@
 """Admin Overview Dashboard Module
 
 Endpoints for admin overview, AI insights, and finance dashboard.
-Extracted from the monolithic admin.py. Migrated to supabase-py for
-psychologists and ai_usage_logs. chat_feedback remains in Firestore.
+Fully migrated from Firebase to supabase-py.
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import List, Optional, Dict, Any
@@ -11,7 +10,6 @@ from zoneinfo import ZoneInfo
 
 from app.services.auth import get_current_user, is_owner
 from app.services.supabase import get_supabase_client
-from app.services.firebase import firebase_service
 from ._shared import (
     _ensure_owner,
     _to_iso,
@@ -82,14 +80,11 @@ async def get_admin_overview(owner: bool = Depends(is_owner)):
         if (not setup_completed) or subscription_status in {"inactive", "past_due", "canceled"}:
             support_pending += 1
 
-    # chat_feedback stays in Firestore
-    feedback_docs = list(firebase_service.db.collection("chat_feedback").stream())
-    feedback_pending = 0
-    for doc in feedback_docs:
-        item = doc.to_dict() or {}
-        status = item.get("status") or "pending_curation"
-        if status == "pending_curation":
-            feedback_pending += 1
+    # chat_feedback via Supabase
+    supabase = get_supabase_client()
+    feedback_result = supabase.table("chat_feedback").select("status").execute()
+    feedback_docs = feedback_result.data or []
+    feedback_pending = sum(1 for item in feedback_docs if (item.get("status") or "pending_curation") == "pending_curation")
 
     return {
         "total_psychologists": total_psychologists,

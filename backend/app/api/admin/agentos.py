@@ -1,8 +1,7 @@
 """Admin AgentOS Management Module
 
 Endpoints for managing AgentOS access and monitoring.
-Migrated from firebase_service to supabase-py for most operations.
-ai_action_events remains in Firestore (no Supabase table yet).
+Fully migrated from Firebase to supabase-py.
 """
 from fastapi import APIRouter, Depends, HTTPException
 from typing import Dict, Any
@@ -17,7 +16,6 @@ from app.services.agentos import (
     create_agentos_router,
 )
 from app.services.supabase import get_supabase_client
-from app.services.firebase import firebase_service
 from app.services.usage_tracker import usage_tracker
 from ._shared import _ensure_owner, _to_iso_deep
 
@@ -130,17 +128,13 @@ async def list_agent_actions(
 ):
     _ensure_owner(owner)
 
-    db = firebase_service.db
-    query = (
-        db.collection("ai_action_events")
-        .order_by("timestamp", direction="DESCENDING")
+    supabase = get_supabase_client()
+    result = (
+        supabase.table("ai_action_events")
+        .select("*")
+        .order("timestamp", desc=True)
         .limit(limit)
-        .get()
+        .execute()
     )
 
-    actions = []
-    for doc in query:
-        data = doc.to_dict()
-        actions.append({"id": doc.id, **data})
-
-    return {"actions": _to_iso_deep(actions)}
+    return {"actions": _to_iso_deep(result.data or [])}

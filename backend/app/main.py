@@ -46,6 +46,7 @@ from app.api.auth_public import router as auth_public_router
 from app.api.accountants_public import router as accountants_public_router
 
 from app.services.health_check import get_health_check_service
+from app.services.supabase import get_supabase_client
 from app.services.whatsapp_dispatcher import whatsapp_dispatcher
 
 app = FastAPI(title="RorschApp API", version="0.1.0", redirect_slashes=False)
@@ -323,10 +324,10 @@ async def get_system_health():
             }
         }
 
-    db = health_service.db
-    doc = db.collection("system_health").document("evolution_api").get()
-    if doc.exists:
-        data = doc.to_dict()
+    supabase = get_supabase_client()
+    result = supabase.table("system_health").select("*").eq("health_key", "evolution_api").execute()
+    if result.data:
+        data = result.data[0]
         return {
             "evolution_api": {
                 "status": data.get("status"),

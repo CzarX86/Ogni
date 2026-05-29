@@ -6,7 +6,7 @@ usage summaries, logs and statements.
 """
 
 from fastapi import APIRouter, Depends, HTTPException
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from app.services.auth import get_psychologist_id
 from app.services.usage_tracker import usage_tracker
 from app.models.schemas import AIUsageLog
@@ -63,6 +63,39 @@ def _normalized_usage_logs(logs: List[AIUsageLog]) -> List[AIUsageLog]:
     pricing_rules = usage_tracker.list_pricing_rules()
     return [_normalize_usage_log(log, pricing_rules=pricing_rules) for log in logs]
 
+
+def _query_usage_logs(*, tenant_id: str, user_id: Optional[str] = None,
+                      call_type: Optional[str] = None,
+                      start_date: Optional[str] = None,
+                      end_date: Optional[str] = None,
+                      limit: Optional[int] = None) -> List[AIUsageLog]:
+    """Query ai_usage_logs table with optional filters, returning AIUsageLog instances."""
+    supabase = get_supabase_client()
+    query = supabase.table("ai_usage_logs").select("*").eq("tenant_id", tenant_id)
+    if call_type:
+        query = query.eq("call_type", call_type)
+    if start_date:
+        try:
+            start_dt = datetime.fromisoformat(start_date)
+            if len(start_date) == 10:
+                start_dt = start_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+            query = query.gte("timestamp", start_dt.isoformat())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid start_date format. Use ISO.")
+    if end_date:
+        try:
+            end_dt = datetime.fromisoformat(end_date)
+            if len(end_date) == 10:
+                end_dt = end_dt.replace(hour=23, minute=59, second=59, microsecond=999999)
+            query = query.lte("timestamp", end_dt.isoformat())
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid end_date format. Use ISO.")
+    if limit:
+        query = query.limit(limit)
+    result = query.execute()
+    return [AIUsageLog(**item) for item in (result.data or [])]
+
+
 @router.get("/summary")
 async def get_usage_summary_me(psychologist_id: str = Depends(get_psychologist_id)):
     """Return a brief usage summary for the authenticated tenant.
@@ -70,16 +103,15 @@ async def get_usage_summary_me(psychologist_id: str = Depends(get_psychologist_i
     The summary aggregates tokens and estimated costs for logs belonging
     to the requesting user.
     """
-    filters = [("tenant_id", "==", psychologist_id)]
-    logs = firebase_service.list("ai_usage_logs", AIUsageLog, filters=filters)
+    logs = _query_usage_logs(tenant_id=psychologist_id, user_id=psychologist_id)
     # Only logs created by the current user
     logs = [log for log in logs if log.user_id == psychologist_id]
     logs = _normalized_usage_logs(logs)
-    
+
     total_tokens = sum(log.total_tokens for log in logs)
     total_cost_usd = sum(log.estimated_cost_usd for log in logs)
     total_cost_brl = sum(log.estimated_cost_brl for log in logs)
-    
+
     return {
         "tenant_id": psychologist_id,
         "total_tokens": total_tokens,
@@ -88,13 +120,14 @@ async def get_usage_summary_me(psychologist_id: str = Depends(get_psychologist_i
         "interaction_count": len(logs)
     }
 
+
 @router.get("/logs", response_model=List[AIUsageLog])
 async def get_usage_logs_me(psychologist_id: str = Depends(get_psychologist_id)):
     """List normalized usage logs for the calling tenant."""
-    filters = [("tenant_id", "==", psychologist_id)]
-    logs = firebase_service.list("ai_usage_logs", AIUsageLog, filters=filters)
+    logs = _query_usage_logs(tenant_id=psychologist_id)
     logs = [log for log in logs if log.user_id == psychologist_id]
     return _normalized_usage_logs(logs)
+
 
 @router.get("/statement")
 async def get_usage_statement(
@@ -109,27 +142,13 @@ async def get_usage_statement(
     Supports optional filtering by call type and date range. The returned
     items are normalized usage log dicts sorted newest-first.
     """
-    filters = [("tenant_id", "==", psychologist_id)]
-    if call_type:
-        filters.append(("call_type", "==", call_type))
-    if start_date:
-        try:
-            start_dt = datetime.fromisoformat(start_date)
-            if len(start_date) == 10:
-                start_dt = start_dt.replace(hour=0, minute=0, second=0, microsecond=0)
-            filters.append(("timestamp", ">=", start_dt))
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid start_date format. Use ISO.")
-    if end_date:
-        try:
-            end_dt = datetime.fromisoformat(end_date)
-            if len(end_date) == 10:
-                end_dt = end_dt.replace(hour=23, minute=59, second=59, microsecond=999999)
-            filters.append(("timestamp", "<=", end_dt))
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid end_date format. Use ISO.")
-
-    logs = firebase_service.list("ai_usage_logs", AIUsageLog, filters=filters, limit=limit)
+    logs = _query_usage_logs(
+        tenant_id=psychologist_id,
+        call_type=call_type,
+        start_date=start_date,
+        end_date=end_date,
+        limit=limit,
+    )
     logs = [log for log in logs if log.user_id == psychologist_id]
     logs = _normalized_usage_logs(logs)
 
@@ -141,6 +160,7 @@ async def get_usage_statement(
         "count": len(logs)
     }
 
+
 @router.get("/{tenant_id}", response_model=List[AIUsageLog])
 async def get_tenant_usage(tenant_id: str, psychologist_id: str = Depends(get_psychologist_id)):
     """Return normalized usage logs for a tenant.
@@ -149,9 +169,9 @@ async def get_tenant_usage(tenant_id: str, psychologist_id: str = Depends(get_ps
     """
     if tenant_id != psychologist_id:
         raise HTTPException(status_code=403, detail="Acesso negado.")
-    filters = [("tenant_id", "==", psychologist_id)]
-    logs = firebase_service.list("ai_usage_logs", AIUsageLog, filters=filters)
+    logs = _query_usage_logs(tenant_id=psychologist_id)
     return _normalized_usage_logs(logs)
+
 
 @router.get("/{tenant_id}/summary")
 async def get_usage_summary(tenant_id: str, psychologist_id: str = Depends(get_psychologist_id)):
@@ -161,14 +181,13 @@ async def get_usage_summary(tenant_id: str, psychologist_id: str = Depends(get_p
     """
     if tenant_id != psychologist_id:
         raise HTTPException(status_code=403, detail="Acesso negado.")
-    filters = [("tenant_id", "==", psychologist_id)]
-    logs = firebase_service.list("ai_usage_logs", AIUsageLog, filters=filters)
+    logs = _query_usage_logs(tenant_id=psychologist_id)
     logs = _normalized_usage_logs(logs)
-    
+
     total_tokens = sum(log.total_tokens for log in logs)
     total_cost_usd = sum(log.estimated_cost_usd for log in logs)
     total_cost_brl = sum(log.estimated_cost_brl for log in logs)
-    
+
     return {
         "tenant_id": psychologist_id,
         "total_tokens": total_tokens,

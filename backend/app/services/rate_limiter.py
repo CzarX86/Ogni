@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from typing import Tuple
-
-from firebase_admin import firestore as admin_firestore
-
-from app.services.firebase import get_firestore_client
+from typing import Dict, Tuple
+import threading
 
 
 class RateLimitExceeded(Exception):
     def __init__(self, retry_after_seconds: int, message: str):
         super().__init__(message)
         self.retry_after_seconds = retry_after_seconds
+
+
+# In-memory rate limiter (replaces Firestore-based implementation)
+_cache: Dict[str, Tuple[int, datetime, int]] = {}  # key -> (count, window_end, window_seconds)
+_cache_lock = threading.Lock()
 
 
 def _utc_now() -> datetime:
@@ -27,44 +29,29 @@ def enforce_rate_limit(scope: str, key: str, limit: int, window_seconds: int) ->
     """
     Increments the scoped counter and raises if limit is exceeded.
 
+    Uses an in-memory dict with TTL-based window management.
     Returns (count, retry_after_seconds).
     """
     if limit <= 0:
         return 0, 0
 
-    db = get_firestore_client()
     now = _utc_now()
     start = _window_start(now, window_seconds)
     end = start + timedelta(seconds=window_seconds)
-    doc_id = f"{scope}:{key}:{int(start.timestamp())}"
-    ref = db.collection("rate_limit_counters").document(doc_id)
+    cache_key = f"{scope}:{key}:{int(start.timestamp())}"
 
-    @admin_firestore.transactional
-    def _txn(transaction):
-        snap = ref.get(transaction=transaction)
-        if snap.exists:
-            data = snap.to_dict() or {}
-            count = int(data.get("count", 0)) + 1
-            transaction.update(ref, {"count": count, "updated_at": now})
-        else:
-            count = 1
-            transaction.set(
-                ref,
-                {
-                    "id": doc_id,
-                    "scope": scope,
-                    "key": key,
-                    "count": count,
-                    "window_start": start,
-                    "window_end": end,
-                    "created_at": now,
-                    "updated_at": now,
-                },
-            )
-        return count
+    with _cache_lock:
+        count, window_end, stored_window = _cache.get(cache_key, (0, end, window_seconds))
 
-    count = _txn(db.transaction())
-    retry_after = max(int((end - now).total_seconds()), 1)
+        # If window has expired, reset
+        if now >= window_end:
+            count = 0
+            window_end = end
+
+        count += 1
+        _cache[cache_key] = (count, window_end, window_seconds)
+
+    retry_after = max(int((window_end - now).total_seconds()), 1)
     if count > limit:
         raise RateLimitExceeded(retry_after, f"Rate limit exceeded for scope={scope}")
 

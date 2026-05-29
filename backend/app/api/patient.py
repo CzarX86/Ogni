@@ -4,11 +4,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from firebase_admin import auth as firebase_auth
 
-from app.models.schemas import Appointment, Patient, Psychologist
 from app.services.auth import get_current_user, get_roles_for_user
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 
 router = APIRouter(prefix="/patient", tags=["patient"])
 
@@ -36,19 +34,20 @@ def _patient_context(user: Dict[str, Any]) -> Dict[str, str]:
 @router.get("/me")
 async def get_patient_me(user: Dict[str, Any] = Depends(get_current_user)):
     ctx = _patient_context(user)
-    patient = firebase_service.get("patients", ctx["patient_id"], Patient)
-    if not patient or patient.psychologist_id != ctx["psychologist_id"]:
+    supabase = get_supabase_client()
+    patient_result = supabase.table("patients").select("*").eq("id", ctx["patient_id"]).execute()
+    if not patient_result.data or patient_result.data[0].get("psychologist_id") != ctx["psychologist_id"]:
         raise HTTPException(status_code=404, detail="Paciente não encontrado.")
 
     # Per-user onboarding state
-    onboarding = (
-        firebase_service.db.collection("patient_users").document(ctx["uid"]).get().to_dict()
-        if ctx["uid"]
-        else {}
-    ) or {}
+    onboarding = {}
+    if ctx["uid"]:
+        pu_result = supabase.table("patient_users").select("*").eq("uid", ctx["uid"]).execute()
+        if pu_result.data:
+            onboarding = pu_result.data[0]
     onboarding_status = onboarding.get("onboarding_status") or "pending"
     return {
-        "patient": patient.model_dump(),
+        "patient": patient_result.data[0],
         "onboarding_status": onboarding_status,
         "onboarding_completed_at": onboarding.get("onboarding_completed_at"),
         "onboarding_deferred_at": onboarding.get("onboarding_deferred_at"),
@@ -62,11 +61,10 @@ async def list_patient_appointments(
     user: Dict[str, Any] = Depends(get_current_user),
 ):
     ctx = _patient_context(user)
-    filters = [
-        ("patient_id", "==", ctx["patient_id"]),
-        ("psychologist_id", "==", ctx["psychologist_id"]),
-    ]
-    appointments = firebase_service.list("appointments", Appointment, filters=filters)
+    supabase = get_supabase_client()
+    query = supabase.table("appointments").select("*").eq("patient_id", ctx["patient_id"]).eq("psychologist_id", ctx["psychologist_id"])
+    result = query.execute()
+    appointments = result.data or []
 
     def _date_only(value: Optional[str]) -> Optional[datetime]:
         if not value:
@@ -83,12 +81,18 @@ async def list_patient_appointments(
 
     out = []
     for appt in appointments:
-        start_time = appt.start_time if appt.start_time.tzinfo else appt.start_time.replace(tzinfo=timezone.utc)
+        start_time_str = appt.get("start_time")
+        if not start_time_str:
+            continue
+        try:
+            start_time = datetime.fromisoformat(start_time_str.replace("Z", "+00:00"))
+        except Exception:
+            continue
         if start_dt and start_time < start_dt:
             continue
         if end_dt and start_time >= end_dt:
             continue
-        out.append(appt.model_dump())
+        out.append(appt)
 
     out.sort(key=lambda item: item.get("start_time") or "", reverse=False)
     return out
@@ -97,13 +101,13 @@ async def list_patient_appointments(
 @router.get("/contracts")
 async def get_patient_contracts(user: Dict[str, Any] = Depends(get_current_user)):
     ctx = _patient_context(user)
-    psychologist = firebase_service.get("psychologists", ctx["psychologist_id"], Psychologist)
-    if not psychologist:
+    supabase = get_supabase_client()
+    psy_result = supabase.table("psychologists").select("settings").eq("id", ctx["psychologist_id"]).execute()
+    if not psy_result.data:
         raise HTTPException(status_code=404, detail="Profissional não encontrado.")
-    base_contract = []
-    try:
-        base_contract = list(getattr(psychologist.settings, "base_contract", []) or [])
-    except Exception:
+    settings = psy_result.data[0].get("settings") or {}
+    base_contract = settings.get("base_contract", [])
+    if not isinstance(base_contract, list):
         base_contract = []
     return {"base_contract": base_contract}
 
@@ -112,17 +116,15 @@ async def get_patient_contracts(user: Dict[str, Any] = Depends(get_current_user)
 async def complete_patient_onboarding(user: Dict[str, Any] = Depends(get_current_user)):
     ctx = _patient_context(user)
     now = _utc_now()
-    firebase_service.db.collection("patient_users").document(ctx["uid"]).set(
-        {
-            "uid": ctx["uid"],
-            "patient_id": ctx["patient_id"],
-            "psychologist_id": ctx["psychologist_id"],
-            "onboarding_status": "completed",
-            "onboarding_completed_at": now,
-            "updated_at": now,
-        },
-        merge=True,
-    )
+    supabase = get_supabase_client()
+    supabase.table("patient_users").upsert({
+        "uid": ctx["uid"],
+        "patient_id": ctx["patient_id"],
+        "psychologist_id": ctx["psychologist_id"],
+        "onboarding_status": "completed",
+        "onboarding_completed_at": now.isoformat(),
+        "updated_at": now.isoformat(),
+    }, on_conflict="id").execute()
     return {"ok": True, "onboarding_status": "completed"}
 
 
@@ -130,17 +132,15 @@ async def complete_patient_onboarding(user: Dict[str, Any] = Depends(get_current
 async def defer_patient_onboarding(user: Dict[str, Any] = Depends(get_current_user)):
     ctx = _patient_context(user)
     now = _utc_now()
-    firebase_service.db.collection("patient_users").document(ctx["uid"]).set(
-        {
-            "uid": ctx["uid"],
-            "patient_id": ctx["patient_id"],
-            "psychologist_id": ctx["psychologist_id"],
-            "onboarding_status": "deferred",
-            "onboarding_deferred_at": now,
-            "updated_at": now,
-        },
-        merge=True,
-    )
+    supabase = get_supabase_client()
+    supabase.table("patient_users").upsert({
+        "uid": ctx["uid"],
+        "patient_id": ctx["patient_id"],
+        "psychologist_id": ctx["psychologist_id"],
+        "onboarding_status": "deferred",
+        "onboarding_deferred_at": now.isoformat(),
+        "updated_at": now.isoformat(),
+    }, on_conflict="id").execute()
     return {"ok": True, "onboarding_status": "deferred"}
 
 
@@ -150,19 +150,22 @@ async def link_patient_account(payload: Dict[str, Any], user: Dict[str, Any] = D
     if not link_ticket:
         raise HTTPException(status_code=400, detail="Link inválido.")
 
-    ticket_ref = firebase_service.db.collection("patient_link_tickets").document(link_ticket)
-    ticket_snap = ticket_ref.get()
-    if not ticket_snap.exists:
+    supabase = get_supabase_client()
+    ticket_result = supabase.table("invitations").select("*").eq("token", link_ticket).execute()
+    if not ticket_result.data:
         raise HTTPException(status_code=404, detail="Link inválido ou expirado.")
-    ticket = ticket_snap.to_dict() or {}
+    ticket = ticket_result.data[0]
     if ticket.get("used") is True:
         raise HTTPException(status_code=400, detail="Este link já foi utilizado.")
 
     expires_at = ticket.get("expires_at")
-    if isinstance(expires_at, datetime):
-        expiry = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)
-        if expiry < _utc_now():
-            raise HTTPException(status_code=400, detail="Este link expirou.")
+    if isinstance(expires_at, str):
+        try:
+            expiry = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+            if expiry < _utc_now():
+                raise HTTPException(status_code=400, detail="Este link expirou.")
+        except Exception:
+            pass
 
     verified_phone = str(ticket.get("verified_phone") or "").strip()
     verified_email = str(ticket.get("verified_email") or "").strip().lower()
@@ -190,50 +193,40 @@ async def link_patient_account(payload: Dict[str, Any], user: Dict[str, Any] = D
     onboarding_deferred_at = payload.get("onboarding_deferred_at")
 
     now = _utc_now()
-    firebase_service.db.collection("patient_users").document(uid).set(
-        {
-            "uid": uid,
-            "patient_id": patient_id,
-            "psychologist_id": psychologist_id,
-            "onboarding_status": onboarding_status,
-            "onboarding_completed_at": datetime.fromtimestamp(onboarding_completed_at / 1000, tz=timezone.utc)
-            if isinstance(onboarding_completed_at, (int, float))
-            else None,
-            "onboarding_deferred_at": datetime.fromtimestamp(onboarding_deferred_at / 1000, tz=timezone.utc)
-            if isinstance(onboarding_deferred_at, (int, float))
-            else None,
-            "updated_at": now,
-            "created_at": now,
-            "last_login_at": now,
-        },
-        merge=True,
-    )
+    supabase.table("patient_users").upsert({
+        "uid": uid,
+        "patient_id": patient_id,
+        "psychologist_id": psychologist_id,
+        "onboarding_status": onboarding_status,
+        "onboarding_completed_at": datetime.fromtimestamp(onboarding_completed_at / 1000, tz=timezone.utc).isoformat()
+        if isinstance(onboarding_completed_at, (int, float))
+        else None,
+        "onboarding_deferred_at": datetime.fromtimestamp(onboarding_deferred_at / 1000, tz=timezone.utc).isoformat()
+        if isinstance(onboarding_deferred_at, (int, float))
+        else None,
+        "last_login_at": now.isoformat(),
+    }, on_conflict="id").execute()
 
-    # Set custom claims to scope the frontend & API.
+    # Set app metadata via Supabase Auth admin API
     try:
-        existing_user = firebase_auth.get_user(uid)
-        existing_claims = existing_user.custom_claims or {}
-        existing_roles = existing_claims.get("roles")
-        if isinstance(existing_roles, list):
-            roles = [str(r).strip() for r in existing_roles if isinstance(r, str) and str(r).strip()]
-        elif isinstance(existing_roles, str):
-            roles = [existing_roles.strip()] if existing_roles.strip() else []
-        else:
-            roles = []
-        if "patient" not in roles:
-            roles.append("patient")
-        firebase_auth.set_custom_user_claims(
-            uid,
-            {
-                **existing_claims,
-                "roles": roles,
+        existing_roles = user.get("roles") or user.get("role") or []
+        if isinstance(existing_roles, str):
+            existing_roles = [existing_roles]
+        if "patient" not in existing_roles:
+            existing_roles = list(existing_roles) + ["patient"]
+        supabase.auth.admin.update_user_by_id(uid, {
+            "app_metadata": {
+                "roles": existing_roles,
                 "patient_id": patient_id,
                 "psychologist_id": psychologist_id,
-            },
-        )
+            }
+        })
     except Exception:
-        # Best-effort: token refresh may lag on some environments.
         raise HTTPException(status_code=503, detail="Não foi possível concluir o vínculo agora. Tente novamente.")
 
-    ticket_ref.set({"used": True, "used_at": now, "updated_at": now}, merge=True)
+    supabase.table("invitations").update({
+        "used": True,
+        "used_at": now.isoformat(),
+        "status": "accepted",
+    }).eq("token", link_ticket).execute()
     return {"ok": True}

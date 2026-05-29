@@ -1,9 +1,8 @@
 """
-Tests for patient CRUD migration from firebase_service to supabase-py.
+Tests for patient CRUD migration from Firebase to supabase-py.
 
 These tests verify that patient CRUD endpoints use supabase-py operations
-instead of Firebase Firestore, while non-migrated endpoints (evolution_notes,
-trackers, AI) still use firebase_service.
+instead of Firebase Firestore. All endpoints now use supabase-py exclusively.
 """
 
 import pytest
@@ -21,13 +20,6 @@ from fastapi.testclient import TestClient
 
 # Third-party module mocks
 sys.modules["supabase"] = MagicMock()
-sys.modules["firebase_admin"] = MagicMock()
-sys.modules["firebase_admin.credentials"] = MagicMock()
-sys.modules["firebase_admin.auth"] = MagicMock()
-sys.modules["google.cloud.firestore_v1"] = MagicMock()
-sys.modules["google.cloud.firestore_v1.base_query"] = MagicMock()
-sys.modules["google.cloud.firestore_v1.base_query"].FieldFilter = MagicMock()
-sys.modules["google.cloud.firestore"] = MagicMock()
 
 # Mock ALL app.services submodules (except auth, which we need)
 _svc_mocks = {}
@@ -59,7 +51,6 @@ for mod_name in [
     "app.services.calendar_links",
     "app.services.supervision_privacy_guard",
     "app.services.supervision_profile_prefill",
-    "app.services.firebase",
 ]:
     m = MagicMock()
     _svc_mocks[mod_name] = m
@@ -70,11 +61,6 @@ avatar_mod = MagicMock()
 avatar_mod.build_patient_avatar_fields = AsyncMock(return_value={})
 avatar_mod.resolve_avatar_url = AsyncMock(return_value=None)
 sys.modules["app.services.avatar_resolver"] = avatar_mod
-
-# Set up firebase_service mock
-sys.modules["app.services.firebase"].firebase_service = MagicMock()
-sys.modules["app.services.firebase"].FirebaseService = MagicMock()
-sys.modules["app.services.firebase"].get_firestore_client = MagicMock()
 
 # Mock ALL app.api submodules
 for mod_name in [

@@ -1,6 +1,5 @@
 """Services Package"""
 
-from .firebase import firebase_service
 from .auth import get_current_user, is_owner, is_accountant, resolve_tenant_id
 from .agent_manager import AgentManager, get_agent_manager
 from .usage_tracker import UsageTrackingService, usage_tracker
@@ -33,7 +32,7 @@ from .supervision_profile_prefill import prefill_supervision_profile
 from .embedding_service import generate_embedding, flatten_note_body
 
 __all__ = [
-    "firebase_service", "get_current_user", "is_owner", "is_accountant", "resolve_tenant_id",
+    "get_current_user", "is_owner", "is_accountant", "resolve_tenant_id",
     "AgentManager", "get_agent_manager", "UsageTrackingService", "usage_tracker",
     "get_prompt_text", "get_prompt_lines", "render_prompt_template", "get_prompt_override", "save_prompt_override", "clear_prompt_override", "get_prompt_definition", "create_prompt_definition", "list_prompt_definitions",
     "run_with_deadline", "run_sync_with_deadline", "AIExecutionDeadlineError", "AIExecutionAttemptsExhaustedError",

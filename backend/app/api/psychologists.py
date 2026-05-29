@@ -3,7 +3,7 @@ from typing import Any, Dict, Optional, List
 from datetime import datetime, timezone
 import time
 from pydantic import BaseModel, Field
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from app.services.auth import (
     get_psychologist_id,
     is_owner,
@@ -84,10 +84,11 @@ def _resolve_allowed_perspective_for_user(user: Dict[str, Any], requested: Optio
 
 
 def _get_psychologist_raw(psychologist_id: str) -> Dict[str, Any]:
-    doc = firebase_service.db.collection("psychologists").document(psychologist_id).get()
-    if not doc.exists:
+    supabase = get_supabase_client()
+    result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
+    if not result.data:
         return {}
-    return doc.to_dict() or {}
+    return result.data[0] or {}
 
 
 def _default_settings_payload() -> Dict[str, Any]:
@@ -117,7 +118,7 @@ class AssistantTaskSyncPayload(BaseModel):
     tasks: List[Dict[str, Any]] = Field(default_factory=list)
 
 
-ASSISTANT_TASKS_COLLECTION = "assistant_task_snapshots"
+ASSISTANT_TASKS_TABLE = "assistant_task_snapshots"
 MAX_ASSISTANT_TASKS = 40
 MAX_ASSISTANT_TASK_HISTORY = 80
 ALLOWED_ASSISTANT_TASK_TYPES = {"reschedule_negotiation", "cancel_now_reschedule_later", "generic"}
@@ -258,6 +259,7 @@ def _log_onboarding_telemetry(
     metadata: Optional[Dict[str, Any]] = None,
     error: Optional[str] = None,
 ) -> None:
+    supabase = get_supabase_client()
     now = datetime.now(timezone.utc)
     payload: Dict[str, Any] = {
         "tenant_id": tenant_id,
@@ -268,10 +270,10 @@ def _log_onboarding_telemetry(
         "step": step,
         "metadata": metadata or {},
         "error": (error or "").strip()[:500] or None,
-        "created_at": now,
-        "updated_at": now,
+        "created_at": now.isoformat(),
+        "updated_at": now.isoformat(),
     }
-    firebase_service.db.collection("onboarding_telemetry").add(payload)
+    supabase.table("onboarding_telemetry").insert(payload).execute()
 
 
 def _resolve_phone_fallback(user: Dict) -> Optional[str]:
@@ -283,10 +285,10 @@ def _resolve_phone_fallback(user: Dict) -> Optional[str]:
     if not uid:
         return None
 
-    docs = firebase_service.db.collection("auth_phone_identities").where("uid", "==", uid).limit(1).stream()
-    for doc in docs:
-        data = doc.to_dict() or {}
-        phone = data.get("phone")
+    supabase = get_supabase_client()
+    result = supabase.table("auth_phone_identities").select("phone").eq("uid", uid).limit(1).execute()
+    if result.data:
+        phone = result.data[0].get("phone")
         if isinstance(phone, str) and phone.strip():
             return phone.strip()
     return None
@@ -300,20 +302,10 @@ async def list_my_notifications(
     """
     Returns latest system notifications for the authenticated psychologist.
     """
-    docs = [
-        doc.to_dict()
-        for doc in firebase_service.db.collection("clinic_notifications")
-        .where("tenant_id", "==", psychologist_id)
-        .limit(limit)
-        .stream()
-    ]
-    docs.sort(
-        key=lambda item: item.get("created_at").timestamp()
-        if hasattr(item.get("created_at"), "timestamp")
-        else 0,
-        reverse=True,
-    )
-    return docs[:limit]
+    supabase = get_supabase_client()
+    result = supabase.table("clinic_notifications").select("*").eq("tenant_id", psychologist_id).order("created_at", desc=True).limit(limit).execute()
+    return result.data or []
+
 
 @router.get("/permissions")
 async def get_permissions(
@@ -335,12 +327,12 @@ async def get_permissions(
 
 @router.get("/me/assistant-tasks")
 async def get_my_assistant_tasks(psychologist_id: str = Depends(get_psychologist_id)):
-    doc_ref = firebase_service.db.collection(ASSISTANT_TASKS_COLLECTION).document(psychologist_id)
-    snapshot = doc_ref.get()
-    if not snapshot.exists:
+    supabase = get_supabase_client()
+    result = supabase.table(ASSISTANT_TASKS_TABLE).select("*").eq("psychologist_id", psychologist_id).limit(1).execute()
+    if not result.data:
         return {"tasks": [], "updated_at": None}
 
-    data = snapshot.to_dict() or {}
+    data = result.data[0]
     raw_tasks = data.get("tasks") if isinstance(data.get("tasks"), list) else []
     normalized_tasks = [
         item
@@ -359,6 +351,7 @@ async def sync_my_assistant_tasks(
     payload: AssistantTaskSyncPayload,
     psychologist_id: str = Depends(get_psychologist_id),
 ):
+    supabase = get_supabase_client()
     normalized_tasks = [
         item
         for item in (_normalize_assistant_task(task) for task in payload.tasks[:MAX_ASSISTANT_TASKS * 2])
@@ -367,31 +360,34 @@ async def sync_my_assistant_tasks(
     normalized_tasks = _sort_assistant_tasks(normalized_tasks)[:MAX_ASSISTANT_TASKS]
     now = datetime.now(timezone.utc)
 
-    doc_ref = firebase_service.db.collection(ASSISTANT_TASKS_COLLECTION).document(psychologist_id)
-    current = doc_ref.get()
-    current_data = current.to_dict() if current.exists else {}
-    created_at = current_data.get("created_at") or now
+    existing = supabase.table(ASSISTANT_TASKS_TABLE).select("created_at").eq("psychologist_id", psychologist_id).limit(1).execute()
+    created_at = existing.data[0]["created_at"] if existing.data else now.isoformat()
 
-    doc_ref.set(
+    supabase.table(ASSISTANT_TASKS_TABLE).upsert(
         {
             "id": psychologist_id,
             "psychologist_id": psychologist_id,
             "tasks": normalized_tasks,
             "task_count": len(normalized_tasks),
             "created_at": created_at,
-            "updated_at": now,
+            "updated_at": now.isoformat(),
         },
-        merge=True,
-    )
-    return {"ok": True, "tasks": normalized_tasks, "updated_at": now}
+        on_conflict="id",
+    ).execute()
+    return {"ok": True, "tasks": normalized_tasks, "updated_at": now.isoformat()}
+
 
 @router.get("/me", response_model=Psychologist)
 async def get_me(user: Dict = Depends(get_current_user)):
     """
     Retrieves the full profile for the authenticated psychologist.
     """
+    supabase = get_supabase_client()
     psychologist_id = user["uid"]
-    psychologist = firebase_service.get("psychologists", psychologist_id, Psychologist)
+
+    result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
+    psychologist = Psychologist(**result.data[0]) if result.data else None
+
     phone_fallback = _resolve_phone_fallback(user)
     if not psychologist:
         avatar_fields = await build_psychologist_avatar_fields(
@@ -407,7 +403,7 @@ async def get_me(user: Dict = Depends(get_current_user)):
             **avatar_fields,
             settings=_default_settings_payload()
         )
-        firebase_service.update("psychologists", psychologist_id, default_profile.model_dump(), user_id=psychologist_id)
+        supabase.table("psychologists").insert(default_profile.model_dump()).execute()
         return default_profile
 
     avatar_fields = await build_psychologist_avatar_fields(
@@ -419,19 +415,22 @@ async def get_me(user: Dict = Depends(get_current_user)):
     has_avatar_updates = any(getattr(psychologist, key, None) != value for key, value in avatar_fields.items())
     has_phone_update = bool(phone_fallback and not psychologist.phone)
     if has_avatar_updates:
-        firebase_service.update("psychologists", psychologist_id, avatar_fields, user_id=psychologist_id)
-        refreshed = firebase_service.get("psychologists", psychologist_id, Psychologist)
-        if refreshed:
+        supabase.table("psychologists").update(avatar_fields).eq("id", psychologist_id).execute()
+        refreshed_result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
+        if refreshed_result.data:
             if has_phone_update:
-                firebase_service.update("psychologists", psychologist_id, {"phone": phone_fallback}, user_id=psychologist_id)
-                refreshed = firebase_service.get("psychologists", psychologist_id, Psychologist)
-            return refreshed
+                supabase.table("psychologists").update({"phone": phone_fallback}).eq("id", psychologist_id).execute()
+                refreshed_result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
+                if refreshed_result.data:
+                    return Psychologist(**refreshed_result.data[0])
+            return Psychologist(**refreshed_result.data[0])
     if has_phone_update:
-        firebase_service.update("psychologists", psychologist_id, {"phone": phone_fallback}, user_id=psychologist_id)
-        refreshed = firebase_service.get("psychologists", psychologist_id, Psychologist)
-        if refreshed:
-            return refreshed
+        supabase.table("psychologists").update({"phone": phone_fallback}).eq("id", psychologist_id).execute()
+        refreshed_result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
+        if refreshed_result.data:
+            return Psychologist(**refreshed_result.data[0])
     return psychologist
+
 
 @router.get("/settings")
 async def get_settings(psychologist_id: str = Depends(get_psychologist_id)):
@@ -480,6 +479,7 @@ async def update_ui_preferences(
     psychologist_id: Optional[str] = Query(default=None),
     user: Dict = Depends(get_current_user),
 ):
+    supabase = get_supabase_client()
     normalized_perspective = _resolve_allowed_perspective_for_user(user, perspective)
     scope_psychologist_id = resolve_finance_scope_for_user(user, psychologist_id)
     raw_psychologist = _get_psychologist_raw(scope_psychologist_id)
@@ -510,12 +510,9 @@ async def update_ui_preferences(
         "ui_by_perspective": next_ui_by_perspective,
     }
 
-    firebase_service.update(
-        "psychologists",
-        scope_psychologist_id,
+    supabase.table("psychologists").update(
         {"settings": next_settings},
-        user_id=user.get("uid", scope_psychologist_id),
-    )
+    ).eq("id", scope_psychologist_id).execute()
 
     return {
         "message": "UI preferences updated successfully",
@@ -557,17 +554,20 @@ async def get_subscription(psychologist_id: str = Depends(get_psychologist_id)):
         "customer_portal_url": raw_subscription.get("customer_portal_url"),
     }
 
+
 @router.post("/settings")
 async def update_settings(settings: Dict, psychologist_id: str = Depends(get_psychologist_id)):
     """
     Updates the settings for the authenticated psychologist.
     """
+    supabase = get_supabase_client()
     raw_psychologist = _get_psychologist_raw(psychologist_id)
     existing_settings = raw_psychologist.get("settings") if isinstance(raw_psychologist.get("settings"), dict) else {}
     patch = settings if isinstance(settings, dict) else {}
     new_settings = _deep_merge_dict(existing_settings, patch)
-    firebase_service.update("psychologists", psychologist_id, {"settings": new_settings}, user_id=psychologist_id)
+    supabase.table("psychologists").update({"settings": new_settings}).eq("id", psychologist_id).execute()
     return {"message": "Settings updated successfully"}
+
 
 @router.post("/profile")
 async def update_profile(
@@ -578,13 +578,16 @@ async def update_profile(
     """
     Updates the top-level profile fields and/or settings.
     """
+    supabase = get_supabase_client()
     started = time.perf_counter()
     psychologist_id = user["uid"]
     setup_completed = bool(profile_data.get("setup_completed"))
     step = 5 if setup_completed else None
 
     try:
-        existing = firebase_service.get("psychologists", psychologist_id, Psychologist)
+        result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
+        existing = Psychologist(**result.data[0]) if result.data else None
+
         avatar_fields = await build_psychologist_avatar_fields(
             payload=profile_data,
             psychologist_id=psychologist_id,
@@ -597,7 +600,7 @@ async def update_profile(
             payload["email"] = user.get("email")
 
         # This will merge the provided fields into the psychologist document
-        firebase_service.update("psychologists", psychologist_id, payload, user_id=psychologist_id)
+        supabase.table("psychologists").update(payload).eq("id", psychologist_id).execute()
         duration_ms = int((time.perf_counter() - started) * 1000)
 
         if setup_completed:
@@ -656,10 +659,13 @@ async def refresh_my_avatar(user: Dict = Depends(get_current_user)):
     """
     Reprocesses avatar sources for the authenticated psychologist.
     """
+    supabase = get_supabase_client()
     psychologist_id = user["uid"]
-    existing = firebase_service.get("psychologists", psychologist_id, Psychologist)
-    if not existing:
+
+    result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
+    if not result.data:
         raise HTTPException(status_code=404, detail="Psychologist profile not found")
+    existing = Psychologist(**result.data[0])
 
     avatar_fields = await build_psychologist_avatar_fields(
         payload={},
@@ -668,8 +674,8 @@ async def refresh_my_avatar(user: Dict = Depends(get_current_user)):
         auth_user=user,
         force_refresh_whatsapp=True,
     )
-    firebase_service.update("psychologists", psychologist_id, avatar_fields, user_id=psychologist_id)
-    refreshed = firebase_service.get("psychologists", psychologist_id, Psychologist)
-    if not refreshed:
+    supabase.table("psychologists").update(avatar_fields).eq("id", psychologist_id).execute()
+    refreshed_result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
+    if not refreshed_result.data:
         raise HTTPException(status_code=500, detail="Failed to refresh profile avatar")
-    return refreshed
+    return Psychologist(**refreshed_result.data[0])

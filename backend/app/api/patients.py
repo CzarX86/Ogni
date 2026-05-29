@@ -1,7 +1,6 @@
 from fastapi import APIRouter, HTTPException, Depends, Query
-from app.services.firebase import firebase_service
-from app.services.auth import get_psychologist_id
 from app.services.supabase import get_supabase_client
+from app.services.auth import get_psychologist_id
 from app.services.clinical_ai import get_clinical_ai_service
 from app.services.evolution_ai import get_evolution_ai_service
 from app.services.model_router import resolve_model_for_task
@@ -28,6 +27,8 @@ from app.models.schemas import (
     PatientFollowUpCreate,
     PatientFollowUpUpdate,
 )
+
+PATIENT_FOLLOWUPS_TABLE = "patient_follow_ups"
 
 
 def _get_owned_patient(patient_id: str, psychologist_id: str) -> Patient:
@@ -78,6 +79,19 @@ def _compute_text_diff_stats(original_text: str, final_text: str) -> Dict:
         "operations_preview": operations[:30],
     }
 
+
+def _evolution_note_from_clinical(note_data: Dict) -> EvolutionNote:
+    """Map a clinical_notes table row to an EvolutionNote model."""
+    body_text = flatten_note_body(note_data.get("body", {}))
+    return EvolutionNote(
+        patient_id=note_data["patient_id"],
+        psychologist_id=note_data["psychologist_id"],
+        content=body_text,
+        date=note_data.get("created_at", datetime.now(timezone.utc).isoformat()),
+        source="ai_assisted" if note_data.get("type") == "ai" else "manual",
+    )
+
+
 @router.post("", response_model=str)
 @router.post("/", response_model=str)
 async def create_patient(patient_in: PatientCreate, psychologist_id: str = Depends(get_psychologist_id)):
@@ -96,6 +110,7 @@ async def create_patient(patient_in: PatientCreate, psychologist_id: str = Depen
     if not result.data:
         raise HTTPException(status_code=500, detail="Failed to create patient")
     return result.data[0]["id"]
+
 
 @router.get("", response_model=List[Patient])
 @router.get("/", response_model=List[Patient])
@@ -130,12 +145,14 @@ async def list_patients(
     result = query.execute()
     return [Patient(**item) for item in result.data]
 
+
 @router.get("/{patient_id}", response_model=Patient)
 async def get_patient(patient_id: str, psychologist_id: str = Depends(get_psychologist_id)):
     """
     Gets details for a specific patient.
     """
     return _get_owned_patient(patient_id, psychologist_id)
+
 
 @router.put("/{patient_id}")
 async def update_patient(patient_id: str, updates: dict, psychologist_id: str = Depends(get_psychologist_id)):
@@ -178,6 +195,7 @@ async def refresh_patient_avatar(patient_id: str, psychologist_id: str = Depends
     if not refreshed.data:
         raise HTTPException(status_code=500, detail="Failed to refresh patient avatar")
     return Patient(**refreshed.data[0])
+
 
 @router.delete("/{patient_id}")
 async def delete_patient(patient_id: str, psychologist_id: str = Depends(get_psychologist_id)):
@@ -227,6 +245,7 @@ async def list_evolution_notes(
         .order("created_at", desc=True)\
         .execute()
     return result.data or []
+
 
 @router.post("/{patient_id}/evolution-notes", response_model=str)
 async def create_evolution_note(
@@ -387,16 +406,18 @@ async def delete_evolution_note(
         .execute()
     return {"message": "Clinical note deleted successfully"}
 
+
 @router.post("/{patient_id}/ai/process-evolution")
 async def process_evolution_note(patient_id: str, payload: Dict[str, str], psychologist_id: str = Depends(get_psychologist_id)):
     """
     Processes a draft evolution note using AI to expand it into a professional format.
     """
+    supabase = get_supabase_client()
     _get_owned_patient(patient_id, psychologist_id)
     draft = payload.get("draft")
     if not draft:
         raise HTTPException(status_code=400, detail="Draft content is required")
-    
+
     model_id = resolve_model_for_task(
         psychologist_id,
         task="evolution",
@@ -433,19 +454,18 @@ async def process_evolution_note(patient_id: str, payload: Dict[str, str], psych
         "requires_human_approval": True,
         "approved_by_human": False,
         "therapist_edits_diff": None,
-        "created_at": datetime.now(timezone.utc),
-        "updated_at": datetime.now(timezone.utc)
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
     }
-    draft_id = firebase_service.create("ai_drafts", draft_record, user_id=psychologist_id)
+    draft_result = supabase.table("ai_drafts").insert(draft_record).execute()
+    draft_id = draft_result.data[0]["id"] if draft_result.data else None
 
     # Link usage log to draft for transparency
-    if usage_log:
-        firebase_service.update(
-            "ai_usage_logs",
-            usage_log.id,
-            {"context_type": "ai_draft", "context_id": draft_id},
-            user_id=psychologist_id
-        )
+    if usage_log and draft_id:
+        supabase.table("ai_usage_logs").update({
+            "context_type": "ai_draft",
+            "context_id": draft_id,
+        }).eq("id", usage_log.id).execute()
 
     return {
         "processed_content": processed_content,
@@ -461,12 +481,13 @@ async def list_patient_trackers(patient_id: str, psychologist_id: str = Depends(
     """
     Lists all follow-up trackers for a specific patient.
     """
+    supabase = get_supabase_client()
     _get_owned_patient(patient_id, psychologist_id)
-    filters = [
-        ("patient_id", "==", patient_id),
-        ("psychologist_id", "==", psychologist_id),
-    ]
-    trackers = firebase_service.list("patient_followups", PatientFollowUp, filters=filters)
+    result = supabase.table(PATIENT_FOLLOWUPS_TABLE).select("*")\
+        .eq("patient_id", patient_id)\
+        .eq("psychologist_id", psychologist_id)\
+        .execute()
+    trackers = [PatientFollowUp(**item) for item in (result.data or [])]
     trackers.sort(key=lambda x: x.created_at, reverse=True)
     return trackers
 
@@ -480,14 +501,17 @@ async def create_patient_tracker(
     """
     Creates a follow-up tracker for a patient.
     """
+    supabase = get_supabase_client()
     _get_owned_patient(patient_id, psychologist_id)
     tracker = PatientFollowUp(
         psychologist_id=psychologist_id,
         patient_id=patient_id,
         **tracker_in.model_dump(exclude_none=True),
     )
-    tracker_id = firebase_service.create("patient_followups", tracker, user_id=psychologist_id)
-    return tracker_id
+    result = supabase.table(PATIENT_FOLLOWUPS_TABLE).insert(tracker.model_dump()).execute()
+    if not result.data:
+        raise HTTPException(status_code=500, detail="Failed to create tracker")
+    return result.data[0]["id"]
 
 
 @router.patch("/{patient_id}/trackers/{tracker_id}", response_model=PatientFollowUp)
@@ -500,21 +524,28 @@ async def update_patient_tracker(
     """
     Updates fields of a follow-up tracker.
     """
+    supabase = get_supabase_client()
     _get_owned_patient(patient_id, psychologist_id)
-    existing = firebase_service.get("patient_followups", tracker_id, PatientFollowUp)
-    if not existing or existing.psychologist_id != psychologist_id or existing.patient_id != patient_id:
+
+    existing_result = supabase.table(PATIENT_FOLLOWUPS_TABLE).select("*").eq("id", tracker_id).execute()
+    if not existing_result.data:
+        raise HTTPException(status_code=404, detail="Tracker not found")
+
+    existing = PatientFollowUp(**existing_result.data[0])
+    if existing.psychologist_id != psychologist_id or existing.patient_id != patient_id:
         raise HTTPException(status_code=404, detail="Tracker not found")
 
     updates = tracker_in.model_dump(exclude_unset=True, exclude_none=True)
     if not updates:
         return existing
 
-    updates["updated_at"] = datetime.now(timezone.utc)
-    firebase_service.update("patient_followups", tracker_id, updates, user_id=psychologist_id)
-    refreshed = firebase_service.get("patient_followups", tracker_id, PatientFollowUp)
-    if not refreshed:
+    updates["updated_at"] = datetime.now(timezone.utc).isoformat()
+    supabase.table(PATIENT_FOLLOWUPS_TABLE).update(updates).eq("id", tracker_id).execute()
+
+    refreshed_result = supabase.table(PATIENT_FOLLOWUPS_TABLE).select("*").eq("id", tracker_id).execute()
+    if not refreshed_result.data:
         raise HTTPException(status_code=500, detail="Failed to update tracker")
-    return refreshed
+    return PatientFollowUp(**refreshed_result.data[0])
 
 
 @router.delete("/{patient_id}/trackers/{tracker_id}", response_model=bool)
@@ -526,11 +557,18 @@ async def delete_patient_tracker(
     """
     Deletes a follow-up tracker.
     """
+    supabase = get_supabase_client()
     _get_owned_patient(patient_id, psychologist_id)
-    existing = firebase_service.get("patient_followups", tracker_id, PatientFollowUp)
-    if not existing or existing.psychologist_id != psychologist_id or existing.patient_id != patient_id:
+
+    existing_result = supabase.table(PATIENT_FOLLOWUPS_TABLE).select("*").eq("id", tracker_id).execute()
+    if not existing_result.data:
         raise HTTPException(status_code=404, detail="Tracker not found")
-    firebase_service.delete("patient_followups", tracker_id, user_id=psychologist_id)
+
+    existing = PatientFollowUp(**existing_result.data[0])
+    if existing.psychologist_id != psychologist_id or existing.patient_id != patient_id:
+        raise HTTPException(status_code=404, detail="Tracker not found")
+
+    supabase.table(PATIENT_FOLLOWUPS_TABLE).delete().eq("id", tracker_id).execute()
     return True
 
 
@@ -543,14 +581,16 @@ async def generate_trackers_with_ai(
     """
     Uses AI to suggest and create follow-up trackers from a text draft and recent evolution notes.
     """
+    supabase = get_supabase_client()
     patient = _get_owned_patient(patient_id, psychologist_id)
     source_text = (payload.get("text") or "").strip()
 
-    note_filters = [
-        ("patient_id", "==", patient_id),
-        ("psychologist_id", "==", psychologist_id),
-    ]
-    notes = firebase_service.list("evolution_notes", EvolutionNote, filters=note_filters)
+    # Query clinical_notes (replaces old Firestore evolution_notes collection)
+    notes_result = supabase.table("clinical_notes").select("*")\
+        .eq("patient_id", patient_id)\
+        .eq("psychologist_id", psychologist_id)\
+        .execute()
+    notes = [_evolution_note_from_clinical(item) for item in (notes_result.data or [])]
     notes.sort(key=lambda x: x.date, reverse=True)
     recent_notes = notes[:6]
 
@@ -579,8 +619,9 @@ async def generate_trackers_with_ai(
             frequency=suggestion.get("frequency") or "semanal",
             source="ai",
         )
-        created_id = firebase_service.create("patient_followups", tracker, user_id=psychologist_id)
-        created_ids.append(created_id)
+        result = supabase.table(PATIENT_FOLLOWUPS_TABLE).insert(tracker.model_dump()).execute()
+        if result.data:
+            created_ids.append(result.data[0]["id"])
 
     batch_ref = {
         "tenant_id": psychologist_id,
@@ -589,18 +630,17 @@ async def generate_trackers_with_ai(
         "created_ids": created_ids,
         "created_count": len(created_ids),
         "suggestions": suggestions,
-        "created_at": datetime.now(timezone.utc),
-        "updated_at": datetime.now(timezone.utc),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
     }
-    batch_id = firebase_service.create("ai_followup_batches", batch_ref, user_id=psychologist_id)
+    batch_result = supabase.table("ai_followup_batches").insert(batch_ref).execute()
+    batch_id = batch_result.data[0]["id"] if batch_result.data else None
 
-    if usage_log:
-        firebase_service.update(
-            "ai_usage_logs",
-            usage_log.id,
-            {"context_type": "followup_suggestions", "context_id": batch_id},
-            user_id=psychologist_id,
-        )
+    if usage_log and batch_id:
+        supabase.table("ai_usage_logs").update({
+            "context_type": "followup_suggestions",
+            "context_id": batch_id,
+        }).eq("id", usage_log.id).execute()
 
     return {
         "batch_id": batch_id,
@@ -608,6 +648,7 @@ async def generate_trackers_with_ai(
         "created_ids": created_ids,
         "suggestions": suggestions,
     }
+
 
 @router.get("/evolution-notes/all")
 async def list_all_evolution_notes(psychologist_id: str = Depends(get_psychologist_id)):

@@ -152,11 +152,12 @@ def _monthly_subscription_amount(amount: float, billing_cycle: str) -> float:
 # ============================================================================
 
 async def _get_psychologist_data(db, psychologist_id: str) -> Optional[Dict]:
-    """Fetch psychologist document from Firestore."""
-    doc_ref = db.collection("psychologists").document(psychologist_id)
-    doc = doc_ref.get()
-    if doc.exists:
-        return doc.to_dict()
+    """Fetch psychologist data from Supabase."""
+    from app.services.supabase import get_supabase_client
+    supabase = get_supabase_client()
+    result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
+    if result.data:
+        return result.data[0]
     return None
 
 
@@ -252,22 +253,22 @@ def _extract_claim_roles(claims: Dict) -> List[str]:
 
 
 async def _resolve_auth_user(db, uid_or_email: str) -> Optional[Dict]:
-    """Resolve user by UID or email."""
+    """Resolve user by UID or email via Supabase."""
     if not uid_or_email:
         return None
-    
+    from app.services.supabase import get_supabase_client
+    supabase = get_supabase_client()
+
     # Try as UID first
-    doc_ref = db.collection("psychologists").document(uid_or_email)
-    doc = doc_ref.get()
-    if doc.exists:
-        return {"id": uid_or_email, **doc.to_dict()}
-    
+    result = supabase.table("psychologists").select("*").eq("id", uid_or_email).execute()
+    if result.data:
+        return {"id": uid_or_email, **result.data[0]}
+
     # Try as email
-    query = db.collection("psychologists").where("email", "==", uid_or_email).limit(1).get()
-    if query:
-        doc = query[0]
-        return {"id": doc.id, **doc.to_dict()}
-    
+    result = supabase.table("psychologists").select("*").eq("email", uid_or_email).limit(1).execute()
+    if result.data:
+        return {"id": result.data[0].get("id"), **result.data[0]}
+
     return None
 
 
@@ -299,38 +300,33 @@ def _remove_psychologist_from_claims(claims: Dict, psychologist_id: str) -> Dict
 
 
 async def _upsert_accountant_profile_from_auth(db, claims: Dict) -> Dict:
-    """Upsert accountant profile from auth claims."""
+    """Upsert accountant profile from auth claims via Supabase."""
     uid = claims.get("uid")
     if not uid:
         raise HTTPException(status_code=400, detail="UID not found in claims")
-    
-    doc_ref = db.collection("accountants").document(uid)
-    doc = doc_ref.get()
-    
-    if doc.exists:
-        return {"id": uid, **doc.to_dict()}
-    
+    from app.services.supabase import get_supabase_client
+    supabase = get_supabase_client()
+
+    existing = supabase.table("accountant_profiles").select("*").eq("uid", uid).execute()
+    if existing.data:
+        return {"id": existing.data[0].get("id"), **existing.data[0]}
+
     # Create new
     payload = {
         "uid": uid,
         "email": claims.get("email"),
         "display_name": claims.get("display_name"),
-        "created_at": datetime.now(timezone.utc),
     }
-    doc_ref.set(payload)
-    return {"id": uid, **payload}
+    result = supabase.table("accountant_profiles").insert(payload).execute()
+    created = result.data[0] if result.data else payload
+    return {"id": created.get("id"), **created}
 
 
 async def _latest_accountant_lead_by_email(db, email: str) -> Optional[Dict]:
-    """Get latest accountant lead by email."""
-    query = (
-        db.collection("accountant_leads")
-        .where("email", "==", email)
-        .order_by("created_at", direction="DESCENDING")
-        .limit(1)
-        .get()
-    )
-    if query:
-        doc = query[0]
-        return {"id": doc.id, **doc.to_dict()}
+    """Get latest accountant lead by email via Supabase."""
+    from app.services.supabase import get_supabase_client
+    supabase = get_supabase_client()
+    result = supabase.table("accountant_leads").select("*").eq("email", email).order("created_at", desc=True).limit(1).execute()
+    if result.data:
+        return {"id": result.data[0].get("id"), **result.data[0]}
     return None

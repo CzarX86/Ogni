@@ -2,17 +2,7 @@
 
 This module exposes a lightweight public endpoint used by marketing
 or signup forms to submit accountant lead information. Submitted leads
-are normalized and stored in Firestore via the project's
-``firebase_service``.
-
-The endpoint accepts an ``AccountantLeadCreatePayload`` and performs
-basic validation and normalization (trimming, lowercasing email,
-ensuring non-negative numeric values) before persisting the lead
-document. It returns a small acknowledgement containing the created
-lead id and creation timestamp.
-
-Note: persistence is performed synchronously using ``firebase_service``
-and no background processing is enqueued by this handler.
+are normalized and stored in PostgreSQL via supabase-py.
 """
 
 from datetime import datetime
@@ -22,7 +12,7 @@ import uuid
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 
 
 router = APIRouter(prefix="/public/accountants", tags=["public-accountants"])
@@ -103,7 +93,8 @@ async def create_accountant_lead(payload: AccountantLeadCreatePayload):
         "created_at": now,
         "updated_at": now,
     }
-    firebase_service.db.collection("accountant_leads").document(lead_id).set(doc)
+    supabase = get_supabase_client()
+    supabase.table("accountant_leads").insert(doc).execute()
 
     return {
         "message": "Proposta enviada com sucesso. Entraremos em contato em breve.",

@@ -10,7 +10,6 @@ from pydantic import BaseModel, Field
 from datetime import datetime, timezone
 
 from app.services.auth import get_current_user, is_owner
-from app.services.firebase import firebase_service
 from app.services.billing_catalog import get_billing_catalog, resolve_plan_pricing
 from app.services.feature_access import FEATURE_GRANTS_COLLECTION
 from ._shared import (

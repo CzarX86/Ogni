@@ -19,8 +19,7 @@ from app.agents.prompts import (
 )
 from app.agents.tools.memory import MemoryTools
 from app.agents.tools.knowledge import ClinicalKnowledgeTools
-from app.services.firebase import firebase_service
-from agno.db.firestore import FirestoreDb
+from app.services.supabase import get_supabase_client
 from datetime import datetime
 import os
 import json
@@ -65,9 +64,10 @@ class RorschSecretary:
         # Fetch Tenant Configurations
         tenant_config = {}
         try:
-            config_doc = firebase_service.db.collection("tenant_configs").document(tenant_id).get()
-            if config_doc.exists:
-                tenant_config = config_doc.to_dict()
+            supabase = get_supabase_client()
+            config_result = supabase.table("tenant_configs").select("*").eq("psychologist_id", tenant_id).execute()
+            if config_result.data:
+                tenant_config = config_result.data[0]
         except Exception as e:
             print(f"Error fetching tenant config: {e}")
 
@@ -78,11 +78,7 @@ class RorschSecretary:
         if custom_instructions:
             system_prompt += f"\n\n<instrucoes_personalizadas_do_psicologo>\n{custom_instructions}\n</instrucoes_personalizadas_do_psicologo>"
 
-        # Storage and Memory
-        storage = FirestoreDb(
-            db_client=firebase_service.db,
-            session_collection="ai_sessions"
-        )
+        # Storage and Memory (removed FirestoreDb — using ephemeral agent sessions)
 
         # Build Tool List with Feature Flags
         all_tools = {
@@ -143,7 +139,6 @@ class RorschSecretary:
 
         self.agent = Agent(
             model=model,
-            db=storage,
             session_id=self.tenant_id,
             add_history_to_context=True,
             num_history_messages=20,

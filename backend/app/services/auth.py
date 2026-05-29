@@ -1,7 +1,5 @@
 from fastapi import Security, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from firebase_admin import auth
-from app.services.firebase import firebase_service # Initialized firebase_admin
 
 import os
 import logging
@@ -74,7 +72,21 @@ async def get_current_user(res: HTTPAuthorizationCredentials = Security(security
 
     token = res.credentials
     try:
-        decoded_token = auth.verify_id_token(token)
+        # Decode and verify Supabase JWT
+        import jwt as pyjwt
+        jwt_secret = os.environ.get("SUPABASE_JWT_SECRET", "")
+        if not jwt_secret:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="JWT secret not configured",
+            )
+        decoded_token = pyjwt.decode(
+            token,
+            jwt_secret,
+            algorithms=["HS256"],
+            audience="authenticated",
+            options={"require": ["sub", "exp", "aud"]},
+        )
         require_verified_email = os.getenv("REQUIRE_VERIFIED_EMAIL", "1") != "0"
         if require_verified_email and decoded_token.get("email") and not decoded_token.get("email_verified", False):
             raise HTTPException(
@@ -82,9 +94,15 @@ async def get_current_user(res: HTTPAuthorizationCredentials = Security(security
                 detail="Email not verified. Please verify your email before continuing.",
             )
         return decoded_token
-    except Exception as e:
-        if isinstance(e, HTTPException):
-            raise e
+    except HTTPException:
+        raise
+    except pyjwt.ExpiredSignatureError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token expired",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    except Exception:
         # Keep local/dev resilience without allowing invalid tokens in production.
         if is_dev_bypass_enabled:
             return {"uid": "local-dev-user", "email": "julio.cezar777@gmail.com"}

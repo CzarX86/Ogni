@@ -8,11 +8,11 @@ import uuid
 from typing import Optional
 
 import httpx
+import jwt as pyjwt
 from fastapi import APIRouter, HTTPException, Request
-from firebase_admin import auth as firebase_auth
 from pydantic import BaseModel, Field
 
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from app.services.rate_limiter import RateLimitExceeded, enforce_rate_limit
 from app.services.whatsapp_dispatcher import whatsapp_dispatcher
 from app.services.whatsapp_errors import extract_provider_error_message, humanize_whatsapp_error
@@ -140,49 +140,70 @@ def _as_utc_datetime(value: object) -> Optional[datetime]:
     return value.astimezone(timezone.utc)
 
 
+def _create_supabase_token(uid: str, phone: str) -> str:
+    """Generate a Supabase-compatible JWT for the given user."""
+    jwt_secret = os.environ.get("SUPABASE_JWT_SECRET", "")
+    if not jwt_secret:
+        raise RuntimeError("SUPABASE_JWT_SECRET not configured for token generation.")
+    now = int(datetime.now(timezone.utc).timestamp())
+    payload = {
+        "sub": uid,
+        "aud": "authenticated",
+        "role": "authenticated",
+        "iat": now,
+        "exp": now + 86400,
+        "phone": phone,
+    }
+    return pyjwt.encode(payload, jwt_secret, algorithm="HS256")
+
+
 def _deactivate_otp(doc_id: str, reason: str, extra: Optional[dict] = None) -> None:
     now = datetime.now(timezone.utc)
     payload = {
+        "id": doc_id,
         "active": False,
         "invalidation_reason": reason,
-        "invalidated_at": now,
-        "updated_at": now,
+        "invalidated_at": now.isoformat(),
+        "updated_at": now.isoformat(),
     }
     if extra:
         payload.update(extra)
-    firebase_service.db.collection("auth_phone_otps").document(doc_id).set(payload, merge=True)
+    supabase = get_supabase_client()
+    supabase.table("auth_phone_otps").update(payload).eq("id", doc_id).execute()
 
 
 def _deactivate_other_otps(phone_e164: str, purpose: str, keep_doc_id: Optional[str] = None) -> None:
-    docs = firebase_service.db.collection("auth_phone_otps").where("phone", "==", phone_e164).limit(100).stream()
-    for doc in docs:
-        if keep_doc_id and doc.id == keep_doc_id:
+    supabase = get_supabase_client()
+    result = supabase.table("auth_phone_otps").select("id, purpose, used, active").eq("phone", phone_e164).limit(100).execute()
+    for row in (result.data or []):
+        row_id = row.get("id")
+        if keep_doc_id and row_id == keep_doc_id:
             continue
-        data = doc.to_dict() or {}
-        if data.get("purpose") != purpose:
+        if row.get("purpose") != purpose:
             continue
-        if data.get("used") is True:
+        if row.get("used") is True:
             continue
-        if data.get("active") is False:
+        if row.get("active") is False:
             continue
-        _deactivate_otp(doc.id, "superseded_by_new_code")
+        _deactivate_otp(row_id, "superseded_by_new_code")
 
 
 def _find_latest_valid_otp(phone_e164: str, purpose: str) -> Optional[tuple[str, dict]]:
-    docs = firebase_service.db.collection("auth_phone_otps").where("phone", "==", phone_e164).limit(50).stream()
+    supabase = get_supabase_client()
+    result = supabase.table("auth_phone_otps").select("*").eq("phone", phone_e164).limit(50).execute()
     rows: list[tuple[str, dict]] = []
-    for doc in docs:
-        data = doc.to_dict() or {}
-        if data.get("purpose") != purpose:
+    for row in (result.data or []):
+        row_id = row.pop("id", None)
+        if row.get("purpose") != purpose:
             continue
-        if data.get("used") is True:
+        if row.get("used") is True:
             continue
-        if data.get("active") is False:
+        if row.get("active") is False:
             continue
-        rows.append((doc.id, data))
+        rows.append((row_id, row))
 
     rows.sort(
-        key=lambda row: _as_utc_datetime(row[1].get("created_at")) or datetime(1970, 1, 1, tzinfo=timezone.utc),
+        key=lambda r: _as_utc_datetime(r[1].get("created_at")) or datetime(1970, 1, 1, tzinfo=timezone.utc),
         reverse=True,
     )
     now = datetime.now(timezone.utc)
@@ -235,19 +256,24 @@ async def request_whatsapp_code(payload: WhatsAppCodeRequest, request: Request):
 
     # Rate-limits by inspecting recent OTPs for this phone.
     one_hour_ago = now - timedelta(hours=1)
-    recent_docs = firebase_service.db.collection("auth_phone_otps").where("phone", "==", phone_e164).limit(100).stream()
+    supabase = get_supabase_client()
+    recent_result = supabase.table("auth_phone_otps").select("purpose, created_at").eq("phone", phone_e164).limit(100).execute()
     latest_created_at: Optional[datetime] = None
     request_count = 0
-    for doc in recent_docs:
-        data = doc.to_dict() or {}
-        if data.get("purpose") != purpose:
+    for row in (recent_result.data or []):
+        if row.get("purpose") != purpose:
             continue
-        created_at = data.get("created_at")
+        created_at = row.get("created_at")
+        if isinstance(created_at, str):
+            try:
+                created_at = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+            except Exception:
+                continue
         if not isinstance(created_at, datetime):
             continue
         if created_at.tzinfo is None:
             created_at = created_at.replace(tzinfo=timezone.utc)
-            
+
         if latest_created_at is None or created_at > latest_created_at:
             latest_created_at = created_at
         if created_at >= one_hour_ago:
@@ -285,7 +311,7 @@ async def request_whatsapp_code(payload: WhatsAppCodeRequest, request: Request):
         "updated_at": now,
         "delivery_status": "pending",
     }
-    firebase_service.db.collection("auth_phone_otps").document(otp_id).set(otp_data)
+    supabase.table("auth_phone_otps").upsert(otp_data, on_conflict="id").execute()
     _deactivate_other_otps(phone_e164=phone_e164, purpose=purpose, keep_doc_id=otp_id)
 
     send_result = await whatsapp_dispatcher.send_text_reliable(
@@ -300,30 +326,21 @@ async def request_whatsapp_code(payload: WhatsAppCodeRequest, request: Request):
     if not send_result.get("ok") and send_result.get("status") != "retry_scheduled":
         provider_error = extract_provider_error_message(send_result.get("result") or send_result)
         http_status, detail = humanize_whatsapp_error(send_result.get("result") or send_result, operation="request_code")
-        firebase_service.db.collection("auth_phone_otps").document(otp_id).set(
-            {
-                "delivery_status": "failed",
-                "active": False,
-                "invalidation_reason": "delivery_failed",
-                "invalidated_at": datetime.now(timezone.utc),
-                "delivery_error": detail,
-                "delivery_provider_error": provider_error,
-                "delivery_provider_status": send_result.get("status_code"),
-                "updated_at": datetime.now(timezone.utc),
-            },
-            merge=True,
-        )
+        supabase.table("auth_phone_otps").update({
+            "delivery_status": "failed",
+            "active": False,
+            "invalidation_reason": "delivery_failed",
+            "delivery_error": detail,
+            "delivery_provider_error": provider_error,
+            "delivery_provider_status": send_result.get("status_code"),
+        }).eq("id", otp_id).execute()
         raise HTTPException(status_code=http_status, detail=detail)
 
-    firebase_service.db.collection("auth_phone_otps").document(otp_id).set(
-        {
-            "delivery_status": "queued" if send_result.get("status") == "retry_scheduled" else "sent_pending_ack",
-            "dispatch_message_id": send_result.get("message_id"),
-            "sent_at": datetime.now(timezone.utc),
-            "updated_at": datetime.now(timezone.utc),
-        },
-        merge=True,
-    )
+    supabase.table("auth_phone_otps").update({
+        "delivery_status": "queued" if send_result.get("status") == "retry_scheduled" else "sent_pending_ack",
+        "dispatch_message_id": send_result.get("message_id"),
+        "sent_at": datetime.now(timezone.utc).isoformat(),
+    }).eq("id", otp_id).execute()
 
     return {
         "message": "Codigo enviado via WhatsApp.",
@@ -379,66 +396,70 @@ async def verify_whatsapp_code(payload: WhatsAppCodeVerify):
                     "invalidated_at": datetime.now(timezone.utc),
                 }
             )
-        firebase_service.db.collection("auth_phone_otps").document(otp_id).set(payload, merge=True)
+        supabase = get_supabase_client()
+        update_data = {"attempts": attempts, "updated_at": datetime.now(timezone.utc).isoformat()}
+        if reached_limit:
+            update_data.update({
+                "active": False,
+                "invalidation_reason": "max_attempts_reached",
+            })
+        supabase.table("auth_phone_otps").update(update_data).eq("id", otp_id).execute()
         remaining = max(0, max_attempts - attempts)
         raise HTTPException(
             status_code=400,
             detail=f"Codigo incorreto. Tentativas restantes: {remaining}.",
         )
 
-    firebase_service.db.collection("auth_phone_otps").document(otp_id).set(
-        {
-            "used": True,
-            "active": False,
-            "invalidation_reason": "verified",
-            "invalidated_at": now,
-            "used_at": now,
-            "updated_at": now,
-        },
-        merge=True,
-    )
+    supabase = get_supabase_client()
+    supabase.table("auth_phone_otps").update({
+        "used": True,
+        "active": False,
+        "invalidation_reason": "verified",
+        "used_at": now.isoformat(),
+    }).eq("id", otp_id).execute()
 
+    # Look up or create phone identity
     identity_doc_id = _get_identity_doc_id(phone_e164)
-    identity_ref = firebase_service.db.collection("auth_phone_identities").document(identity_doc_id)
-    identity_snapshot = identity_ref.get()
-    identity_data = identity_snapshot.to_dict() if identity_snapshot.exists else None
+    identity_result = supabase.table("auth_phone_identities").select("*").eq("identity_id", identity_doc_id).execute()
+    identity_data = identity_result.data[0] if identity_result.data else None
 
     is_new_user = not bool(identity_data)
     if identity_data and identity_data.get("uid"):
         uid = str(identity_data["uid"])
     else:
-        uid = f"wa_{uuid.uuid4().hex[:24]}"
+        # Create user in Supabase Auth
         try:
-            firebase_auth.create_user(uid=uid, phone_number=phone_e164)
-        except Exception:
-            # Fallback if phone is already used by another auth account/provider.
-            firebase_auth.create_user(uid=uid)
-
-        identity_ref.set(
-            {
-                "id": identity_doc_id,
-                "uid": uid,
+            user_resp = supabase.auth.admin.create_user({
                 "phone": phone_e164,
-                "created_at": now,
-                "updated_at": now,
-                "verified_at": now,
-                "provider": "whatsapp_otp",
-            }
-        )
+                "phone_confirm": True,
+                "user_metadata": {"provider": "whatsapp_otp"},
+            })
+            uid = user_resp.user.id
+        except Exception:
+            # Fallback: generate a UUID-based uid and create without phone
+            uid = str(uuid.uuid4())
+            supabase.auth.admin.create_user({
+                "phone": phone_e164,
+                "phone_confirm": True,
+            })
 
-    identity_ref.set(
-        {
-            "last_login_at": now,
-            "updated_at": now,
-            "verified_at": now,
+        supabase.table("auth_phone_identities").insert({
+            "identity_id": identity_doc_id,
+            "uid": uid,
+            "phone": phone_e164,
             "provider": "whatsapp_otp",
-        },
-        merge=True,
-    )
+            "verified_at": now.isoformat(),
+        }).execute()
 
-    custom_token = firebase_auth.create_custom_token(uid).decode("utf-8")
+    supabase.table("auth_phone_identities").update({
+        "last_login_at": now.isoformat(),
+        "verified_at": now.isoformat(),
+        "provider": "whatsapp_otp",
+    }).eq("uid", uid).execute()
+
+    access_token = _create_supabase_token(uid, phone_e164)
     return {
-        "custom_token": custom_token,
+        "access_token": access_token,
         "uid": uid,
         "is_new_user": is_new_user,
         "phone": _mask_phone(phone_e164),

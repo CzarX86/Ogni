@@ -1,8 +1,7 @@
 """Admin Accountants Management Module
 
 Endpoints for managing accountant assignments, claims, and leads.
-Migrated from firebase_service to supabase-py for accountant_profiles, accountant_leads.
-accountant_assignments and _auth_claims remain in Firestore (no Supabase tables yet).
+Fully migrated from Firebase to supabase-py.
 """
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from typing import List, Optional, Dict, Any
@@ -10,12 +9,10 @@ from pydantic import BaseModel, Field
 
 from app.services.auth import get_current_user, is_owner
 from app.services.supabase import get_supabase_client
-from app.services.firebase import firebase_service
 from ._shared import (
     _ensure_owner,
     _to_iso_deep,
     _coerce_datetime,
-    _resolve_auth_user,
     _get_claim_psychologist_ids,
     _build_accountant_claims,
     _remove_psychologist_from_claims,
@@ -117,14 +114,12 @@ async def list_accountant_assignments(
     owner: bool = Depends(is_owner),
 ):
     _ensure_owner(owner)
-    db = firebase_service.db
-    assignments = []
-    query = db.collection("accountant_assignments").limit(limit)
+    supabase = get_supabase_client()
+    query = supabase.table("accountant_assignments").select("*").limit(limit)
     if status:
-        query = query.where("status", "==", status)
-    for doc in query.get():
-        assignments.append({"id": doc.id, **doc.to_dict()})
-    return {"assignments": _to_iso_deep(assignments)}
+        query = query.eq("status", status)
+    result = query.execute()
+    return {"assignments": _to_iso_deep(result.data or [])}
 
 
 @router.post("/claims/upsert")
@@ -134,23 +129,29 @@ async def upsert_accountant_claims(
     owner: bool = Depends(is_owner),
 ):
     _ensure_owner(owner)
-    db = firebase_service.db
-    claims_ref = db.collection("_auth_claims").document(payload.uid)
-    claims_doc = claims_ref.get()
-    if claims_doc.exists:
-        current_claims = claims_doc.to_dict()
-        current_psychologist_ids = await _get_claim_psychologist_ids(db, current_claims)
-        merged_ids = list(set(current_psychologist_ids + payload.psychologist_ids))
-        updated_claims = _build_accountant_claims(current_claims, merged_ids)
-        claims_ref.set(updated_claims, merge=True)
+    supabase = get_supabase_client()
+
+    # Check existing profile
+    existing = supabase.table("accountant_profiles").select("*").eq("uid", payload.uid).execute()
+    if existing.data:
+        profile = existing.data[0]
+        current_psychologist_ids = profile.get("psychologist_ids") or []
+        merged_ids = list(set(list(current_psychologist_ids) + payload.psychologist_ids))
+        supabase.table("accountant_profiles").update({
+            "psychologist_ids": merged_ids,
+        }).eq("uid", payload.uid).execute()
+        updated_claims = _build_accountant_claims(profile, merged_ids)
         return {"claims": _to_iso_deep(updated_claims)}
     else:
-        new_claims = _build_accountant_claims({
+        new_profile = {
             "uid": payload.uid,
             "email": payload.email,
             "display_name": payload.display_name,
-        }, payload.psychologist_ids)
-        claims_ref.set(new_claims)
+            "psychologist_ids": payload.psychologist_ids,
+            "roles": [],
+        }
+        result = supabase.table("accountant_profiles").insert(new_profile).execute()
+        new_claims = _build_accountant_claims(new_profile, payload.psychologist_ids)
         return {"claims": _to_iso_deep(new_claims)}
 
 
@@ -168,16 +169,9 @@ async def assign_accountant_to_psychologist(
     if not psychologist.data:
         raise HTTPException(status_code=404, detail="Psychologist not found")
 
-    # Check existing assignment (still in Firestore)
-    db = firebase_service.db
-    existing_query = (
-        db.collection("accountant_assignments")
-        .where("psychologist_id", "==", payload.psychologist_id)
-        .where("status", "==", "active")
-        .limit(1)
-        .get()
-    )
-    if existing_query:
+    # Check existing assignment via Supabase
+    existing = supabase.table("accountant_assignments").select("id").eq("psychologist_id", payload.psychologist_id).eq("status", "active").execute()
+    if existing.data:
         raise HTTPException(
             status_code=409,
             detail="Psychologist already has an active accountant assignment"
@@ -195,10 +189,8 @@ async def assign_accountant_to_psychologist(
         "additional_services": _normalize_additional_services(payload.additional_services),
         "status": "active",
         "notes": payload.notes,
-        "created_at": _coerce_datetime(None),
     }
-    doc_ref = db.collection("accountant_assignments").document()
-    doc_ref.set(assignment_data)
+    result = supabase.table("accountant_assignments").insert(assignment_data).execute()
 
     # Update psychologist subscription in Supabase
     supabase.table("psychologists").update({
@@ -208,7 +200,8 @@ async def assign_accountant_to_psychologist(
         }
     }).eq("id", payload.psychologist_id).execute()
 
-    return {"assignment": {"id": doc_ref.id, **assignment_data}}
+    created = result.data[0] if result.data else assignment_data
+    return {"assignment": {"id": created.get("id"), **assignment_data}}
 
 
 @router.delete("/assignments/{psychologist_id}")
@@ -218,24 +211,16 @@ async def remove_accountant_assignment(
     owner: bool = Depends(is_owner),
 ):
     _ensure_owner(owner)
-    db = firebase_service.db
-    existing_query = (
-        db.collection("accountant_assignments")
-        .where("psychologist_id", "==", psychologist_id)
-        .where("status", "==", "active")
-        .limit(1)
-        .get()
-    )
-    if not existing_query:
+    supabase = get_supabase_client()
+    existing = supabase.table("accountant_assignments").select("id").eq("psychologist_id", psychologist_id).eq("status", "active").execute()
+    if not existing.data:
         raise HTTPException(status_code=404, detail="No active assignment found")
 
-    assignment_doc = existing_query[0]
-    db.collection("accountant_assignments").document(assignment_doc.id).update({
+    supabase.table("accountant_assignments").update({
         "status": "inactive",
         "ended_at": _coerce_datetime(None),
-    })
+    }).eq("psychologist_id", psychologist_id).eq("status", "active").execute()
 
-    supabase = get_supabase_client()
     supabase.table("psychologists").update({
         "subscription": {
             "accountant_uid": None,
@@ -254,18 +239,11 @@ async def update_accountant_assignment(
     owner: bool = Depends(is_owner),
 ):
     _ensure_owner(owner)
-    db = firebase_service.db
-    existing_query = (
-        db.collection("accountant_assignments")
-        .where("psychologist_id", "==", psychologist_id)
-        .where("status", "==", "active")
-        .limit(1)
-        .get()
-    )
-    if not existing_query:
+    supabase = get_supabase_client()
+    existing = supabase.table("accountant_assignments").select("id").eq("psychologist_id", psychologist_id).eq("status", "active").execute()
+    if not existing.data:
         raise HTTPException(status_code=404, detail="No active assignment found")
 
-    assignment_doc = existing_query[0]
     update_data = {}
     if payload.billing_model is not None:
         update_data["billing_model"] = payload.billing_model
@@ -284,5 +262,5 @@ async def update_accountant_assignment(
     if payload.notes is not None:
         update_data["notes"] = payload.notes
 
-    db.collection("accountant_assignments").document(assignment_doc.id).update(update_data)
+    supabase.table("accountant_assignments").update(update_data).eq("psychologist_id", psychologist_id).eq("status", "active").execute()
     return {"message": "Assignment updated successfully"}

@@ -1,8 +1,8 @@
 import httpx
 import logging
 from typing import Dict, Any
-from firebase_admin import firestore
-from app.services.firebase import get_firestore_client
+from datetime import datetime, timezone
+from app.services.supabase import get_supabase_client
 from app.services.alert_service import send_ops_alert
 import os
 import uuid
@@ -14,7 +14,6 @@ class HealthCheckService:
         self.evolution_api_url = (evolution_api_url or "").rstrip("/")
         self.api_key = (api_key or "").strip()
         self.active_probe_enabled = os.getenv("EVOLUTION_HEALTH_ACTIVE_PROBE", "0") == "1"
-        self.db = get_firestore_client()
 
     def is_enabled(self) -> bool:
         return bool(self.evolution_api_url and self.api_key)
@@ -131,22 +130,23 @@ class HealthCheckService:
         return f"Erro desconhecido: {error}"
 
     async def perform_daily_check(self):
-        """Executa o health check diário e salva no Firestore."""
+        """Executa o health check diário e salva no Supabase."""
         result = await self.check_evolution_api()
-        
+
         # Humanizar erro se houver
         if "error" in result:
             result["human_error"] = self.humanize_error(result["error"])
-        
-        # Salvar no Firestore
-        doc_ref = self.db.collection("system_health").document("evolution_api")
-        doc_ref.set({
-            "last_check": firestore.SERVER_TIMESTAMP,
-            "status": result["status"],
+
+        # Salvar no Supabase
+        supabase = get_supabase_client()
+        supabase.table("system_health").upsert({
+            "health_key": "evolution_api",
+            "status": result.get("status", "unknown"),
             "details": result.get("details"),
             "error": result.get("error"),
-            "human_error": result.get("human_error")
-        })
+            "human_error": result.get("human_error"),
+            "last_check": datetime.now(timezone.utc).isoformat(),
+        }, on_conflict="health_key").execute()
 
         if result.get("status") in {"down", "error", "warning"}:
             await send_ops_alert(

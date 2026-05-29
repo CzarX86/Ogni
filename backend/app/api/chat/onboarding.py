@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from datetime import datetime, timezone
 
 from app.services.auth import get_current_user, resolve_tenant_id
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from app.services.ai_model_factory import create_ai_model
 from app.services.ai_execution import run_sync_with_deadline
 from ._shared import _normalize_text, _safe_excerpt
@@ -39,18 +39,20 @@ async def get_onboarding_faq(
     user=Depends(get_current_user),
 ):
     """Get onboarding FAQ items."""
-    db = firebase_service.db
+    supabase = get_supabase_client()
     tenant_id = resolve_tenant_id(user)
-    
-    query = db.collection("onboarding_faq").where("archived", "==", archived)
+
+    query = supabase.table("onboarding_faq").select("*").eq("archived", archived)
     if step:
-        query = query.where("step", "==", step)
-    
+        query = query.eq("step", step)
+
+    result = query.execute()
     items = []
-    for doc in query.get():
-        data = doc.to_dict()
-        items.append({"id": doc.id, **data})
-    
+    for row in (result.data or []):
+        row_id = row.pop("id", None)
+        if row_id:
+            items.append({"id": row_id, **row})
+
     return {"items": items}
 
 
@@ -60,29 +62,31 @@ async def resolve_onboarding_faq(
     user=Depends(get_current_user),
 ):
     """Resolve onboarding FAQ question with AI."""
-    db = firebase_service.db
+    supabase = get_supabase_client()
     tenant_id = resolve_tenant_id(user)
-    
+
     # Find matching FAQ
-    query = (
-        db.collection("onboarding_faq")
-        .where("step", "==", payload.step)
-        .where("status", "==", "active")
-        .get()
+    result = (
+        supabase.table("onboarding_faq")
+        .select("*")
+        .eq("step", payload.step)
+        .eq("status", "active")
+        .execute()
     )
-    
+
     best_match = None
     best_score = 0
-    
+
     question_normalized = _normalize_text(payload.question)
-    
-    for doc in query.get():
-        data = doc.to_dict()
+
+    for row in (result.data or []):
+        row_id = row.pop("id", None)
+        data = row
         score = _calculate_match_score(question_normalized, data)
-        
+
         if score > best_score and score >= 0.5:
             best_score = score
-            best_match = {"id": doc.id, **data}
+            best_match = {"id": row_id, **data}
     
     if best_match:
         return {
@@ -120,26 +124,27 @@ async def get_quick_replies(
     user=Depends(get_current_user),
 ):
     """Get quick reply suggestions for onboarding step."""
-    db = firebase_service.db
-    
-    query = (
-        db.collection("onboarding_faq")
-        .where("step", "==", step)
-        .where("status", "==", "active")
-        .order_by("order")
+    supabase = get_supabase_client()
+
+    result = (
+        supabase.table("onboarding_faq")
+        .select("*")
+        .eq("step", step)
+        .eq("status", "active")
+        .order("order")
         .limit(5)
-        .get()
+        .execute()
     )
-    
+
     suggestions = []
-    for doc in query.get():
-        data = doc.to_dict()
+    for row in (result.data or []):
+        row_id = row.get("id")
         suggestions.append({
-            "id": doc.id,
-            "question": data.get("question"),
-            "aliases": data.get("aliases", []),
+            "id": row_id,
+            "question": row.get("question"),
+            "aliases": row.get("aliases", []),
         })
-    
+
     return {"suggestions": suggestions}
 
 

@@ -1,7 +1,6 @@
 """Admin Billing Matrix Management Module
 
-Migrated from firebase_service to supabase-py.
-billing_matrix_audit remains in Firestore (no Supabase table yet).
+Fully migrated from Firebase to supabase-py.
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import List, Optional, Dict, Any
@@ -10,14 +9,13 @@ from datetime import datetime, timezone
 
 from app.services.auth import get_current_user, is_owner
 from app.services.supabase import get_supabase_client
-from app.services.firebase import firebase_service
 from app.services.billing_catalog import get_billing_catalog, resolve_plan_pricing, get_plan_by_code
 from ._shared import _ensure_owner, _to_iso_deep, _coerce_datetime, _coerce_float, _tomorrow_brt_midnight_utc
 
 router = APIRouter(prefix="/admin/billing-matrix", tags=["admin-billing"])
 
 BILLING_MATRIX_TABLE = "billing_matrix"
-BILLING_MATRIX_AUDIT_COLLECTION = "billing_matrix_audit"
+BILLING_MATRIX_AUDIT_TABLE = "billing_matrix_audit"
 
 
 class AdminBillingMatrixVersionCreatePayload(BaseModel):
@@ -64,22 +62,23 @@ async def list_billing_versions(status: Optional[str] = None, user=Depends(get_c
     return {"versions": _to_iso_deep(versions)}
 
 
+@router.get("/audit")
+async def get_audit_log(version_id: Optional[str] = None, user=Depends(get_current_user), owner: bool = Depends(is_owner)):
+    _ensure_owner(owner)
+    supabase = get_supabase_client()
+    query = supabase.table(BILLING_MATRIX_AUDIT_TABLE).select("*").order("timestamp", desc=True).limit(100)
+    if version_id:
+        query = query.eq("version_id", version_id)
+    result = query.execute()
+    entries = result.data or []
+    return {"entries": _to_iso_deep(entries)}
+
+
 @router.get("/resolve")
 async def resolve_plan(tenant_id: str, user=Depends(get_current_user), owner: bool = Depends(is_owner)):
     _ensure_owner(owner)
     pricing = resolve_plan_pricing(tenant_id)
     return {"tenant_id": tenant_id, "pricing": pricing}
-
-
-@router.get("/audit")
-async def get_audit_log(version_id: Optional[str] = None, user=Depends(get_current_user), owner: bool = Depends(is_owner)):
-    _ensure_owner(owner)
-    db = firebase_service.db
-    query = db.collection(BILLING_MATRIX_AUDIT_COLLECTION).order_by("timestamp", direction="DESCENDING").limit(100)
-    if version_id:
-        query = query.where("version_id", "==", version_id)
-    entries = [{"id": doc.id, **doc.to_dict()} for doc in query.get()]
-    return {"entries": _to_iso_deep(entries)}
 
 
 @router.post("")
@@ -109,15 +108,13 @@ async def create_billing_version(payload: AdminBillingMatrixVersionCreatePayload
     result = supabase.table(BILLING_MATRIX_TABLE).insert(data).execute()
     created = result.data[0] if result.data else data
 
-    # Create audit entry in Firestore (no Supabase table yet)
-    db = firebase_service.db
-    db.collection(BILLING_MATRIX_AUDIT_COLLECTION).document().set({
+    # Create audit entry
+    supabase.table(BILLING_MATRIX_AUDIT_TABLE).insert({
         "version_id": created.get("id"),
         "action": "created",
-        "timestamp": datetime.now(timezone.utc),
         "user_id": user.get("user_id"),
         "data": payload.dict(),
-    })
+    }).execute()
 
     return {"id": created.get("id"), **payload.dict()}
 
@@ -143,15 +140,13 @@ async def update_billing_version(version_id: str, payload: AdminBillingMatrixVer
     update_data["rules"] = rules
     supabase.table(BILLING_MATRIX_TABLE).update(update_data).eq("id", version_id).execute()
 
-    # Create audit entry in Firestore
-    db = firebase_service.db
-    db.collection(BILLING_MATRIX_AUDIT_COLLECTION).document().set({
+    # Create audit entry
+    supabase.table(BILLING_MATRIX_AUDIT_TABLE).insert({
         "version_id": version_id,
         "action": "updated",
-        "timestamp": datetime.now(timezone.utc),
         "user_id": user.get("user_id"),
         "changes": payload.dict(exclude_unset=True),
-    })
+    }).execute()
 
     return {"message": "Version updated", "id": version_id}
 
@@ -171,14 +166,12 @@ async def delete_billing_version(version_id: str, user=Depends(get_current_user)
 
     supabase.table(BILLING_MATRIX_TABLE).delete().eq("id", version_id).execute()
 
-    # Create audit entry in Firestore
-    db = firebase_service.db
-    db.collection(BILLING_MATRIX_AUDIT_COLLECTION).document().set({
+    # Create audit entry
+    supabase.table(BILLING_MATRIX_AUDIT_TABLE).insert({
         "version_id": version_id,
         "action": "deleted",
-        "timestamp": datetime.now(timezone.utc),
         "user_id": user.get("user_id"),
-    })
+    }).execute()
 
     return {"message": "Version deleted", "id": version_id}
 

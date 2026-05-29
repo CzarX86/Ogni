@@ -13,7 +13,7 @@ except ImportError:
     AGNO_TOOLS_AVAILABLE = False
     tool = None
 
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from app.services.agno_knowledge import AgnoKnowledgeService
 
 logger = logging.getLogger(__name__)
@@ -32,7 +32,7 @@ class AgnoToolsFactory:
     
     def __init__(self, tenant_id: str):
         self.tenant_id = tenant_id
-        self.db = firebase_service.db
+        self.supabase = get_supabase_client()
     
     def get_scheduler_tools(self) -> List:
         """Get all scheduler tools using Agno @tool decorator."""
@@ -77,21 +77,22 @@ class AgnoToolsFactory:
                 JSON string with appointments list
             """
             try:
-                query = (
-                    self.db.collection("appointments")
-                    .where("psychologist_id", "==", self.tenant_id)
-                    .where("date", "==", date)
-                    .get()
+                result = (
+                    self.supabase.table("appointments")
+                    .select("id, patient_id, start_time, status")
+                    .eq("psychologist_id", self.tenant_id)
+                    .gte("start_time", f"{date}T00:00:00")
+                    .lte("start_time", f"{date}T23:59:59")
+                    .execute()
                 )
-                
+
                 appointments = []
-                for doc in query:
-                    data = doc.to_dict()
+                for row in result.data or []:
                     appointments.append({
-                        "id": doc.id,
-                        "patient_id": data.get("patient_id"),
-                        "hour": data.get("hour"),
-                        "status": data.get("status"),
+                        "id": row.get("id"),
+                        "patient_id": row.get("patient_id"),
+                        "hour": row.get("start_time"),
+                        "status": row.get("status"),
                     })
                 
                 import json
@@ -123,16 +124,17 @@ class AgnoToolsFactory:
                 "Available" or "Occupied"
             """
             try:
-                query = (
-                    self.db.collection("appointments")
-                    .where("psychologist_id", "==", self.tenant_id)
-                    .where("date", "==", date)
-                    .where("hour", "==", time)
-                    .where("status", "!=", "cancelled")
-                    .get()
+                start_dt = f"{date}T{time}:00"
+                result = (
+                    self.supabase.table("appointments")
+                    .select("id")
+                    .eq("psychologist_id", self.tenant_id)
+                    .eq("start_time", start_dt)
+                    .neq("status", "cancelled")
+                    .execute()
                 )
-                
-                if query:
+
+                if result.data:
                     return "Occupied"
                 return "Available"
             
@@ -156,22 +158,22 @@ class AgnoToolsFactory:
                 JSON string with matching patients
             """
             try:
-                query = (
-                    self.db.collection("patients")
-                    .where("psychologist_id", "==", self.tenant_id)
-                    .get()
+                result = (
+                    self.supabase.table("patients")
+                    .select("id, name, phone")
+                    .eq("psychologist_id", self.tenant_id)
+                    .execute()
                 )
-                
+
                 patients = []
                 name_lower = name.lower()
-                for doc in query:
-                    data = doc.to_dict()
-                    patient_name = data.get("name", "").lower()
+                for row in result.data or []:
+                    patient_name = (row.get("name") or "").lower()
                     if name_lower in patient_name:
                         patients.append({
-                            "id": doc.id,
-                            "name": data.get("name"),
-                            "phone": data.get("phone"),
+                            "id": row.get("id"),
+                            "name": row.get("name"),
+                            "phone": row.get("phone"),
                         })
                 
                 import json
@@ -201,29 +203,34 @@ class AgnoToolsFactory:
                 JSON string with patient details
             """
             try:
-                doc_ref = self.db.collection("patients").document(patient_id)
-                doc = doc_ref.get()
-                
-                if not doc.exists:
-                    return "Error: Patient not found"
-                
-                data = doc.to_dict()
-                
-                # Get recent notes
-                notes_query = (
-                    self.db.collection("evolution_notes")
-                    .where("patient_id", "==", patient_id)
-                    .order_by("date", direction="DESCENDING")
-                    .limit(5)
-                    .get()
+                result = (
+                    self.supabase.table("patients")
+                    .select("*")
+                    .eq("id", patient_id)
+                    .execute()
                 )
-                
+
+                if not result.data:
+                    return "Error: Patient not found"
+
+                data = result.data[0]
+
+                # Get recent notes
+                notes_result = (
+                    self.supabase.table("clinical_notes")
+                    .select("created_at, content")
+                    .eq("patient_id", patient_id)
+                    .order("created_at", desc=True)
+                    .limit(5)
+                    .execute()
+                )
+
                 recent_notes = []
-                for note_doc in notes_query:
-                    note_data = note_doc.to_dict()
+                for row in notes_result.data or []:
+                    content = row.get("content") or ""
                     recent_notes.append({
-                        "date": note_data.get("date"),
-                        "content": note_data.get("content")[:200],
+                        "date": row.get("created_at"),
+                        "content": content[:200],
                     })
                 
                 import json

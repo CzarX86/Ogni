@@ -1,8 +1,7 @@
 """Admin Psychologists Support Module
 
 Endpoints for managing psychologists (listing, support actions, deletion).
-Extracted from the monolithic admin.py. Migrated to supabase-py for
-psychologists CRUD. auth_phone_identities remains in Firestore.
+Fully migrated from Firebase to supabase-py.
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import List, Optional, Dict, Any
@@ -11,7 +10,6 @@ from pydantic import BaseModel, Field
 
 from app.services.auth import get_current_user, is_owner
 from app.services.supabase import get_supabase_client
-from app.services.firebase import firebase_service
 from ._shared import (
     _ensure_owner,
     _to_iso,
@@ -203,19 +201,15 @@ async def delete_psychologist_account(
     supabase = get_supabase_client()
     supabase.table("psychologists").delete().eq("id", psychologist_id).execute()
 
-    # Remove related phone identity bindings (Firestore only — no Supabase table)
-    db = firebase_service.db
-    identity_docs = list(
-        db.collection("auth_phone_identities").where("uid", "==", psychologist_id).stream()
-    )
-    for doc in identity_docs:
-        db.collection("auth_phone_identities").document(doc.id).delete()
+    # Remove related phone identity bindings via Supabase
+    supabase = get_supabase_client()
+    identity_result = supabase.table("auth_phone_identities").delete().eq("uid", psychologist_id).execute()
+    identities_removed = len(identity_result.data or [])
 
-    # Try to remove Firebase Auth account (if it exists).
+    # Try to remove Supabase Auth account (if it exists).
     auth_account_removed = False
     try:
-        from firebase_admin import auth as firebase_auth
-        firebase_auth.delete_user(psychologist_id)
+        supabase.auth.admin.delete_user(psychologist_id)
         auth_account_removed = True
     except Exception:
         auth_account_removed = False
@@ -223,5 +217,5 @@ async def delete_psychologist_account(
     return {
         "message": "Conta do psicologo removida com sucesso.",
         "auth_account_removed": auth_account_removed,
-        "phone_identities_removed": len(identity_docs),
+        "phone_identities_removed": identities_removed,
     }

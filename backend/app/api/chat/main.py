@@ -9,7 +9,6 @@ from datetime import datetime, timezone
 
 from app.services.auth import get_current_user, resolve_tenant_id
 from app.agents.secretary import RorschSecretary
-from app.services.firebase import firebase_service
 from app.services.ai_execution import run_with_deadline, AIExecutionDeadlineError
 from app.services.model_router import resolve_model_for_task
 from ._shared import detect_crisis, _safe_excerpt
