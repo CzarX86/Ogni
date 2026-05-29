@@ -6,7 +6,7 @@ from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 from typing import Any, Dict, List, Optional
 
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 
 
 DEFAULT_PLAN_CODE = "pro"
@@ -249,8 +249,7 @@ def _normalize_plan_payload(
     return payload
 
 
-def _matrix_doc_to_payload(doc: Any) -> Optional[Dict[str, Any]]:
-    data = doc.to_dict() or {}
+def _matrix_doc_to_payload(data: dict) -> Optional[Dict[str, Any]]:
     plan_code = normalize_plan_code(data.get("plan_code") or "")
     if not plan_code:
         return None
@@ -263,7 +262,7 @@ def _matrix_doc_to_payload(doc: Any) -> Optional[Dict[str, Any]]:
         plan_code,
         {
             **data,
-            "id": data.get("id") or doc.id,
+            "id": data.get("id") or data.get("_id"),
             "effective_from": effective_from,
         },
         fallback=_default_plan(plan_code),
@@ -271,20 +270,22 @@ def _matrix_doc_to_payload(doc: Any) -> Optional[Dict[str, Any]]:
     payload["effective_from"] = effective_from.isoformat()
     payload["effective_from_brt"] = effective_from.astimezone(TZ_BRT).isoformat()
     payload["effective_tz"] = str(TZ_BRT)
-    payload["id"] = str(payload.get("id") or doc.id)
+    payload["id"] = str(payload.get("id") or "")
     return payload
 
 
 def list_billing_matrix_versions(plan_code: Optional[str] = None) -> List[Dict[str, Any]]:
     normalized_filter = normalize_plan_code(plan_code)
+    supabase = get_supabase_client()
     try:
-        docs = firebase_service.db.collection(BILLING_MATRIX_COLLECTION).stream()
+        result = supabase.table("billing_matrix").select("*").execute()
+        docs_data = result.data if result.data else []
     except Exception:
         return []
 
     items: List[Dict[str, Any]] = []
-    for doc in docs:
-        payload = _matrix_doc_to_payload(doc)
+    for data in docs_data:
+        payload = _matrix_doc_to_payload(data)
         if not payload:
             continue
         if normalized_filter and payload.get("plan_code") != normalized_filter:

@@ -8,9 +8,7 @@ import json
 import os
 from typing import Any, Dict, Optional
 
-from google.cloud.firestore_v1.base_query import FieldFilter
-
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 
 MOCK_PAYMENTS_COLLECTION = "mock_payment_transactions"
 MOCK_PAYMENT_MODE = "mock"
@@ -120,11 +118,13 @@ def _sort_key_created(item: Dict[str, Any]) -> datetime:
 
 
 def _latest_transactions_for_psychologist(psychologist_id: str, fetch_limit: int = 120) -> list[Dict[str, Any]]:
-    query = firebase_service.db.collection(MOCK_PAYMENTS_COLLECTION)
-    query = query.where(filter=FieldFilter("psychologist_id", "==", psychologist_id))
-    query = query.limit(max(1, min(fetch_limit, 500)))
-    docs = query.stream()
-    items = [doc.to_dict() or {} for doc in docs]
+    supabase = get_supabase_client()
+    safe_limit = max(1, min(fetch_limit, 500))
+    try:
+        result = supabase.table(MOCK_PAYMENTS_COLLECTION).select("*").eq("psychologist_id", psychologist_id).limit(safe_limit).execute()
+        items = result.data if result.data else []
+    except Exception:
+        items = []
     items.sort(key=_sort_key_created, reverse=True)
     return items
 
@@ -270,7 +270,14 @@ def create_mock_payment_transaction(
     payload["security"] = security_receipt
     payload["confidentiality"] = _build_confidentiality_metadata(payload, security_receipt)
 
-    firebase_service.db.collection(MOCK_PAYMENTS_COLLECTION).document(transaction_id).set(payload, merge=True)
+    supabase = get_supabase_client()
+    try:
+        supabase.table(MOCK_PAYMENTS_COLLECTION).upsert(payload, on_conflict="id").execute()
+    except Exception:
+        try:
+            supabase.table(MOCK_PAYMENTS_COLLECTION).insert(payload).execute()
+        except Exception:
+            pass
     return payload
 
 
@@ -314,10 +321,14 @@ def verify_mock_payment_transaction(transaction: Dict[str, Any]) -> Dict[str, An
 
 
 def get_mock_payment_transaction(transaction_id: str) -> Optional[Dict[str, Any]]:
-    doc = firebase_service.db.collection(MOCK_PAYMENTS_COLLECTION).document(transaction_id).get()
-    if not doc.exists:
-        return None
-    return doc.to_dict() or {}
+    supabase = get_supabase_client()
+    try:
+        result = supabase.table(MOCK_PAYMENTS_COLLECTION).select("*").eq("id", transaction_id).single().execute()
+        if result.data:
+            return result.data
+    except Exception:
+        pass
+    return None
 
 
 def list_mock_payment_transactions(
@@ -328,14 +339,16 @@ def list_mock_payment_transactions(
     patient_id: Optional[str] = None,
 ) -> list[Dict[str, Any]]:
     safe_limit = max(1, min(int(limit or 40), 200))
-    query = firebase_service.db.collection(MOCK_PAYMENTS_COLLECTION)
-    query = query.where(filter=FieldFilter("psychologist_id", "==", psychologist_id))
-    if flow_type and flow_type.strip():
-        query = query.where(filter=FieldFilter("flow_type", "==", flow_type.strip().lower()))
-    if patient_id and patient_id.strip():
-        query = query.where(filter=FieldFilter("metadata.patient_id", "==", patient_id.strip()))
-    query = query.limit(safe_limit * 3)
-    docs = query.stream()
-    items = [doc.to_dict() or {} for doc in docs]
+    supabase = get_supabase_client()
+    try:
+        eq = supabase.table(MOCK_PAYMENTS_COLLECTION).select("*").eq("psychologist_id", psychologist_id)
+        if flow_type and flow_type.strip():
+            eq = eq.eq("flow_type", flow_type.strip().lower())
+        if patient_id and patient_id.strip():
+            eq = eq.eq("patient_id", patient_id.strip())
+        result = eq.limit(safe_limit * 3).execute()
+        items = result.data if result.data else []
+    except Exception:
+        items = []
     items.sort(key=_sort_key_created, reverse=True)
     return items[:safe_limit]
