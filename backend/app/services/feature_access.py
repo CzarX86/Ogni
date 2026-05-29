@@ -5,7 +5,7 @@ from typing import Any, Dict, Optional
 
 from app.services.supabase import get_supabase_client
 
-FEATURE_GRANTS_COLLECTION = "feature_grants"
+FEATURE_GRANTS_TABLE = "feature_grants"
 
 
 def _coerce_datetime(value: Any) -> Optional[datetime]:
@@ -46,7 +46,7 @@ def resolve_feature_access(
         return {"allowed": False, "limit_value": None, "source": "plan"}
 
     supabase = get_supabase_client()
-    result = supabase.table(FEATURE_GRANTS_COLLECTION).select("*").eq(
+    result = supabase.table(FEATURE_GRANTS_TABLE).select("*").eq(
         "psychologist_id", tenant_id
     ).eq("feature_key", code).execute()
 
