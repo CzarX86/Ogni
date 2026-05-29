@@ -312,7 +312,7 @@ async def search_evolution_notes(
         .execute()
     patient_names = {}
     for p in patients_result.data or []:
-        patient_names[p["id"]] = p.get("name", " Paciente")
+        patient_names[p["id"]] = p.get("name") or "Paciente"
 
     enriched = []
     for r in results:
