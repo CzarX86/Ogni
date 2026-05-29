@@ -2,7 +2,7 @@ from copy import deepcopy
 from datetime import datetime
 from typing import Any, Dict, List
 
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 
 ORB_CONFIG_COLLECTION = "app_config"
 ORB_CONFIG_DOC_ID = "orb_branding"
@@ -351,19 +351,27 @@ def normalize_orb_branding_config(raw: Dict[str, Any] | None) -> Dict[str, Any]:
 
 
 def load_orb_branding_config() -> Dict[str, Any]:
-    doc = firebase_service.db.collection(ORB_CONFIG_COLLECTION).document(ORB_CONFIG_DOC_ID).get()
-    data = doc.to_dict() if doc.exists else {}
-    return normalize_orb_branding_config(data)
+    supabase = get_supabase_client()
+    result = supabase.table("orb_branding").select("*").order("updated_at", desc=True).limit(1).execute()
+    data = result.data[0].get("config") if result.data else {}
+    return normalize_orb_branding_config(data or {})
 
 
 def save_orb_branding_config(payload: Dict[str, Any], user_id: str) -> Dict[str, Any]:
     normalized = normalize_orb_branding_config(payload)
     normalized["updated_at"] = datetime.utcnow()
 
-    firebase_service.update(
-        ORB_CONFIG_COLLECTION,
-        ORB_CONFIG_DOC_ID,
-        normalized,
-        user_id=user_id,
-    )
+    supabase = get_supabase_client()
+    existing = supabase.table("orb_branding").select("*").limit(1).execute()
+
+    record = {
+        "psychologist_id": user_id,
+        "config": _serialize_dates(normalized),
+    }
+
+    if existing.data:
+        supabase.table("orb_branding").update(record).eq("id", existing.data[0]["id"]).execute()
+    else:
+        supabase.table("orb_branding").insert(record).execute()
+
     return normalize_orb_branding_config(_serialize_dates(normalized))

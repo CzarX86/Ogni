@@ -2,7 +2,7 @@ from typing import Dict, Optional, Any
 import os
 
 from app.models.schemas import Psychologist
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from app.services.prompt_registry import ensure_prompt_definition, get_prompt_model_override
 
 
@@ -14,7 +14,11 @@ def _normalize_model_id(model_id: Optional[str]) -> Optional[str]:
 
 
 def get_tenant_settings(tenant_id: str) -> Dict:
-    psychologist = firebase_service.get("psychologists", tenant_id, Psychologist)
+    supabase = get_supabase_client()
+    result = supabase.table("psychologists").select("*").eq("id", tenant_id).execute()
+    if not result.data:
+        return {}
+    psychologist = Psychologist(**result.data[0])
     if not psychologist or not psychologist.settings:
         return {}
     return psychologist.settings.model_dump()

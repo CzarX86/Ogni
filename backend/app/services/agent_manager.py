@@ -1,6 +1,7 @@
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from datetime import datetime
 from contextlib import contextmanager
+
 
 class AgentManager:
     """
@@ -12,15 +13,25 @@ class AgentManager:
 
     def set_status(self, is_busy: bool, agent_name: str = "general"):
         """
-        Updates the ai_status document in Firestore.
+        Updates the ai_status document in PostgreSQL.
         """
-        status_data = {
+        supabase = get_supabase_client()
+        status_config = {
             "is_busy": is_busy,
             "active_agent": agent_name if is_busy else None,
-            "last_updated": datetime.utcnow()
         }
-        # We use a specific doc per tenant for real-time listening
-        firebase_service.db.collection("ai_status").document(self.tenant_id).set(status_data, merge=True)
+
+        existing = supabase.table("ai_status").select("*").eq("psychologist_id", self.tenant_id).execute()
+
+        if existing.data:
+            supabase.table("ai_status").update(
+                {"config": status_config}
+            ).eq("psychologist_id", self.tenant_id).execute()
+        else:
+            supabase.table("ai_status").insert({
+                "psychologist_id": self.tenant_id,
+                "config": status_config,
+            }).execute()
 
     @contextmanager
     def track(self, agent_name: str):
@@ -35,6 +46,7 @@ class AgentManager:
             yield
         finally:
             self.set_status(False, agent_name)
+
 
 # Helper function to get a manager for a tenant
 def get_agent_manager(tenant_id: str):

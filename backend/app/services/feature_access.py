@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 
 FEATURE_GRANTS_COLLECTION = "feature_grants"
 
@@ -45,24 +45,18 @@ def resolve_feature_access(
     if not code:
         return {"allowed": False, "limit_value": None, "source": "plan"}
 
-    grants = (
-        firebase_service.db.collection(FEATURE_GRANTS_COLLECTION)
-        .where("user_id", "==", user_id)
-        .where("tenant_id", "==", tenant_id)
-        .where("feature_code", "==", code)
-        .stream()
-    )
+    supabase = get_supabase_client()
+    result = supabase.table(FEATURE_GRANTS_COLLECTION).select("*").eq(
+        "psychologist_id", tenant_id
+    ).eq("feature_key", code).execute()
 
     valid: list[Dict[str, Any]] = []
-    for doc in grants:
-        data = doc.to_dict() or {}
-        expires_at = _coerce_datetime(data.get("expires_at"))
+    for row in result.data:
+        expires_at = _coerce_datetime(row.get("expires_at"))
         if expires_at and expires_at < now:
             continue
-        grant_type = str(data.get("grant_type") or "").strip().lower()
-        if grant_type not in {"allow", "limit"}:
-            continue
-        valid.append({"id": doc.id, **data, "expires_at": expires_at})
+        grant_type = "allow" if row.get("enabled") else "limit"
+        valid.append({"id": row["id"], **row, "grant_type": grant_type, "expires_at": expires_at})
 
     if valid:
         # Order: nearer expiration first, then allow before limit
@@ -75,7 +69,7 @@ def resolve_feature_access(
         valid.sort(key=sort_key)
         top = valid[0]
         grant_type = str(top.get("grant_type") or "")
-        limit_value = top.get("limit_value")
+        limit_value = top.get("limits") if grant_type == "limit" else None
         try:
             limit_value = float(limit_value) if limit_value is not None else None
         except Exception:
