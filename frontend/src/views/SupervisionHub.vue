@@ -30,6 +30,8 @@ const isLoadingRequests = ref(false)
 const isSubmittingRequest = ref(false)
 const isSendingMessage = ref(false)
 const isUpdatingRequest = ref(false)
+const showCancelConfirm = ref(false)
+const cancelStatusTarget = ref('')
 
 const newRequestForm = ref({
   requested_modality: 'online',
@@ -84,7 +86,7 @@ const loadProfile = async () => {
     profile.value = await api.get('/supervision/profile/me')
   } catch (error: any) {
     console.error('Failed to load supervision profile:', error)
-    toast.error(error?.message || 'Falha ao carregar perfil de supervisão.')
+    toast.error(error?.message || 'Algo deu errado. Tente novamente ou contate o suporte se o problema persistir.')
   } finally {
     isLoadingProfile.value = false
   }
@@ -98,7 +100,7 @@ const saveProfile = async (payload: Record<string, any>) => {
     await loadSupervisors()
   } catch (error: any) {
     console.error('Failed to save supervision profile:', error)
-    toast.error(error?.message || 'Falha ao salvar perfil de supervisão.')
+    toast.error(error?.message || 'Algo deu errado. Tente novamente ou contate o suporte se o problema persistir.')
   } finally {
     isSavingProfile.value = false
   }
@@ -117,7 +119,7 @@ const prefillProfile = async () => {
     }
   } catch (error: any) {
     console.error('Failed to prefill supervision profile:', error)
-    toast.error(error?.message || 'Falha ao gerar pré-preenchimento.')
+    toast.error(error?.message || 'Algo deu errado. Tente novamente ou contate o suporte se o problema persistir.')
   } finally {
     isPrefillingProfile.value = false
   }
@@ -130,7 +132,7 @@ const loadSupervisors = async () => {
     supervisors.value = Array.isArray(response?.items) ? response.items : []
   } catch (error: any) {
     console.error('Failed to load supervisors:', error)
-    toast.error(error?.message || 'Falha ao carregar catálogo de supervisores.')
+    toast.error(error?.message || 'Algo deu errado. Tente novamente ou contate o suporte se o problema persistir.')
   } finally {
     isLoadingSupervisors.value = false
   }
@@ -156,7 +158,7 @@ const loadRequests = async () => {
     requests.value = dedupeById([...(mine || []), ...(supervising || [])])
   } catch (error: any) {
     console.error('Failed to load requests:', error)
-    toast.error(error?.message || 'Falha ao carregar solicitações de supervisão.')
+    toast.error(error?.message || 'Algo deu errado. Tente novamente ou contate o suporte se o problema persistir.')
   } finally {
     isLoadingRequests.value = false
   }
@@ -167,7 +169,7 @@ const loadMessages = async (requestId: string) => {
     messages.value = await api.get(`/supervision/requests/${requestId}/messages`, { params: { limit: 300 } })
   } catch (error: any) {
     console.error('Failed to load supervision messages:', error)
-    toast.error(error?.message || 'Falha ao carregar mensagens da solicitação.')
+    toast.error(error?.message || 'Algo deu errado. Tente novamente ou contate o suporte se o problema persistir.')
   }
 }
 
@@ -179,7 +181,7 @@ const selectRequest = async (requestId: string) => {
     await loadMessages(requestId)
   } catch (error: any) {
     console.error('Failed to load supervision request:', error)
-    toast.error(error?.message || 'Falha ao carregar detalhes da solicitação.')
+    toast.error(error?.message || 'Algo deu errado. Tente novamente ou contate o suporte se o problema persistir.')
   }
 }
 
@@ -233,7 +235,7 @@ const submitSupervisionRequest = async () => {
     activeTab.value = 'requests'
   } catch (error: any) {
     console.error('Failed to submit supervision request:', error)
-    toast.error(error?.message || 'Falha ao enviar solicitação de supervisão.')
+    toast.error(error?.message || 'Algo deu errado. Tente novamente ou contate o suporte se o problema persistir.')
   } finally {
     isSubmittingRequest.value = false
   }
@@ -252,7 +254,7 @@ const sendMessage = async () => {
     await loadRequests()
   } catch (error: any) {
     console.error('Failed to send supervision message:', error)
-    toast.error(error?.message || 'Falha ao enviar mensagem.')
+    toast.error(error?.message || 'Algo deu errado. Tente novamente ou contate o suporte se o problema persistir.')
   } finally {
     isSendingMessage.value = false
   }
@@ -273,7 +275,7 @@ const proposeSlot = async () => {
     await loadRequests()
   } catch (error: any) {
     console.error('Failed to propose slot:', error)
-    toast.error(error?.message || 'Falha ao propor horário.')
+    toast.error(error?.message || 'Algo deu errado. Tente novamente ou contate o suporte se o problema persistir.')
   }
 }
 
@@ -295,7 +297,7 @@ const unlockBlockedSlot = async () => {
     await selectRequest(requestId)
   } catch (error: any) {
     console.error('Failed to unlock blocked slot:', error)
-    toast.error(error?.message || 'Falha ao liberar horário bloqueado.')
+    toast.error(error?.message || 'Algo deu errado. Tente novamente ou contate o suporte se o problema persistir.')
   }
 }
 
@@ -323,12 +325,18 @@ const confirmSlot = async () => {
     await loadRequests()
   } catch (error: any) {
     console.error('Failed to confirm slot:', error)
-    toast.error(error?.message || 'Falha ao confirmar horário da sessão.')
+    toast.error(error?.message || 'Algo deu errado. Tente novamente ou contate o suporte se o problema persistir.')
   }
 }
 
 const updateRequestStatus = async (status: string) => {
   if (!selectedRequestId.value) return
+
+  if (status === 'canceled') {
+    showCancelConfirm.value = true
+    cancelStatusTarget.value = status
+    return
+  }
 
   try {
     isUpdatingRequest.value = true
@@ -338,7 +346,26 @@ const updateRequestStatus = async (status: string) => {
     await loadRequests()
   } catch (error: any) {
     console.error('Failed to update request status:', error)
-    toast.error(error?.message || 'Falha ao atualizar status da solicitação.')
+    toast.error(error?.message || 'Algo deu errado. Tente novamente ou contate o suporte se o problema persistir.')
+  } finally {
+    isUpdatingRequest.value = false
+  }
+}
+
+const confirmCancel = async () => {
+  if (!selectedRequestId.value || !cancelStatusTarget.value) return
+
+  try {
+    isUpdatingRequest.value = true
+    await api.patch(`/supervision/requests/${selectedRequestId.value}/status`, { status: cancelStatusTarget.value })
+    toast.success('Solicitação cancelada. O supervisor será notificado.')
+    showCancelConfirm.value = false
+    cancelStatusTarget.value = ''
+    await selectRequest(selectedRequestId.value)
+    await loadRequests()
+  } catch (error: any) {
+    console.error('Failed to cancel request:', error)
+    toast.error(error?.message || 'Algo deu errado. Tente novamente ou contate o suporte se o problema persistir.')
   } finally {
     isUpdatingRequest.value = false
   }
@@ -354,7 +381,7 @@ const sendWhatsappNow = async () => {
     toast.success('Notificação enviada (WhatsApp + fallback in-app).')
   } catch (error: any) {
     console.error('Failed to send supervision whatsapp notification:', error)
-    toast.error(error?.message || 'Falha ao enviar notificação da sessão.')
+    toast.error(error?.message || 'Algo deu errado. Tente novamente ou contate o suporte se o problema persistir.')
   }
 }
 
@@ -459,7 +486,7 @@ onMounted(async () => {
                 </label>
 
                 <Button :disabled="isSubmittingRequest" @click="submitSupervisionRequest">
-                  {{ isSubmittingRequest ? 'Enviando...' : 'Enviar solicitação' }}
+                  {{ isSubmittingRequest ? 'Enviando...' : 'Nova Solicitacao' }}
                 </Button>
               </CardContent>
             </Card>
@@ -567,4 +594,18 @@ onMounted(async () => {
       </div>
     </section>
   </main>
+
+  <!-- Cancel confirmation dialog -->
+  <div v-if="showCancelConfirm" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40" @click.self="showCancelConfirm = false">
+    <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full mx-4 p-6 space-y-4">
+      <h3 class="text-lg font-semibold text-slate-900">Cancelar Solicitacao</h3>
+      <p class="text-sm text-slate-600">A solicitacao de supervisao sera cancelada e notificara o supervisor.</p>
+      <div class="flex justify-end gap-3">
+        <Button type="button" variant="outline" @click="showCancelConfirm = false">Voltar</Button>
+        <Button type="button" variant="destructive" :disabled="isUpdatingRequest" @click="confirmCancel">
+          {{ isUpdatingRequest ? 'Cancelando...' : 'Confirmar Cancelamento' }}
+        </Button>
+      </div>
+    </div>
+  </div>
 </template>

@@ -41,7 +41,10 @@ const sorted = computed(() => {
     </CardHeader>
     <CardContent>
       <div v-if="isLoading" class="text-sm text-slate-500">Carregando solicitações...</div>
-      <div v-else-if="sorted.length === 0" class="text-sm text-slate-500">Nenhuma solicitação encontrada.</div>
+      <div v-else-if="sorted.length === 0" class="text-sm text-slate-500">
+        <p class="font-medium text-slate-700">Nenhuma solicitacao de supervisao</p>
+        <p class="text-slate-400 mt-1">Crie sua primeira solicitacao para encontrar um supervisor ou responder a pedidos recebidos.</p>
+      </div>
 
       <div v-else class="space-y-2">
         <button
