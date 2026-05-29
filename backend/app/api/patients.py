@@ -329,6 +329,37 @@ async def search_evolution_notes(
     return enriched
 
 
+@router.get("/evolution-notes/all")
+async def list_all_evolution_notes(psychologist_id: str = Depends(get_psychologist_id)):
+    """
+    Lists all clinical notes for all patients of the authenticated psychologist.
+    Strips embedding from response.
+    """
+    supabase = get_supabase_client()
+    result = supabase.table("clinical_notes").select("*")\
+        .eq("psychologist_id", psychologist_id)\
+        .order("created_at", desc=True)\
+        .execute()
+
+    notes = result.data or []
+
+    # Enrich with patient names
+    patient_ids = list(set(n["patient_id"] for n in notes))
+    if patient_ids:
+        patients_result = supabase.table("patients").select("id, name")\
+            .in_("id", patient_ids)\
+            .execute()
+        patient_names = {p["id"]: p.get("name") for p in (patients_result.data or [])}
+        for note in notes:
+            note["patient_name"] = patient_names.get(note["patient_id"])
+
+    # Strip embedding from response
+    for note in notes:
+        note.pop("embedding", None)
+
+    return notes
+
+
 @router.get("/evolution-notes/{note_id}")
 async def get_evolution_note(
     note_id: str,
@@ -647,34 +678,3 @@ async def generate_trackers_with_ai(
         "created_ids": created_ids,
         "suggestions": suggestions,
     }
-
-
-@router.get("/evolution-notes/all")
-async def list_all_evolution_notes(psychologist_id: str = Depends(get_psychologist_id)):
-    """
-    Lists all clinical notes for all patients of the authenticated psychologist.
-    Strips embedding from response.
-    """
-    supabase = get_supabase_client()
-    result = supabase.table("clinical_notes").select("*")\
-        .eq("psychologist_id", psychologist_id)\
-        .order("created_at", desc=True)\
-        .execute()
-
-    notes = result.data or []
-
-    # Enrich with patient names
-    patient_ids = list(set(n["patient_id"] for n in notes))
-    if patient_ids:
-        patients_result = supabase.table("patients").select("id, name")\
-            .in_("id", patient_ids)\
-            .execute()
-        patient_names = {p["id"]: p.get("name") for p in (patients_result.data or [])}
-        for note in notes:
-            note["patient_name"] = patient_names.get(note["patient_id"])
-
-    # Strip embedding from response
-    for note in notes:
-        note.pop("embedding", None)
-
-    return notes
