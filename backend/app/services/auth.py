@@ -6,7 +6,15 @@ import logging
 from typing import List, Optional
 
 # Security: List of owner emails that can access "God Mode"
-OWNER_EMAILS = ["julio.cezar777@gmail.com", "admin@psicosecretary.com"]
+# Configure via OWNER_EMAILS_CSV env var (comma-separated) or fall back to defaults.
+# These emails are matched against the email claim in the Supabase JWT.
+# IMPORTANT: Keep this list minimal. Owners have unrestricted access to all tenant data.
+_DEFAULT_OWNER_EMAILS = ["julio.cezar777@gmail.com", "admin@psicosecretary.com"]
+_owner_csv = os.getenv("OWNER_EMAILS_CSV", "").strip()
+if _owner_csv:
+    OWNER_EMAILS = [e.strip().lower() for e in _owner_csv.split(",") if e.strip()]
+else:
+    OWNER_EMAILS = list(_DEFAULT_OWNER_EMAILS)
 
 security = HTTPBearer(auto_error=False)
 
@@ -54,14 +62,14 @@ async def get_current_user(res: HTTPAuthorizationCredentials = Security(security
     )
 
     if is_dev_bypass_enabled:
-        # Local development bypass
+        # Local development bypass — email is deliberately non-owner
         if not res:
-            return {"uid": "local-dev-user", "email": "julio.cezar777@gmail.com"}
+            return {"uid": "local-dev-user", "email": "dev@localhost.local"}
 
         # If there's a token, try to decode it, but don't fail if it's "dummy"
         token = res.credentials
         if token == "local-dev-token" or token == "undefined" or token == "null":
-            return {"uid": "local-dev-user", "email": "julio.cezar777@gmail.com"}
+            return {"uid": "local-dev-user", "email": "dev@localhost.local"}
 
     if not res:
         raise HTTPException(
@@ -105,7 +113,7 @@ async def get_current_user(res: HTTPAuthorizationCredentials = Security(security
     except Exception:
         # Keep local/dev resilience without allowing invalid tokens in production.
         if is_dev_bypass_enabled:
-            return {"uid": "local-dev-user", "email": "julio.cezar777@gmail.com"}
+            return {"uid": "local-dev-user", "email": "dev@localhost.local"}
 
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
