@@ -4,6 +4,7 @@ from app.services.auth import get_psychologist_id
 from app.services.asaas import AsaasClient
 from pydantic import BaseModel
 from typing import Optional
+from datetime import datetime, timezone
 
 router = APIRouter(prefix="/finance/billing", tags=["billing"])
 
@@ -56,7 +57,7 @@ async def create_asaas_charge(
 
     supabase.table("financial_records").update({
         "asaas_id": payment["id"],
-        "updated_at": "now()",
+        "updated_at": datetime.now(timezone.utc).isoformat(),
     }).eq("id", record["id"]).execute()
 
     pix_data = None

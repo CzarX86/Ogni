@@ -15,7 +15,7 @@ import asyncio
 import json
 import logging
 import os
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from app.services.supabase import get_supabase_client
 
 logger = logging.getLogger("psicosecretary")
@@ -66,7 +66,7 @@ async def process_asaas_event(event_body: dict) -> None:
     rec = record.data[0]
     new_status = _map_asaas_status(event_type)
 
-    update_data = {"status": new_status, "updated_at": "now()"}
+    update_data = {"status": new_status, "updated_at": datetime.now(timezone.utc).isoformat()}
     if new_status == "paid":
         update_data["paid_date"] = date.today().isoformat()
 

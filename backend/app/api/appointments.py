@@ -3,7 +3,7 @@ from app.services.supabase import get_supabase_client
 from app.services.auth import get_psychologist_id
 from pydantic import BaseModel
 from typing import Optional
-from datetime import datetime
+from datetime import datetime, timezone
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
 
@@ -97,7 +97,7 @@ async def schedule_patient(
 
     result = (
         supabase.table("appointments")
-        .update({"patient_id": schedule_in.patient_id, "updated_at": "now()"})
+        .update({"patient_id": schedule_in.patient_id, "updated_at": datetime.now(timezone.utc).isoformat()})
         .eq("id", appointment_id)
         .eq("psychologist_id", psychologist_id)
         .execute()

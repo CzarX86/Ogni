@@ -5,6 +5,7 @@ from app.services.supabase import get_supabase_client
 from app.services.auth import get_psychologist_id
 from app.services.billing import calculate_charge_for_appointment
 from app.services.placeholder_engine import substitute_placeholders, build_message_context
+from datetime import datetime, timezone
 from pydantic import BaseModel
 
 logger = logging.getLogger("psicosecretary")
@@ -51,7 +52,7 @@ async def update_appointment_status_internal(
 
     supabase.table("appointments").update({
         "status": new_status,
-        "updated_at": "now()",
+        "updated_at": datetime.now(timezone.utc).isoformat(),
     }).eq("id", appointment_id).eq("psychologist_id", psychologist_id).execute()
 
     # WhatsApp confirmation trigger
