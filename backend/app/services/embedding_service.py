@@ -9,6 +9,7 @@ Cost: $0.00002/1K tokens (~$0.0001/note for typical clinical notes)
 """
 
 import openai
+import os
 from typing import List
 
 MODULE_EMBEDDING = "text-embedding-3-small"
@@ -48,6 +49,12 @@ def generate_embedding(text: str) -> List[float]:
     Returns:
         List of 1536 float values representing the text embedding
     """
+    if not os.getenv("OPENAI_API_KEY"):
+        raise RuntimeError(
+            "OPENAI_API_KEY not configured for embedding generation. "
+            "Set the OPENAI_API_KEY environment variable."
+        )
+
     response = openai.embeddings.create(
         model=MODULE_EMBEDDING,
         input=text,
