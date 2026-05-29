@@ -3,7 +3,7 @@ from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
 from app.agents.secretary import RorschSecretary
 from app.services.auth import get_current_user
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from app.services.model_router import resolve_model_for_task
 from app.services.ai_execution import (
     AIExecutionDeadlineError,
@@ -213,66 +213,60 @@ def _register_onboarding_faq_suggestion(question: str, step: int) -> Optional[st
 
     safe_step = _safe_step(step)
     now = datetime.now(timezone.utc)
-    docs = firebase_service.db.collection("onboarding_faq").where("step", "==", safe_step).limit(500).stream()
-    for doc in docs:
-        data = doc.to_dict() or {}
-        existing_question = _normalize_text(str(data.get("question") or ""))
-        existing_normalized = _normalize_text(str(data.get("normalized_question") or ""))
-        status = str(data.get("status") or "active").strip().lower()
+    supabase = get_supabase_client()
+
+    # Search for existing FAQ question
+    result = supabase.table("onboarding_faq").select("*").eq("step", safe_step).execute()
+    for item in result.data:
+        existing_question = _normalize_text(str(item.get("question") or ""))
+        existing_normalized = _normalize_text(str(item.get("normalized_question") or ""))
+        status = str(item.get("status") or "active").strip().lower()
         if status not in {"active", "draft", "suggestion"}:
             continue
         if normalized_question != existing_question and normalized_question != existing_normalized:
             continue
 
-        hit_count = int(data.get("hit_count") or 0) + 1
-        doc.reference.set(
-            {
-                "normalized_question": normalized_question,
-                "hit_count": hit_count,
-                "last_seen_at": now,
-                "updated_at": now,
-            },
-            merge=True,
-        )
-        return doc.id
+        hit_count = int(item.get("hit_count") or 0) + 1
+        supabase.table("onboarding_faq").update({
+            "normalized_question": normalized_question,
+            "hit_count": hit_count,
+            "last_seen_at": now.isoformat(),
+            "updated_at": now.isoformat(),
+        }).eq("id", item["id"]).execute()
+        return item.get("id")
 
+    # Create new suggestion
     digest = hashlib.sha1(f"{safe_step}:{normalized_question}".encode("utf-8")).hexdigest()[:24]
     suggestion_id = f"suggest_{safe_step}_{digest}"
-    doc_ref = firebase_service.db.collection("onboarding_faq").document(suggestion_id)
-    snapshot = doc_ref.get()
-    if snapshot.exists:
-        existing = snapshot.to_dict() or {}
-        hit_count = int(existing.get("hit_count") or 0) + 1
-        doc_ref.set(
-            {
-                "normalized_question": normalized_question,
-                "hit_count": hit_count,
-                "last_seen_at": now,
-                "updated_at": now,
-            },
-            merge=True,
-        )
+
+    # Check if it already exists
+    existing = supabase.table("onboarding_faq").select("*").eq("id", suggestion_id).maybe_single().execute()
+    if existing.data:
+        hit_count = int(existing.data.get("hit_count") or 0) + 1
+        supabase.table("onboarding_faq").update({
+            "normalized_question": normalized_question,
+            "hit_count": hit_count,
+            "last_seen_at": now.isoformat(),
+            "updated_at": now.isoformat(),
+        }).eq("id", suggestion_id).execute()
         return suggestion_id
 
-    doc_ref.set(
-        {
-            "id": suggestion_id,
-            "step": safe_step,
-            "order": 9999,
-            "status": "suggestion",
-            "question": question.strip(),
-            "answer": "",
-            "aliases": [],
-            "source": "chat_unanswered",
-            "normalized_question": normalized_question,
-            "hit_count": 1,
-            "first_seen_at": now,
-            "last_seen_at": now,
-            "created_at": now,
-            "updated_at": now,
-        },
-        merge=True,
-    )
+    result = supabase.table("onboarding_faq").upsert({
+        "id": suggestion_id,
+        "step": safe_step,
+        "order": 9999,
+        "status": "suggestion",
+        "question": question.strip(),
+        "answer": "",
+        "aliases": [],
+        "source": "chat_unanswered",
+        "normalized_question": normalized_question,
+        "hit_count": 1,
+        "first_seen_at": now.isoformat(),
+        "last_seen_at": now.isoformat(),
+        "created_at": now.isoformat(),
+        "updated_at": now.isoformat(),
+    }, on_conflict="id").execute()
     return suggestion_id
 
 
@@ -296,35 +290,37 @@ def _clone_default_step_payload(step: int) -> Dict[str, Any]:
     }
 
 
-def _load_onboarding_faq_entries_from_firestore() -> List[Dict[str, Any]]:
+def _load_onboarding_faq_entries() -> List[Dict[str, Any]]:
+    """Load active onboarding FAQ entries from PostgreSQL."""
+    supabase = get_supabase_client()
+    result = supabase.table("onboarding_faq").select("*").execute()
+
     entries: List[Dict[str, Any]] = []
-    docs = firebase_service.db.collection("onboarding_faq").limit(500).stream()
-    for doc in docs:
-        data = doc.to_dict() or {}
-        step_raw = data.get("step")
-        question = str(data.get("question") or "").strip()
-        answer = str(data.get("answer") or "").strip()
+    for item in result.data:
+        step_raw = item.get("step")
+        question = str(item.get("question") or "").strip()
+        answer = str(item.get("answer") or "").strip()
         if not question or not answer:
             continue
         try:
             step = _safe_step(int(step_raw))
         except Exception:
             continue
-        status = str(data.get("status") or "active").strip().lower()
+        status = str(item.get("status") or "active").strip().lower()
         if status != "active":
             continue
-        aliases = [str(alias).strip() for alias in (data.get("aliases") or []) if str(alias).strip()]
-        order_raw = data.get("order", 999)
+        aliases = [str(alias).strip() for alias in (item.get("aliases") or []) if str(alias).strip()]
+        order_raw = item.get("order", 999)
         try:
             order = int(order_raw)
         except Exception:
             order = 999
         entries.append(
             {
-                "id": doc.id,
+                "id": item.get("id"),
                 "step": step,
-                "title": str(data.get("title") or "").strip(),
-                "guidance": str(data.get("guidance") or "").strip(),
+                "title": str(item.get("title") or "").strip(),
+                "guidance": str(item.get("guidance") or "").strip(),
                 "question": question,
                 "answer": answer,
                 "aliases": aliases,
@@ -342,7 +338,7 @@ def _get_onboarding_faq_entries() -> List[Dict[str, Any]]:
         if now - loaded_at_utc <= timedelta(seconds=45):
             return list(_ONBOARDING_FAQ_CACHE.get("entries") or [])
 
-    entries = _load_onboarding_faq_entries_from_firestore()
+    entries = _load_onboarding_faq_entries()
     _ONBOARDING_FAQ_CACHE["loaded_at"] = now
     _ONBOARDING_FAQ_CACHE["entries"] = entries
     return list(entries)
@@ -351,14 +347,14 @@ def _get_onboarding_faq_entries() -> List[Dict[str, Any]]:
 def _get_onboarding_faq_payload(step: int) -> Dict[str, Any]:
     safe_step = _safe_step(step)
     default_payload = _clone_default_step_payload(safe_step)
-    firestore_entries = [entry for entry in _get_onboarding_faq_entries() if entry.get("step") == safe_step]
-    if not firestore_entries:
+    pg_entries = [entry for entry in _get_onboarding_faq_entries() if entry.get("step") == safe_step]
+    if not pg_entries:
         return default_payload
 
-    firestore_entries.sort(key=lambda item: (item.get("order", 999), item.get("question", "")))
-    title = next((entry.get("title") for entry in firestore_entries if entry.get("title")), default_payload["title"])
+    pg_entries.sort(key=lambda item: (item.get("order", 999), item.get("question", "")))
+    title = next((entry.get("title") for entry in pg_entries if entry.get("title")), default_payload["title"])
     guidance = next(
-        (entry.get("guidance") for entry in firestore_entries if entry.get("guidance")),
+        (entry.get("guidance") for entry in pg_entries if entry.get("guidance")),
         default_payload["guidance"],
     )
     items = [
@@ -368,14 +364,14 @@ def _get_onboarding_faq_payload(step: int) -> Dict[str, Any]:
             "answer": entry.get("answer"),
             "aliases": list(entry.get("aliases") or []),
         }
-        for entry in firestore_entries
+        for entry in pg_entries
     ]
     return {
         "step": safe_step,
         "title": title,
         "guidance": guidance,
         "items": items,
-        "source": "firestore",
+        "source": "postgresql",
     }
 
 
@@ -497,22 +493,23 @@ async def chat_interaction(request: ChatRequest, user = Depends(get_current_user
             raw_hash = hashlib.sha256((request.message or "").encode("utf-8")).hexdigest()
             excerpt = _safe_excerpt(request.message)
 
-            firebase_service.db.collection("ai_safety_events").add({
+            supabase = get_supabase_client()
+            supabase.table("ai_safety_events").insert({
                 "event_id": event_id,
-                "tenant_id": user["uid"],
+                "psychologist_id": user["uid"],
                 "user_id": user.get("uid"),
                 "message_excerpt": excerpt,
                 "raw_input_hash": raw_hash,
                 "keywords": crisis_result.get("hits", []),
                 "risk_score": crisis_result.get("score", 0),
                 "severity": crisis_result.get("severity"),
-                "timestamp": now,
+                "created_at": now.isoformat(),
                 "status": "escalated"
-            })
+            }).execute()
 
-            firebase_service.db.collection("ai_alert_queue").add({
+            supabase.table("ai_alert_queue").insert({
                 "event_id": event_id,
-                "tenant_id": user["uid"],
+                "psychologist_id": user["uid"],
                 "channel": "safety",
                 "priority": "critical" if crisis_result.get("severity") == "high" else "high",
                 "status": "pending",
@@ -521,9 +518,9 @@ async def chat_interaction(request: ChatRequest, user = Depends(get_current_user
                     "keywords": crisis_result.get("hits", []),
                     "risk_score": crisis_result.get("score", 0),
                 },
-                "created_at": now,
-                "updated_at": now,
-            })
+                "created_at": now.isoformat(),
+                "updated_at": now.isoformat(),
+            }).execute()
 
             safety_response = (
                 "Sinto muito que você esteja passando por isso. "
@@ -590,7 +587,7 @@ async def chat_interaction(request: ChatRequest, user = Depends(get_current_user
             request.message,
             images=request.images,
             context=request.context,
-            model_id=model_id,  # NOVO: passa preferência do usuário
+            model_id=model_id,
         )
 
         return ChatResponse(response=str(response_text), actions=actions, message_id=message_id)

@@ -7,10 +7,10 @@ human review in ``ai_review_queue``.
 
 from fastapi import APIRouter, HTTPException, Depends, Query
 from app.services.auth import is_owner, get_current_user
+from app.services.supabase import get_supabase_client
 from pydantic import BaseModel
 from typing import Optional, List
 from datetime import datetime
-from app.services.firebase import firebase_service
 from uuid import uuid4
 
 router = APIRouter(prefix="/feedback", tags=["AI Feedback"])
@@ -49,7 +49,7 @@ async def submit_feedback(entry: FeedbackEntry, user = Depends(get_current_user)
     Submits user feedback for an AI response.
 
     The authenticated user's tenant id is enforced and the entry is stored in
-    the ``chat_feedback`` collection. When a user sends a negative rating
+    the ``chat_feedback`` table. When a user sends a negative rating
     (``dislike``) an additional review task is enqueued in
     ``ai_review_queue`` for human curation.
 
@@ -61,32 +61,34 @@ async def submit_feedback(entry: FeedbackEntry, user = Depends(get_current_user)
         A success dict on successful persistence.
 
     Raises:
-        HTTPException: 500 on unexpected errors while writing to Firestore.
+        HTTPException: 500 on unexpected errors while writing to database.
     """
     try:
-        feedback_ref = firebase_service.db.collection("chat_feedback")
-        data = entry.dict()
+        supabase = get_supabase_client()
+        data = entry.model_dump()
         # Enforce tenant from auth token
         data["tenant_id"] = user["uid"]
-        data["timestamp"] = datetime.utcnow()
+        data["psychologist_id"] = user["uid"]
+        data["timestamp"] = datetime.utcnow().isoformat()
         data["status"] = "pending_curation"  # For the Curator Dashboard
         feedback_id = str(uuid4())
-        feedback_ref.document(feedback_id).set(data)
+        data["feedback_id"] = feedback_id
+        supabase.table("chat_feedback").insert(data).execute()
 
         if (entry.rating or "").strip().lower() == "dislike":
             review_id = str(uuid4())
-            firebase_service.db.collection("ai_review_queue").document(review_id).set({
-                "id": review_id,
+            supabase.table("ai_review_queue").insert({
+                "review_id": review_id,
                 "feedback_id": feedback_id,
-                "tenant_id": user["uid"],
+                "psychologist_id": user["uid"],
                 "message_id": entry.message_id,
                 "path": entry.path,
                 "status": "open",
                 "priority": 2,
                 "source": "thumbs_down",
-                "created_at": datetime.utcnow(),
-                "updated_at": datetime.utcnow(),
-            })
+                "created_at": datetime.utcnow().isoformat(),
+                "updated_at": datetime.utcnow().isoformat(),
+            }).execute()
         return {"status": "success", "message": "Feedback submitted successfully"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -100,12 +102,10 @@ async def get_all_feedback(
     """
     Retrieves all feedback for the Curator Dashboard.
 
-    This endpoint is restricted to owner users. It performs a bounded
-    Firestore scan and applies an in-memory filter for ``status`` to avoid
-    composite index requirements.
+    This endpoint is restricted to owner users.
 
     Args:
-        limit: Maximum number of items to return (capped by implementation).
+        limit: Maximum number of items to return.
         status: Optional curation status to filter by.
         owner: Dependency that verifies the current user is an owner.
 
@@ -115,22 +115,20 @@ async def get_all_feedback(
     if not owner:
         raise HTTPException(status_code=403, detail="Acesso restrito.")
     try:
-        # Keep query index-light: filter in memory to avoid composite index requirements.
-        fetch_limit = limit * 5 if status else limit
-        feedback_ref = firebase_service.db.collection("chat_feedback").order_by("timestamp", direction="DESCENDING").limit(fetch_limit)
-        docs = feedback_ref.stream()
-        
-        results = []
-        for doc in docs:
-            item = doc.to_dict()
-            item["id"] = doc.id
-            if status and (item.get("status") or "pending_curation") != status:
-                continue
-            results.append(item)
-            if len(results) >= limit:
-                break
-            
-        return results
+        supabase = get_supabase_client()
+        query = supabase.table("chat_feedback").select("*").order("created_at", desc=True).limit(limit)
+
+        if status:
+            query = query.eq("status", status)
+
+        result = query.execute()
+        # Attach id field from the row
+        for item in result.data:
+            if "feedback_id" in item:
+                item["id"] = item["feedback_id"]
+            elif "id" not in item:
+                item["id"] = str(uuid4())
+        return result.data
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -165,17 +163,18 @@ async def update_feedback_status(
     if status not in allowed_status:
         raise HTTPException(status_code=400, detail="Status inválido para curadoria.")
 
-    doc_ref = firebase_service.db.collection("chat_feedback").document(feedback_id)
-    doc = doc_ref.get()
-    if not doc.exists:
-        raise HTTPException(status_code=404, detail="Feedback não encontrado.")
-
-    doc_ref.set(
-        {
+    try:
+        supabase = get_supabase_client()
+        result = supabase.table("chat_feedback").update({
             "status": status,
-            "curated_at": datetime.utcnow(),
+            "curated_at": datetime.utcnow().isoformat(),
             "curated_by": user.get("email") or user.get("uid"),
-        },
-        merge=True,
-    )
-    return {"message": "Status de curadoria atualizado com sucesso."}
+        }).eq("feedback_id", feedback_id).execute()
+
+        if not result.data:
+            raise HTTPException(status_code=404, detail="Feedback não encontrado.")
+        return {"message": "Status de curadoria atualizado com sucesso."}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

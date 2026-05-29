@@ -10,13 +10,13 @@ and error translation for AI execution failures.
 from fastapi import APIRouter, Depends, Body, HTTPException
 from typing import Dict
 from app.services.auth import get_psychologist_id
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from app.services.bio_generator import get_bio_generator_service
 from app.services.orb_branding import load_orb_branding_config
 from app.services.model_router import resolve_model_for_task, get_tenant_settings
 from app.services.usage_tracker import usage_tracker
 from app.services.ai_execution import AIExecutionDeadlineError, AIExecutionAttemptsExhaustedError
-from app.models.schemas import Appointment, AppointmentStatus, AIUsageLog
+from app.models.schemas import Appointment, AppointmentStatus
 from datetime import datetime, timedelta
 
 router = APIRouter(prefix="/ai", tags=["ai"])
@@ -26,15 +26,19 @@ async def get_ai_status(psychologist_id: str = Depends(get_psychologist_id)):
     """
     Returns AI status for the authenticated tenant.
     """
-    doc = firebase_service.db.collection("ai_status").document(psychologist_id).get()
-    if not doc.exists:
+    supabase = get_supabase_client()
+    result = supabase.table("ai_status").select("*").eq("psychologist_id", psychologist_id).maybe_single().execute()
+    if not result.data:
         return {
             "tenant_id": psychologist_id,
             "is_busy": False,
             "active_agent": None,
             "last_updated": None
         }
-    data = doc.to_dict()
+    data = dict(result.data)
+    # Remove internal id field for API response shape
+    data.pop("id", None)
+    data.pop("psychologist_id", None)
     data["tenant_id"] = psychologist_id
     return data
 
@@ -77,16 +81,20 @@ async def get_daily_ops_brief(psychologist_id: str = Depends(get_psychologist_id
     """
     Returns an operational AI-oriented summary for today's clinic workflow.
     """
+    supabase = get_supabase_client()
     now = datetime.utcnow()
     start_of_day = now.replace(hour=0, minute=0, second=0, microsecond=0)
     end_of_day = now.replace(hour=23, minute=59, second=59, microsecond=999999)
 
-    today_filters = [
-        ("psychologist_id", "==", psychologist_id),
-        ("start_time", ">=", start_of_day),
-        ("start_time", "<=", end_of_day),
-    ]
-    appointments_today = firebase_service.list("appointments", Appointment, filters=today_filters)
+    appointments_result = (
+        supabase.table("appointments")
+        .select("*")
+        .eq("psychologist_id", psychologist_id)
+        .gte("start_time", start_of_day.isoformat())
+        .lte("start_time", end_of_day.isoformat())
+        .execute()
+    )
+    appointments_today = [Appointment(**item) for item in appointments_result.data]
 
     status_counts = {
         "confirmed": 0,
@@ -108,12 +116,15 @@ async def get_daily_ops_brief(psychologist_id: str = Depends(get_psychologist_id
     ]
 
     overdue_start = now - timedelta(days=30)
-    overdue_filters = [
-        ("psychologist_id", "==", psychologist_id),
-        ("start_time", ">=", overdue_start),
-        ("start_time", "<", now),
-    ]
-    recent_appointments = firebase_service.list("appointments", Appointment, filters=overdue_filters)
+    recent_result = (
+        supabase.table("appointments")
+        .select("*")
+        .eq("psychologist_id", psychologist_id)
+        .gte("start_time", overdue_start.isoformat())
+        .lt("start_time", now.isoformat())
+        .execute()
+    )
+    recent_appointments = [Appointment(**item) for item in recent_result.data]
     overdue_unpaid = [
         app for app in recent_appointments
         if (app.status or "").strip().lower() not in {
@@ -129,21 +140,27 @@ async def get_daily_ops_brief(psychologist_id: str = Depends(get_psychologist_id
     )
     next_appointment = upcoming[0] if upcoming else None
 
-    usage_filters = [
-        ("tenant_id", "==", psychologist_id),
-        ("timestamp", ">=", start_of_day),
-        ("timestamp", "<=", end_of_day),
-    ]
-    usage_logs = firebase_service.list("ai_usage_logs", AIUsageLog, filters=usage_filters)
-    total_tokens_today = sum(log.total_tokens for log in usage_logs)
+    usage_result = (
+        supabase.table("ai_usage_logs")
+        .select("*")
+        .eq("psychologist_id", psychologist_id)
+        .gte("created_at", start_of_day.isoformat())
+        .lte("created_at", end_of_day.isoformat())
+        .execute()
+    )
+    usage_logs = usage_result.data  # raw dicts
+    total_tokens_today = sum(
+        (log.get("input_tokens") or 0) + (log.get("output_tokens") or 0)
+        for log in usage_logs
+    )
     pricing_rules = usage_tracker.list_pricing_rules()
     total_cost_usd_today = 0.0
     for log in usage_logs:
         cost_usd, _ = usage_tracker.estimate_cost(
-            model=log.model,
-            input_tokens=log.input_tokens,
-            output_tokens=log.output_tokens,
-            at=log.timestamp,
+            model=log.get("model_id", ""),
+            input_tokens=log.get("input_tokens", 0),
+            output_tokens=log.get("output_tokens", 0),
+            at=log.get("created_at", now),
             pricing_rules=pricing_rules,
         )
         total_cost_usd_today += cost_usd
