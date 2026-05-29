@@ -486,10 +486,9 @@ async def list_patient_trackers(patient_id: str, psychologist_id: str = Depends(
     result = supabase.table(PATIENT_FOLLOWUPS_TABLE).select("*")\
         .eq("patient_id", patient_id)\
         .eq("psychologist_id", psychologist_id)\
+        .order("created_at", desc=True)\
         .execute()
-    trackers = [PatientFollowUp(**item) for item in (result.data or [])]
-    trackers.sort(key=lambda x: x.created_at, reverse=True)
-    return trackers
+    return [PatientFollowUp(**item) for item in (result.data or [])]
 
 
 @router.post("/{patient_id}/trackers", response_model=str)
