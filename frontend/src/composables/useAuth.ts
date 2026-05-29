@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { supabase } from '@/services/supabase'
 import type { User } from '@supabase/supabase-js'
 import { clearClientPersistence } from '@/services/clientStorage'
@@ -12,7 +12,7 @@ supabase.auth.onAuthStateChange((_event, session) => {
 })
 
 export function useAuth() {
-  const isAuthenticated = !!user.value
+  const isAuthenticated = computed(() => !!user.value)
 
   const signUp = async (email: string, password: string) => {
     const { data, error } = await supabase.auth.signUp({ email, password })
