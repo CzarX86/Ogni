@@ -1,8 +1,8 @@
 -- Migration 00020: Create tables to replace Firebase/Firestore collections
 -- Migrated from Firebase Firestore collections:
 --   auth_phone_otps, auth_phone_identities, tenant_configs,
---   onboarding_faq, ai_action_events, accountant_assignments,
---   system_health, accountant_profiles
+--   onboarding_faq (extends 00014), ai_action_events, accountant_assignments,
+--   system_health, accountant_profiles (extends 00014)
 
 -- ============================================================
 -- 1. Create auth_phone_otps table (WhatsApp OTP codes)
@@ -95,27 +95,36 @@ create policy "Users can delete own tenant configs"
   using (psychologist_id = auth.uid());
 
 -- ============================================================
--- 4. Create onboarding_faq table
---    Replaces Firestore: onboarding_faq
+-- 4. Extend onboarding_faq table (created in 00014)
+--    Adds columns from the Firestore migration that 00014 did not include.
 -- ============================================================
 
-create table public.onboarding_faq (
-  id uuid primary key default gen_random_uuid(),
-  psychologist_id uuid not null references public.psychologists(id) on delete cascade,
-  step int not null,
-  question text not null,
-  answer text,
-  aliases jsonb default '[]'::jsonb,
-  "order" int default 0,
-  status text default 'active',
-  archived boolean default false,
-  created_at timestamptz default now(),
-  updated_at timestamptz default now()
-);
+alter table public.onboarding_faq
+  add column if not exists psychologist_id uuid references public.psychologists(id) on delete cascade;
+alter table public.onboarding_faq
+  add column if not exists question text;
+alter table public.onboarding_faq
+  add column if not exists answer text;
+alter table public.onboarding_faq
+  add column if not exists aliases jsonb default '[]'::jsonb;
+alter table public.onboarding_faq
+  add column if not exists "order" int default 0;
+alter table public.onboarding_faq
+  add column if not exists status text default 'active';
+alter table public.onboarding_faq
+  add column if not exists archived boolean default false;
 
-create index idx_onboarding_faq_psychologist_id on public.onboarding_faq(psychologist_id);
-create index idx_onboarding_faq_step on public.onboarding_faq(step);
-create index idx_onboarding_faq_status on public.onboarding_faq(status);
+-- Rename 00014's title/content to question/answer for consistency
+update public.onboarding_faq set question = title where question is null and title is not null;
+update public.onboarding_faq set answer = content where answer is null and content is not null;
+
+-- Drop 00014 columns that have been superseded
+alter table public.onboarding_faq drop column if exists title;
+alter table public.onboarding_faq drop column if exists content;
+alter table public.onboarding_faq drop column if exists is_archived;
+
+create index if not exists idx_onboarding_faq_psychologist_id on public.onboarding_faq(psychologist_id);
+create index if not exists idx_onboarding_faq_status on public.onboarding_faq(status);
 
 alter table public.onboarding_faq enable row level security;
 
@@ -229,21 +238,18 @@ create table public.system_health (
 create index idx_system_health_key on public.system_health(health_key);
 
 -- ============================================================
--- 8. Create accountant_profiles table
---    Replaces Firestore: accountants
+-- 8. Extend accountant_profiles table (created in 00014)
+--    Adds columns from the Firestore migration that 00014 did not include.
+--    RLS policies are fixed in migration 00021.
 -- ============================================================
 
-create table public.accountant_profiles (
-  id uuid primary key default gen_random_uuid(),
-  uid text unique not null,
-  email text,
-  display_name text,
-  created_at timestamptz default now(),
-  updated_at timestamptz default now()
-);
+alter table public.accountant_profiles
+  add column if not exists uid text unique;
+alter table public.accountant_profiles
+  add column if not exists display_name text;
 
-create index idx_accountant_profiles_uid on public.accountant_profiles(uid);
-create index idx_accountant_profiles_email on public.accountant_profiles(email);
+-- Rename 00014's name to display_name for consistency where name is used as display_name
+update public.accountant_profiles set display_name = name where display_name is null and name is not null;
 
 alter table public.accountant_profiles enable row level security;
 
