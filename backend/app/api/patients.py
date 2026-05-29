@@ -31,6 +31,8 @@ from app.models.schemas import (
 
 PATIENT_FOLLOWUPS_TABLE = "patient_follow_ups"
 
+ALLOWED_SORT_COLUMNS = {"name", "created_at", "updated_at", "phone", "email", "active", "birth_date", "cpf"}
+
 
 def _get_owned_patient(patient_id: str, psychologist_id: str) -> Patient:
     supabase = get_supabase_client()
@@ -140,6 +142,8 @@ async def list_patients(
         )
 
     order_direction = "desc" if sort_order.lower() == "desc" else "asc"
+    if sort_by not in ALLOWED_SORT_COLUMNS:
+        sort_by = "name"
     query = query.order(sort_by, desc=(order_direction == "desc"))
     query = query.range(offset, offset + limit - 1)
 
