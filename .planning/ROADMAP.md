@@ -72,7 +72,7 @@ Plans:
 **Plans:** 9 plans
 
 Plans:
-- [ ] 04-01-PLAN.md — Schema Foundation: migrations + embedding service (pgvector, clinical_notes, supervision, admin tables)
+- [x] 04-01-PLAN.md — Schema Foundation: migrations + embedding service (pgvector, clinical_notes, supervision, admin tables)
 - [ ] 04-02-PLAN.md — Invitations: invitations.py data layer swap + PatientInvitation.vue adaptation
 - [ ] 04-03-PLAN.md — Finance Core: finance.py + billing_catalog + mock_payments migration + Finance.vue
 - [ ] 04-04-PLAN.md — Clinical Notes + pgvector: pre_consultation_pipeline + clinical_ai + Records.vue semantic search (AI-01, AI-02)
