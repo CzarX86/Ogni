@@ -79,7 +79,7 @@ Plans:
 - [x] 04-05-PLAN.md — Supervision: supervision.py data layer swap + SupervisionHub.vue (SUP-01, SUP-02)
 - [x] 04-06-PLAN.md — Admin Refactoring: admin.py sub-routers + migrate all admin/ sub-routers (CLI-01, CLI-02, CLI-03)
 - [x] 04-07-PLAN.md — Services Migration: prompt_registry + approval_manager + usage_tracker + feature_access + orb_branding + agent_manager + model_router
-- [ ] 04-08-PLAN.md — AI Agents + Frontend: 7 tool files + ai.py + chat.py + whatsapp.py + feedback.py (AI-03, AI-04)
+- [x] 04-08-PLAN.md — AI Agents + Frontend: 7 tool files + ai.py + chat.py + whatsapp.py + feedback.py (AI-03, AI-04)
 - [ ] 04-09-PLAN.md — Cleanup: FirebaseService removal + secondary API files + Firebase Admin SDK removal
 
 ## Fase 5: Multi-tenant SaaS
