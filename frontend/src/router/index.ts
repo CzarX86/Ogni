@@ -246,7 +246,7 @@ const routes = [
   },
   {
     path: '/agenda',
-    alias: ['/agenda', '/calendario'],
+    alias: ['/calendario'],
     name: 'Agenda',
     component: Agenda,
     meta: { requiresAuth: true }
