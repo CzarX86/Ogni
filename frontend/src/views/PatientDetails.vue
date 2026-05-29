@@ -209,23 +209,23 @@ const toggleAcceptance = async (index: number) => {
       })
     }
     
+    // Send only changed fields to avoid overwriting concurrent modifications
     await api.put(`/patients/${patientId}`, {
-      ...patient.value,
       contract_acceptance: currentAcceptance
     })
-    
+
     patient.value.contract_acceptance = currentAcceptance
-    
+
     // Auto-update global status
     const acceptedCount = currentAcceptance.filter(a => a.accepted).length
     const totalSections = contractTemplate.value.length
-    
+
     if (totalSections > 0 && acceptedCount === totalSections) {
       patient.value.contract_status = 'Assinado'
-      await api.put(`/patients/${patientId}`, { ...patient.value, contract_status: 'Assinado' })
+      await api.put(`/patients/${patientId}`, { contract_status: 'Assinado' })
     } else {
       patient.value.contract_status = 'Pendente'
-      await api.put(`/patients/${patientId}`, { ...patient.value, contract_status: 'Pendente' })
+      await api.put(`/patients/${patientId}`, { contract_status: 'Pendente' })
     }
   } catch (error) {
     console.error('Failed to toggle acceptance:', error)

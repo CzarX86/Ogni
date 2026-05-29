@@ -1,7 +1,7 @@
 
 
 
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Header, Request
 from app.services.whatsapp_service import whatsapp_service
 from app.services.auth import get_current_user, get_psychologist_id
 from app.services.whatsapp_qr import normalize_qr_payload
@@ -10,8 +10,10 @@ from app.services.supabase import get_supabase_client
 from pydantic import BaseModel
 from typing import Dict, Any, Optional
 from datetime import datetime, timezone
+import hashlib
+import hmac
 import logging
-import html
+import os
 """WhatsApp instance management endpoints.
 
 Expose tenant-scoped endpoints to inspect, connect and disconnect a WhatsApp
@@ -77,9 +79,14 @@ class ChatSendRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-def _sanitize_html(text: str) -> str:
-    """Escape HTML special characters to prevent XSS in stored messages."""
-    return html.escape(text, quote=True)
+def _verify_webhook_signature(body: bytes, signature_header: Optional[str]) -> bool:
+    """Verify HMAC-SHA256 webhook signature from Evolution API."""
+    secret = os.getenv("EVOLUTION_WEBHOOK_SECRET", "").encode("utf-8")
+    if not secret or not signature_header:
+        return False
+    expected = hmac.new(secret, body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature_header)
+
 
 def _is_not_found(result: Dict[str, Any]) -> bool:
     """Return True when the provider result represents a 404 / not found.
@@ -465,13 +472,22 @@ WEBHOOK_STATUS_MAP = {
 
 
 @router.post("/webhook")
-async def whatsapp_webhook(payload: dict):
+async def whatsapp_webhook(
+    payload: dict,
+    request: Request,
+    x_evolution_signature: Optional[str] = Header(None, alias="x-evolution-signature"),
+):
     """Receive webhook callbacks from Evolution API.
 
-    Always returns 200 OK first. Handles:
+    Always returns 200 OK first. Verifies HMAC-SHA256 signature before processing.
+    Handles:
     - ``messages.upsert`` — inbound messages from patients
     - ``messages.update`` — delivery/read status updates
     """
+    raw_body = await request.body()
+    if not _verify_webhook_signature(raw_body, x_evolution_signature):
+        logger.warning("Invalid webhook signature from %s", request.client)
+        return {"ok": True}  # Return 200 to avoid revealing the endpoint
     logger.info("WhatsApp webhook received", extra={
         "event": payload.get("event"),
         "instance": payload.get("instance"),
@@ -528,21 +544,29 @@ def _process_webhook_upsert(data: dict, instance: str) -> None:
         .eq("phone", phone)
         .execute()
     )
-    patient_id = None
-    if patient_result.data:
-        patient_id = patient_result.data[0]["id"]
-    else:
-        logger.warning("Patient not found for phone=%s on instance=%s", phone, instance)
+    if not patient_result.data:
+        logger.warning("Patient not found for phone=%s on instance=%s — creating notification", phone, instance)
+        supabase.table("clinic_notifications").insert({
+            "tenant_id": psychologist_id,
+            "title": "Mensagem recebida de numero desconhecido",
+            "message": f"Telefone: {phone}. Texto: {message_text[:200]}",
+            "type": "whatsapp_unknown_sender",
+            "data": {"phone": phone, "whatsapp_message_id": message_id, "status": "unread"},
+            "read": False,
+            "created_at": "now()",
+            "updated_at": "now()",
+        }).execute()
+        return
 
-    # Sanitize body per T-03-05 mitigation
-    sanitized_body = _sanitize_html(message_text)
+    patient_id = patient_result.data[0]["id"] if patient_result.data else None
 
+    # Store raw body — Vue {{ }} handles output encoding for XSS protection
     # Store inbound message in chat_messages
     supabase.table("chat_messages").insert({
         "psychologist_id": psychologist_id,
         "patient_id": patient_id,
         "direction": "inbound",
-        "body": sanitized_body,
+        "body": message_text,
         "status": "received",
         "whatsapp_message_id": message_id,
         "created_at": "now()",
@@ -583,13 +607,15 @@ async def get_chat_history(
     patient_id: str,
     limit: int = 50,
     before: Optional[str] = None,
+    before_id: Optional[str] = None,
     psychologist_id: str = Depends(get_psychologist_id),
 ):
     """Get chat message history for a patient.
 
     Query parameters:
     - ``limit``: Max messages (default 50, max 100)
-    - ``before``: ISO timestamp cursor for cursor-based pagination
+    - ``before``: ISO timestamp cursor for pagination
+    - ``before_id``: Message UUID cursor for tie-breaking (use with before)
     """
     supabase = get_supabase_client()
 
@@ -615,6 +641,8 @@ async def get_chat_history(
     )
     if before:
         query = query.lt("created_at", before)
+    if before_id:
+        query = query.lt("id", before_id)
 
     result = query.execute()
 
@@ -674,11 +702,9 @@ async def send_chat_message(
 
     instance_name = f"tenant_{psychologist_id}"
 
-    # Sanitize body per T-03-05
-    sanitized_body = _sanitize_html(body.body.strip())
-
+    # WhatsApp API accepts plain text — no HTML escaping needed
     send_result = await whatsapp_service.send_message(
-        instance_name, normalized_phone, sanitized_body,
+        instance_name, normalized_phone, body.body.strip(),
     )
 
     if "error" not in send_result:
@@ -692,7 +718,7 @@ async def send_chat_message(
                 "psychologist_id": psychologist_id,
                 "patient_id": body.patient_id,
                 "direction": "outbound",
-                "body": sanitized_body,
+                "body": body.body.strip(),
                 "status": "sent",
                 "whatsapp_message_id": provider_message_id,
                 "created_at": "now()",

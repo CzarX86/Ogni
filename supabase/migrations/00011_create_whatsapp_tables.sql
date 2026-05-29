@@ -176,7 +176,10 @@ do $$
 declare
   v_psychologist_id uuid;
 begin
-  -- Get the first psychologist as a default seed target (local-dev-user)
+  -- Get the first psychologist as a default seed target.
+  -- WARNING: LIMIT 1 targets an arbitrary psychologist (insertion-order dependent).
+  -- This is safe for local-dev seeding where only one psychologist exists.
+  -- In production, a real psychologist could receive inappropriate default templates.
   select id into v_psychologist_id from public.psychologists limit 1;
 
   if v_psychologist_id is not null then

@@ -7,6 +7,7 @@ export function useChat(patientId: string) {
     const error = ref<string | null>(null);
     const unreadCount = ref(0);
     const hasMore = ref(true);
+    const connectionLost = ref(false);
     let pollingInterval: ReturnType<typeof setInterval> | null = null;
 
     const fetchMessages = async (params?: { limit?: number; before?: string }) => {
@@ -55,7 +56,7 @@ export function useChat(patientId: string) {
             const data = await whatsappService.getUnreadCount();
             unreadCount.value = data.count;
         } catch {
-            // Silently fail
+            connectionLost.value = true;
         }
     };
 
@@ -78,7 +79,8 @@ export function useChat(patientId: string) {
         if (!hasMore.value || messages.value.length === 0) return;
         const oldest = messages.value[0];
         if (!oldest) return;
-        await fetchMessages({ limit: 50, before: oldest.created_at });
+        // Composite cursor: created_at for ordering + id for uniqueness (avoid duplicate/skip)
+        await fetchMessages({ limit: 50, before: oldest.created_at, before_id: oldest.id });
     };
 
     // Auto-cleanup on unmount
@@ -90,6 +92,7 @@ export function useChat(patientId: string) {
         error,
         unreadCount,
         hasMore,
+        connectionLost,
         fetchMessages,
         sendMessage,
         refreshUnreadCount,

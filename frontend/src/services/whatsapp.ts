@@ -63,7 +63,7 @@ export const whatsappService = {
     // ── Chat ──────────────────────────────────────────────
     async getMessages(
         patientId: string,
-        params?: { limit?: number; before?: string },
+        params?: { limit?: number; before?: string; before_id?: string },
     ): Promise<ChatMessage[]> {
         return api.get(`/whatsapp/chat/${patientId}`, params ? { params } : undefined);
     },

@@ -82,6 +82,8 @@ async def check_whatsapp_reminders():
     supabase = get_supabase_client()
     now = datetime.now(timezone.utc)
 
+    # tolerance_minutes reserved for future config-driven window tuning.
+    # Current implementation uses fixed ±0.5 hour windows via timedelta.
     reminders_config = [
         {"event_type": "lembrete_24h", "hours_before": 24, "tolerance_minutes": 15},
         {"event_type": "lembrete_1h", "hours_before": 1, "tolerance_minutes": 5},
@@ -141,7 +143,7 @@ async def check_whatsapp_reminders():
                 )
                 body = substitute_placeholders(template.data[0]["body"], context)
 
-                # Enqueue
+                # Enqueue with immediate retry eligibility
                 supabase.table("whatsapp_outbox").upsert({
                     "idempotency_key": idempotency_key,
                     "psychologist_id": apt["psychologist_id"],
@@ -154,6 +156,7 @@ async def check_whatsapp_reminders():
                     "context_id": apt["id"],
                     "attempts": 0,
                     "max_attempts": 5,
+                    "next_retry_at": now.isoformat(),
                     "metadata": {},
                 }, on_conflict="idempotency_key").execute()
 

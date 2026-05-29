@@ -273,6 +273,22 @@ class WhatsAppDispatcher:
             "metadata": metadata or {},
         }, on_conflict="idempotency_key").execute()
 
+        # Atomically claim the message for dispatching — prevents duplicate sends
+        # from concurrent requests with the same idempotency_key
+        claim = self.supabase.table("whatsapp_outbox") \
+            .update({"status": "dispatching"}) \
+            .eq("idempotency_key", idempotency_key) \
+            .in_("status", ["pending", "retrying"]) \
+            .execute()
+        if not claim.data:
+            return {
+                "ok": False,
+                "queued_retry": False,
+                "message_id": message_id,
+                "status": "already_claimed",
+                "result": {"error": "Message already claimed for dispatch"},
+            }
+
         send_result = await whatsapp_service.send_message(instance_name, number, text)
         send_sanitized = sanitize_whatsapp_result(send_result)
         provider_message_id = _extract_provider_message_id(send_result)
@@ -337,10 +353,11 @@ class WhatsAppDispatcher:
     async def process_retry_queue(self, limit: int = 30) -> Dict[str, Any]:
         """Find retryable outbox messages and attempt re-send."""
         now = _utc_now()
+        # Include NULL next_retry_at (freshly enqueued messages without scheduled retry)
         result = self.supabase.table("whatsapp_outbox") \
             .select("*") \
             .in_("status", ["retrying", "pending"]) \
-            .lte("next_retry_at", now.isoformat()) \
+            .or_("next_retry_at.is.null,next_retry_at.lte." + now.isoformat()) \
             .limit(limit) \
             .execute()
 
@@ -368,8 +385,11 @@ class WhatsAppDispatcher:
     def process_webhook_event(self, payload: Dict[str, Any]) -> Tuple[int, int]:
         """Process webhook events from Evolution API and update message status.
 
-        Stores raw event logs via logger (not Firestore).
-        Returns (stored_events, updated_messages).
+        NOTE: This method may be redundant — whatsapp.py:whatsapp_webhook() handles
+        the same webhook events via WEBHOOK_STATUS_MAP and dedicated _process_webhook_*
+        functions. The fragment-matching heuristic here (e.g., "READ" in event_name)
+        is more fragile than the exact-match approach in whatsapp.py. Prefer the
+        whatsapp.py path for webhook handling.
         """
         now = _utc_now()
         event = payload if isinstance(payload, dict) else {}

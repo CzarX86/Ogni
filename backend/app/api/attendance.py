@@ -52,10 +52,16 @@ async def update_appointment_status_internal(
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }).eq("id", appointment_id).eq("psychologist_id", psychologist_id).execute()
 
-    # WhatsApp confirmation trigger
+    # WhatsApp confirmation trigger — respect trigger_moment setting
     if new_status == "confirmado" and appointment.get("patient_id"):
         try:
-            await maybe_enqueue_confirmation(supabase, psychologist_id, appointment)
+            psy_settings = supabase.table("psychologists").select("settings").eq("id", psychologist_id).execute()
+            if psy_settings.data:
+                settings = psy_settings.data[0].get("settings", {}) or {}
+                whatsapp_cfg = settings.get("whatsapp", {}) if isinstance(settings.get("whatsapp"), dict) else {}
+                trigger_moment = whatsapp_cfg.get("trigger_moment", "ambos")
+                if trigger_moment in ("confirmacao", "ambos"):
+                    await maybe_enqueue_confirmation(supabase, psychologist_id, appointment)
         except Exception as e:
             logger.error(f"Falha ao enfileirar confirmacao WhatsApp: {e}")
 
@@ -140,6 +146,7 @@ async def maybe_enqueue_confirmation(supabase, psychologist_id: str, appointment
         "context_id": appointment["id"],
         "attempts": 0,
         "max_attempts": 5,
+        "next_retry_at": datetime.now(timezone.utc).isoformat(),
         "metadata": {},
     }, on_conflict="idempotency_key").execute()
     logger.info(f"Confirmacao WhatsApp enfileirada: appointment={appointment['id']}, paciente={patient_id}")
