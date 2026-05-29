@@ -1,11 +1,11 @@
 
 
+
 from fastapi import APIRouter, HTTPException, Depends
 from app.services.whatsapp_service import whatsapp_service
 from app.services.auth import get_current_user, get_psychologist_id
 from app.services.whatsapp_qr import normalize_qr_payload
 from app.services.whatsapp_errors import humanize_whatsapp_error
-from app.services.firebase import firebase_service
 from app.services.supabase import get_supabase_client
 from pydantic import BaseModel
 from typing import Dict, Any, Optional
@@ -92,14 +92,14 @@ def _is_not_found(result: Dict[str, Any]) -> bool:
 def _is_already_exists(result: Dict[str, Any]) -> bool:
     """
     Check if the error in the result indicates that a resource already exists.
-    
+
     Determines if the given result contains an "already exists" error by checking
     the error message or HTTP status code.
-    
+
     Args:
         result: A dictionary containing the response result, which may include
                 "error" and "status_code" keys.
-    
+
     Returns:
         bool: True if the result indicates a resource already exists (based on
               error message containing both "already" and "exist", or status code
@@ -115,7 +115,7 @@ def _persist_whatsapp_snapshot(
     exists: bool,
     extra: Dict[str, Any] | None = None,
 ) -> None:
-    """Persist a small snapshot of the WhatsApp instance state into Firestore.
+    """Persist a small snapshot of the WhatsApp instance state into PostgreSQL.
 
     The snapshot is stored under the psychologist document in
     ``settings.whatsapp`` and contains the instance name, state, existence
@@ -142,14 +142,19 @@ def _persist_whatsapp_snapshot(
         snapshot.update(extra)
 
     try:
-        firebase_service.update(
-            "psychologists",
-            uid,
-            {"settings": {"whatsapp": snapshot}},
-            user_id=uid,
-        )
+        supabase = get_supabase_client()
+        result = supabase.table("psychologists").select("settings").eq("id", uid).execute()
+        if not result.data:
+            logger.warning("Psychologist not found for uid=%s", uid)
+            return
+
+        current_settings = result.data[0].get("settings", {}) or {}
+        current_settings["whatsapp"] = snapshot
+        supabase.table("psychologists").update({
+            "settings": current_settings,
+        }).eq("id", uid).execute()
     except Exception:
-        logger.exception("Failed to persist whatsapp snapshot to Firestore for uid=%s", uid)
+        logger.exception("Failed to persist whatsapp snapshot to PostgreSQL for uid=%s", uid)
 
 @router.get("/status")
 async def get_status(user = Depends(get_current_user)):
@@ -170,11 +175,11 @@ async def get_status(user = Depends(get_current_user)):
 async def connect(user = Depends(get_current_user)):
     """Creates an instance and returns the connection QR code."""
     instance_name = f"tenant_{user['uid']}"
-    
+
     # Try to create instance first
     create_result = await whatsapp_service.create_instance(instance_name)
     create_failed = "error" in create_result and not _is_already_exists(create_result)
-    
+
     # Then get connection status/QR
     status = await whatsapp_service.get_instance_status(instance_name)
     if "error" in status:
@@ -197,7 +202,7 @@ async def connect(user = Depends(get_current_user)):
         status_code, detail = humanize_whatsapp_error(status, operation="status")
         raise HTTPException(status_code=status_code, detail=detail)
     instance_state = status.get("instance", {}).get("state")
-    
+
     if instance_state == "open":
         _persist_whatsapp_snapshot(
             user,
@@ -206,7 +211,7 @@ async def connect(user = Depends(get_current_user)):
             extra={"connected_at": datetime.now(timezone.utc).isoformat()},
         )
         return {"status": "connected", "message": "WhatsApp is already connected."}
-        
+
     # Get QR code
     qr_result = await whatsapp_service.get_qr_code(instance_name)
     if "error" in qr_result:

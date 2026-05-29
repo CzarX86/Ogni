@@ -1,7 +1,6 @@
 from typing import List, Optional
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from app.models.schemas import Patient, EvolutionNote
-from google.cloud.firestore_v1.base_query import FieldFilter
 import json
 
 class PatientTools:
@@ -15,12 +14,10 @@ class PatientTools:
             name (str): The name or part of the name to search for.
         """
         try:
-            # Firestore doesn't support easy 'contains' for strings, 
-            # so we'll fetch all and filter or use a prefix search.
-            # For small/medium scale, fetching all for this tenant is okay.
-            filters = [("psychologist_id", "==", self.tenant_id)]
-            patients = firebase_service.list("patients", Patient, filters=filters)
-            
+            supabase = get_supabase_client()
+            result = supabase.table("patients").select("*").eq("psychologist_id", self.tenant_id).execute()
+            patients = [Patient(**item) for item in result.data]
+
             matches = [
                 {
                     "id": p.id,
@@ -30,10 +27,10 @@ class PatientTools:
                 }
                 for p in patients if name.lower() in p.name.lower()
             ]
-            
+
             if not matches:
                 return f"No patients found matching '{name}'."
-            
+
             return json.dumps(matches, ensure_ascii=False)
         except Exception as e:
             return f"Error searching patients: {str(e)}"
@@ -41,7 +38,7 @@ class PatientTools:
     def create_patient(self, name: str, phone: Optional[str] = None, email: Optional[str] = None, cpf: Optional[str] = None) -> str:
         """
         Creates a new patient in the database.
-        
+
         Args:
             name (str): Full name of the patient.
             phone (str, optional): Phone number.
@@ -55,11 +52,15 @@ class PatientTools:
                  phone=phone,
                  email=email,
                  cpf=cpf,
-                 modality="Particular", 
+                 modality="Particular",
                  payment_modality="por_sessao",
                  contract_status="Pendente"
              )
-             doc_id = firebase_service.create("patients", patient, user_id=self.tenant_id)
+             supabase = get_supabase_client()
+             result = supabase.table("patients").insert(patient.model_dump()).execute()
+             if not result.data:
+                 return "Error creating patient."
+             doc_id = result.data[0]["id"]
              return f"Patient created successfully with ID: {doc_id}. Name: {name}."
         except Exception as e:
             return f"Error creating patient: {str(e)}"
@@ -71,20 +72,19 @@ class PatientTools:
             patient_id (str): The unique ID of the patient.
         """
         try:
-            patient = firebase_service.get("patients", patient_id, Patient)
-            if not patient:
+            supabase = get_supabase_client()
+            patient_result = supabase.table("patients").select("*").eq("id", patient_id).eq("psychologist_id", self.tenant_id).single().execute()
+            if not patient_result.data:
                 return "Patient not found."
-            
-            # Fetch last notes
-            note_filters = [
-                ("psychologist_id", "==", self.tenant_id),
-                ("patient_id", "==", patient_id)
-            ]
-            notes = firebase_service.list("evolution_notes", EvolutionNote, filters=note_filters)
+            patient = Patient(**patient_result.data)
+
+            # Fetch last notes from clinical_notes (formerly evolution_notes)
+            note_result = supabase.table("clinical_notes").select("*").eq("psychologist_id", self.tenant_id).eq("patient_id", patient_id).order("created_at", desc=True).limit(10).execute()
+            notes = [EvolutionNote(**item) for item in note_result.data]
             # Sort by date descending
             notes.sort(key=lambda x: x.date, reverse=True)
             last_notes = notes[:3]
-            
+
             details = {
                 "name": patient.name,
                 "phone": patient.phone,
@@ -96,7 +96,7 @@ class PatientTools:
                     for n in last_notes
                 ]
             }
-            
+
             return json.dumps(details, ensure_ascii=False)
         except Exception as e:
             return f"Error getting patient details: {str(e)}"
@@ -114,34 +114,34 @@ class PatientTools:
                 psychologist_id=self.tenant_id,
                 content=content
             )
-            firebase_service.create("evolution_notes", note, user_id=self.tenant_id)
+            supabase = get_supabase_client()
+            supabase.table("clinical_notes").insert(note.model_dump()).execute()
             return f"Evolution note added successfully for patient {patient_id}."
         except Exception as e:
             return f"Error adding evolution note: {str(e)}"
+
     def analyze_patient_trends(self, patient_id: str) -> str:
         """
         Analyzes the last 10 evolution notes of a patient to identify mood trends, recurring themes, or clinical progress.
         Use this to provide insights to the therapist before a session or when asked about a patient's progress.
-        
+
         Args:
             patient_id (str): The unique ID of the patient.
         """
         try:
-            note_filters = [
-                ("psychologist_id", "==", self.tenant_id),
-                ("patient_id", "==", patient_id)
-            ]
-            notes = firebase_service.list("evolution_notes", EvolutionNote, filters=note_filters)
+            supabase = get_supabase_client()
+            note_result = supabase.table("clinical_notes").select("*").eq("psychologist_id", self.tenant_id).eq("patient_id", patient_id).order("created_at", desc=True).limit(10).execute()
+            notes = [EvolutionNote(**item) for item in note_result.data]
             # Sort by date descending
             notes.sort(key=lambda x: x.date, reverse=True)
             recent_notes = notes[:10]
-            
+
             if not recent_notes:
                 return "Sem notas suficientes para análise de tendências."
-            
+
             # Formulating a summary for the LLM to process
             content_concat = "\n---\n".join([f"Data: {n.date.strftime('%Y-%m-%d')}\nNota: {n.content}" for n in recent_notes])
-            
+
             return (
                 f"DADOS PARA ANÁLISE DE TENDÊNCIAS (Paciente: {patient_id}):\n"
                 f"{content_concat}\n"

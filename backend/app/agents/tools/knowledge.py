@@ -1,6 +1,6 @@
 import json
 from typing import Optional
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 import re
 
 class ClinicalKnowledgeTools:
@@ -11,7 +11,7 @@ class ClinicalKnowledgeTools:
         """
         Searches for technical psychology knowledge, theories, or clinic-specific protocols.
         Use this when asked about therapeutic approaches, specific syndromes, or how to handle a case based on theory.
-        
+
         Args:
             query (str): The clinical topic or question to search for.
         """
@@ -20,30 +20,21 @@ class ClinicalKnowledgeTools:
             if not tokens:
                 return "Forneça termos mais específicos para buscar conhecimento clínico."
 
-            docs = []
-            for collection_name in ("clinical_knowledge_docs", "clinical_docs"):
-                query_ref = (
-                    firebase_service.db.collection(collection_name)
-                    .where("psychologist_id", "==", self.tenant_id)
-                    .limit(200)
-                )
-                docs.extend(list(query_ref.stream()))
-                if docs:
-                    break
+            supabase = get_supabase_client()
+            result = supabase.table("clinical_knowledge").select("*").eq("psychologist_id", self.tenant_id).limit(200).execute()
 
-            if not docs:
+            if not result.data:
                 return (
                     "Nenhum documento clínico indexado para este consultório ainda. "
                     "Importe materiais técnicos para habilitar respostas com base documental."
                 )
 
             scored = []
-            for doc in docs:
-                data = doc.to_dict() or {}
-                title = str(data.get("title") or data.get("name") or "Documento sem título")
-                content = str(data.get("content") or data.get("text") or "")
-                source = str(data.get("source") or data.get("file_name") or doc.id)
-                tags = data.get("tags") or []
+            for item in result.data:
+                title = str(item.get("title") or "Documento sem título")
+                content = str(item.get("content") or "")
+                source = str(item.get("source") or item.get("file_name") or item.get("id", ""))
+                tags = item.get("tags") or []
                 if isinstance(tags, list):
                     tags_text = " ".join([str(tag) for tag in tags])
                 else:
