@@ -73,8 +73,12 @@ def _code_hash(phone_e164: str, code: str) -> str:
     if not salt:
         if os.getenv("AUTH_OTP_SALT_STRICT", "0") == "1":
             raise RuntimeError("AUTH_OTP_SALT não configurado.")
-        # Backward-compatible fallback to avoid breaking active authentication flows.
-        salt = os.getenv("EVOLUTION_API_KEY", "fallback-auth-salt")
+        salt = os.getenv("AUTH_OTP_SALT", "")
+        if not salt:
+            raise RuntimeError(
+                "AUTH_OTP_SALT must be configured for OTP code hashing. "
+                "Set AUTH_OTP_SALT to a unique, secret string."
+            )
     payload = f"{phone_e164}|{code}|{salt}".encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
