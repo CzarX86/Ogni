@@ -54,7 +54,7 @@ async def create_accountant_lead(payload: AccountantLeadCreatePayload):
     """Create a new accountant lead.
 
     Validates numeric fields for non-negativity, normalizes string fields,
-    persists a Firestore document under the "accountant_leads" collection,
+    inserts into the "accountant_leads" table via Supabase,
     and returns a confirmation payload containing the generated lead id.
 
     Args:

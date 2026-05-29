@@ -194,7 +194,7 @@ def _is_already_exists(result: Any) -> bool:
 
 
 def _build_psychologist_summary(doc: Dict) -> Dict:
-    """Build psychologist summary from Firestore doc."""
+    """Build psychologist summary from Supabase/PostgreSQL row."""
     return {
         "id": doc.get("id"),
         "name": doc.get("name"),
