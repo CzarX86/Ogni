@@ -29,6 +29,9 @@ from app.models.schemas import (
     PatientFollowUpUpdate,
 )
 
+# NOTE: The "patient_follow_ups" table may be defined outside the standard migration chain
+# (migrations 00001-00009 in supabase/migrations/). Verify the table exists in the target
+# database before referencing it at runtime.
 PATIENT_FOLLOWUPS_TABLE = "patient_follow_ups"
 
 ALLOWED_SORT_COLUMNS = {"name", "created_at", "updated_at", "phone", "email", "active", "birth_date", "cpf"}
