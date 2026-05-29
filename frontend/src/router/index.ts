@@ -433,6 +433,12 @@ const routes = [
         access: 'public',
       },
     }
+  },
+  // Catch-all 404 route — must be last
+  {
+    path: '/:pathMatch(.*)*',
+    name: 'NotFound',
+    redirect: '/',
   }
 ]
 
