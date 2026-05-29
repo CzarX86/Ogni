@@ -221,7 +221,6 @@ const calendarOptions = computed(() => ({
       :charge-amount="billingChargeAmount"
       :billing-note="billingNote"
       :financial-record-id="billingFinancialRecordId"
-      appointment-id=""
       @close="showBilling = false"
     />
 
