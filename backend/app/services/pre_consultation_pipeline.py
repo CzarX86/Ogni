@@ -8,8 +8,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from google.api_core.exceptions import AlreadyExists
-
 from app.models.schemas import (
     Appointment,
     EvolutionNote,
@@ -22,7 +20,8 @@ from app.services.clinical_ai import (
     ClinicalAIUnavailableError,
     get_clinical_ai_service,
 )
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
+from app.services.embedding_service import flatten_note_body
 from app.services.model_router import resolve_model_for_task
 from app.services.whatsapp_dispatcher import whatsapp_dispatcher
 
@@ -70,6 +69,26 @@ def _safe_dt(value: Optional[datetime]) -> datetime:
     return datetime.min
 
 
+def _map_pre_report(item: dict) -> PreConsultationReport:
+    """Map an ai_pre_reports table row to PreConsultationReport model."""
+    report_content = item.get("report_content", {})
+    if not isinstance(report_content, dict):
+        report_content = {}
+
+    return PreConsultationReport(
+        id=str(item["id"]),
+        tenant_id=str(item["psychologist_id"]),
+        patient_id=str(item.get("patient_id", "")),
+        appointment_id=str(item.get("appointment_id", "")),
+        report=report_content.get("report", report_content),
+        report_markdown=report_content.get("markdown", ""),
+        model=report_content.get("model"),
+        provider=report_content.get("provider"),
+        notes_count=report_content.get("notes_count", 0),
+        status=item.get("status", "draft"),
+    )
+
+
 def _env_int(name: str, default: int) -> int:
     raw = os.getenv(name, str(default))
     try:
@@ -90,24 +109,49 @@ class PreConsultationPipeline:
         self.ai_service = get_clinical_ai_service(tenant_id, user_id=self.user_id, model_id=self.model_id)
 
     def _list_notes(self, patient_id: str) -> List[EvolutionNote]:
-        filters = [("psychologist_id", "==", self.tenant_id), ("patient_id", "==", patient_id)]
-        notes = firebase_service.list("evolution_notes", EvolutionNote, filters=filters)
-        notes.sort(key=lambda item: _safe_dt(item.date), reverse=True)
+        supabase = get_supabase_client()
+        result = supabase.table("clinical_notes").select("*")\
+            .eq("psychologist_id", self.tenant_id)\
+            .eq("patient_id", patient_id)\
+            .order("created_at", desc=True)\
+            .execute()
+        if not result.data:
+            return []
+        notes = []
+        for item in result.data:
+            body = item.get("body", {})
+            content = flatten_note_body(body) if isinstance(body, dict) else str(body or "")
+            notes.append(EvolutionNote(
+                id=item["id"],
+                patient_id=item["patient_id"],
+                psychologist_id=item["psychologist_id"],
+                content=content,
+                date=item.get("created_at") or datetime.utcnow(),
+            ))
         return notes
 
     def _list_patient_appointments(self, patient_id: str) -> List[Appointment]:
-        filters = [("psychologist_id", "==", self.tenant_id), ("patient_id", "==", patient_id)]
-        appointments = firebase_service.list("appointments", Appointment, filters=filters)
-        appointments.sort(key=lambda item: _safe_dt(item.start_time), reverse=True)
-        return appointments
+        supabase = get_supabase_client()
+        result = supabase.table("appointments").select("*")\
+            .eq("psychologist_id", self.tenant_id)\
+            .eq("patient_id", patient_id)\
+            .order("start_time", desc=True)\
+            .execute()
+        if not result.data:
+            return []
+        return [Appointment(**item) for item in result.data]
 
     def _latest_report_for_appointment(self, appointment_id: str) -> Optional[PreConsultationReport]:
-        filters = [("tenant_id", "==", self.tenant_id), ("appointment_id", "==", appointment_id)]
-        reports = firebase_service.list("ai_pre_reports", PreConsultationReport, filters=filters)
-        if not reports:
+        supabase = get_supabase_client()
+        result = supabase.table("ai_pre_reports").select("*")\
+            .eq("psychologist_id", self.tenant_id)\
+            .eq("appointment_id", appointment_id)\
+            .order("created_at", desc=True)\
+            .limit(1)\
+            .execute()
+        if not result.data:
             return None
-        reports.sort(key=lambda item: max(_safe_dt(item.updated_at), _safe_dt(item.created_at)), reverse=True)
-        return reports[0]
+        return _map_pre_report(result.data[0])
 
     def _latest_ready_patient_report(
         self,
@@ -115,29 +159,22 @@ class PreConsultationPipeline:
         before_time: datetime,
         exclude_appointment_id: Optional[str] = None,
     ) -> Optional[PreConsultationReport]:
-        filters = [("tenant_id", "==", self.tenant_id), ("patient_id", "==", patient_id)]
-        reports = firebase_service.list("ai_pre_reports", PreConsultationReport, filters=filters)
-        if not reports:
+        supabase = get_supabase_client()
+        result = supabase.table("ai_pre_reports").select("*")\
+            .eq("psychologist_id", self.tenant_id)\
+            .eq("patient_id", patient_id)\
+            .lt("created_at", _to_naive_utc(before_time).isoformat())\
+            .in_("status", ["ready", "reused_last_week_no_consultation"])\
+            .order("created_at", desc=True)\
+            .execute()
+        if not result.data:
             return None
 
-        cutoff = _to_naive_utc(before_time)
-        candidates: List[PreConsultationReport] = []
-        for report in reports:
-            status = _normalize_status(getattr(report, "status", None))
-            if status not in {"ready", "reused_last_week_no_consultation"}:
+        for item in result.data:
+            if exclude_appointment_id and item.get("appointment_id") == exclude_appointment_id:
                 continue
-            if exclude_appointment_id and getattr(report, "appointment_id", None) == exclude_appointment_id:
-                continue
-            report_time = max(_safe_dt(report.updated_at), _safe_dt(report.created_at))
-            if report_time >= cutoff:
-                continue
-            candidates.append(report)
-
-        if not candidates:
-            return None
-
-        candidates.sort(key=lambda item: max(_safe_dt(item.updated_at), _safe_dt(item.created_at)), reverse=True)
-        return candidates[0]
+            return _map_pre_report(item)
+        return None
 
     def _build_no_context_report(self, patient: Patient) -> Dict[str, Any]:
         return {
@@ -216,34 +253,39 @@ class PreConsultationPipeline:
         metadata: Optional[Dict[str, Any]] = None,
     ) -> str:
         raw_ref = f"{patient.id}|{appointment.id}|{status}|{report_markdown[:500]}"
-        record = {
-            "tenant_id": self.tenant_id,
-            "patient_id": patient.id,
-            "appointment_id": appointment.id,
+        # Bundle extended metadata into report_content jsonb
+        content = {
             "report": report_payload,
-            "report_markdown": report_markdown,
+            "markdown": report_markdown,
             "model": model,
             "provider": provider,
             "notes_count": notes_count,
-            "status": status,
-            "raw_input_hash": hashlib.sha256(raw_ref.encode("utf-8")).hexdigest(),
             "source_stats": source_stats,
             "generation_mode": generation_mode,
-            "created_at": datetime.utcnow(),
-            "updated_at": datetime.utcnow(),
+            "raw_input_hash": hashlib.sha256(raw_ref.encode("utf-8")).hexdigest(),
         }
         if metadata:
-            record["metadata"] = metadata
+            content["metadata"] = metadata
 
-        report_id = firebase_service.create("ai_pre_reports", record, user_id=self.user_id)
+        record = {
+            "psychologist_id": self.tenant_id,
+            "patient_id": patient.id,
+            "appointment_id": appointment.id,
+            "report_content": content,
+            "status": status,
+        }
+
+        supabase = get_supabase_client()
+        result = supabase.table("ai_pre_reports").insert(record).execute()
+        if not result.data:
+            raise RuntimeError("Failed to save pre-consultation report")
+        report_id = str(result.data[0]["id"])
 
         if usage_log:
-            firebase_service.update(
-                "ai_usage_logs",
-                usage_log.id,
-                {"context_type": "pre_consultation_report", "context_id": report_id},
-                user_id=self.user_id,
-            )
+            supabase.table("ai_usage_logs").update({
+                "context_type": "pre_consultation_report",
+                "context_id": report_id,
+            }).eq("id", usage_log.id).execute()
         return report_id
 
     @staticmethod
@@ -501,59 +543,58 @@ class DailyPreConsultationScheduler:
         end_utc = local_end.astimezone(timezone.utc).replace(tzinfo=None)
         return start_utc, end_utc, local_start.date().isoformat()
 
-    def _job_doc(self, tenant_id: str, local_date: str) -> Tuple[str, Any]:
-        doc_id = f"pre_reports_{tenant_id}_{local_date}"
-        ref = firebase_service.db.collection("ai_daily_pre_report_runs").document(doc_id)
-        return doc_id, ref
+    def _claim_run(self, tenant_id: str, local_date: str, timezone_name: str) -> Tuple[bool, str]:
+        supabase = get_supabase_client()
+        # Check if run already exists for this tenant+date
+        existing = supabase.table("ai_daily_runs").select("id")\
+            .eq("psychologist_id", tenant_id)\
+            .eq("run_date", local_date)\
+            .execute()
+        if existing.data:
+            return False, str(existing.data[0]["id"])
 
-    def _claim_run(self, tenant_id: str, local_date: str, timezone_name: str) -> Tuple[bool, str, Any]:
-        doc_id, doc_ref = self._job_doc(tenant_id, local_date)
         payload = {
-            "id": doc_id,
-            "tenant_id": tenant_id,
-            "local_date": local_date,
-            "timezone": timezone_name,
+            "psychologist_id": tenant_id,
+            "run_date": local_date,
             "status": "running",
-            "created_at": datetime.utcnow(),
-            "updated_at": datetime.utcnow(),
         }
-        try:
-            doc_ref.create(payload)
-            return True, doc_id, doc_ref
-        except AlreadyExists:
-            return False, doc_id, doc_ref
+        result = supabase.table("ai_daily_runs").insert(payload).execute()
+        if not result.data:
+            return False, ""
+        return True, str(result.data[0]["id"])
 
     async def _notify_tenant(self, psychologist: Psychologist, summary_text: str, metadata: Dict[str, Any]) -> None:
-        tenant_id = psychologist.id
-        notification_payload: Dict[str, Any] = {
-            "tenant_id": tenant_id,
-            "title": "Pré-consultas do dia prontas",
-            "message": summary_text,
-            "type": "daily_pre_reports_ready",
-            "status": "unread",
-            "metadata": metadata,
-            "created_at": datetime.utcnow(),
-            "updated_at": datetime.utcnow(),
+        supabase = get_supabase_client()
+        notification_data: Dict[str, Any] = {
+            "metadata": dict(metadata or {}),
         }
 
         if self.notify_whatsapp and psychologist.phone:
-            instance_name = f"tenant_{tenant_id}"
+            instance_name = f"tenant_{psychologist.id}"
             dispatch = await whatsapp_dispatcher.send_text_reliable(
                 instance_name=instance_name,
                 number=psychologist.phone,
                 text=summary_text,
-                idempotency_key=f"pre_report_daily:{tenant_id}:{metadata.get('local_date')}",
+                idempotency_key=f"pre_report_daily:{psychologist.id}:{metadata.get('local_date')}",
                 context_type="pre_report_daily",
                 context_id=str(metadata.get("run_id") or ""),
-                metadata={"tenant_id": tenant_id},
+                metadata={"tenant_id": psychologist.id},
             )
-            notification_payload["metadata"]["whatsapp"] = {
+            notification_data["metadata"]["whatsapp"] = {
                 "dispatch_message_id": dispatch.get("message_id"),
                 "dispatch_status": dispatch.get("status"),
                 "ok": dispatch.get("ok", False),
             }
 
-        firebase_service.create("clinic_notifications", notification_payload, user_id=tenant_id)
+        record = {
+            "psychologist_id": psychologist.id,
+            "type": "daily_pre_reports_ready",
+            "title": "Pré-consultas do dia prontas",
+            "body": summary_text,
+            "data": notification_data,
+            "read": False,
+        }
+        supabase.table("clinic_notifications").insert(record).execute()
 
     async def run_for_tenant_id(
         self,
@@ -563,13 +604,19 @@ class DailyPreConsultationScheduler:
         trigger: str = "manual_api",
         honor_schedule_window: bool = False,
     ) -> Dict[str, Any]:
-        psychologist = firebase_service.get("psychologists", tenant_id, Psychologist)
-        if not psychologist:
+        supabase = get_supabase_client()
+
+        # Get psychologist
+        psych_result = supabase.table("psychologists").select("*")\
+            .eq("id", tenant_id)\
+            .execute()
+        if not psych_result.data:
             return {
                 "tenant_id": tenant_id,
                 "status": "not_found",
                 "message": "Psicólogo não encontrado para rotina de pré-consulta.",
             }
+        psychologist = Psychologist(**psych_result.data[0])
 
         timezone_name, tz = self._resolve_timezone(psychologist)
         now_utc = datetime.utcnow().replace(tzinfo=timezone.utc)
@@ -585,22 +632,16 @@ class DailyPreConsultationScheduler:
 
         start_utc, end_utc, local_date = self._day_range_utc(local_now, tz)
         if force:
-            doc_id = f"pre_reports_{tenant_id}_{local_date}_force_{int(datetime.utcnow().timestamp())}"
-            run_doc_ref = firebase_service.db.collection("ai_daily_pre_report_runs").document(doc_id)
-            run_doc_ref.set(
-                {
-                    "id": doc_id,
-                    "tenant_id": tenant_id,
-                    "local_date": local_date,
-                    "timezone": timezone_name,
-                    "status": "running",
-                    "trigger": trigger,
-                    "created_at": datetime.utcnow(),
-                    "updated_at": datetime.utcnow(),
-                }
-            )
+            force_record = {
+                "psychologist_id": tenant_id,
+                "run_date": local_date,
+                "status": "running",
+                "results": {"trigger": trigger, "force": True, "timezone": timezone_name},
+            }
+            force_result = supabase.table("ai_daily_runs").insert(force_record).execute()
+            run_id = str(force_result.data[0]["id"]) if force_result.data else ""
         else:
-            claimed, doc_id, run_doc_ref = self._claim_run(tenant_id, local_date, timezone_name)
+            claimed, run_id = self._claim_run(tenant_id, local_date, timezone_name)
             if not claimed:
                 return {
                     "tenant_id": tenant_id,
@@ -610,13 +651,14 @@ class DailyPreConsultationScheduler:
                 }
 
         try:
-            filters = [
-                ("psychologist_id", "==", tenant_id),
-                ("start_time", ">=", start_utc),
-                ("start_time", "<=", end_utc),
-            ]
-            appointments = firebase_service.list("appointments", Appointment, filters=filters)
-            appointments.sort(key=lambda item: _to_naive_utc(item.start_time))
+            # Get appointments for the day
+            appt_result = supabase.table("appointments").select("*")\
+                .eq("psychologist_id", tenant_id)\
+                .gte("start_time", start_utc.isoformat())\
+                .lte("start_time", end_utc.isoformat())\
+                .order("start_time")\
+                .execute()
+            appointments = [Appointment(**item) for item in (appt_result.data or [])]
 
             pipeline = PreConsultationPipeline(tenant_id=tenant_id, user_id=tenant_id)
             counters = {
@@ -637,10 +679,14 @@ class DailyPreConsultationScheduler:
                     counters["skipped_status"] += 1
                     continue
 
-                patient = firebase_service.get("patients", appointment.patient_id, Patient)
-                if not patient or patient.psychologist_id != tenant_id:
+                pat_result = supabase.table("patients").select("*")\
+                    .eq("id", appointment.patient_id)\
+                    .execute()
+                patient_data = pat_result.data[0] if pat_result.data else None
+                if not patient_data or patient_data.get("psychologist_id") != tenant_id:
                     counters["missing_patient"] += 1
                     continue
+                patient = Patient(**patient_data)
 
                 counters["eligible_today"] += 1
                 result = await pipeline.ensure_report_for_appointment(
@@ -681,19 +727,21 @@ class DailyPreConsultationScheduler:
                 f"Falhas: {counters['failed']}."
             )
 
-            run_payload = {
-                "status": "completed",
+            run_results = {
                 "trigger": trigger,
                 "timezone": timezone_name,
                 "local_date": local_date,
-                "window_start_utc": start_utc,
-                "window_end_utc": end_utc,
+                "window_start_utc": start_utc.isoformat(),
+                "window_end_utc": end_utc.isoformat(),
                 "counters": counters,
                 "summary": summary_text,
                 "details_preview": details[:40],
-                "updated_at": datetime.utcnow(),
             }
-            run_doc_ref.set(run_payload, merge=True)
+            if run_id:
+                supabase.table("ai_daily_runs").update({
+                    "status": "completed",
+                    "results": run_results,
+                }).eq("id", run_id).execute()
 
             await self._notify_tenant(psychologist, summary_text, {"local_date": local_date, **counters})
 
@@ -706,18 +754,17 @@ class DailyPreConsultationScheduler:
                 "counters": counters,
             }
         except Exception as exc:
-            run_doc_ref.set(
-                {
+            if run_id:
+                supabase.table("ai_daily_runs").update({
                     "status": "failed",
-                    "error": str(exc),
-                    "updated_at": datetime.utcnow(),
-                },
-                merge=True,
-            )
+                    "results": {"error": str(exc)},
+                }).eq("id", run_id).execute()
             raise
 
     async def run_for_all_tenants(self) -> Dict[str, Any]:
-        psychologists = firebase_service.list("psychologists", Psychologist)
+        supabase = get_supabase_client()
+        psych_result = supabase.table("psychologists").select("id").execute()
+        psychologists = psych_result.data or []
         totals = {
             "tenants": len(psychologists),
             "completed": 0,
@@ -727,18 +774,21 @@ class DailyPreConsultationScheduler:
         }
         responses: List[Dict[str, Any]] = []
 
-        for psychologist in psychologists:
+        for psychologist_data in psychologists:
+            p_id = psychologist_data.get("id", "")
+            if not p_id:
+                continue
             try:
                 result = await self.run_for_tenant_id(
-                    psychologist.id,
+                    p_id,
                     force=False,
                     trigger="scheduler",
                     honor_schedule_window=True,
                 )
             except Exception as exc:
-                logger.exception("Falha no job diário de pré-consulta para tenant %s", psychologist.id)
+                logger.exception("Falha no job diário de pré-consulta para tenant %s", p_id)
                 result = {
-                    "tenant_id": psychologist.id,
+                    "tenant_id": p_id,
                     "status": "failed",
                     "error": str(exc),
                 }

@@ -7,7 +7,8 @@ from app.services.evolution_ai import get_evolution_ai_service
 from app.services.model_router import resolve_model_for_task
 from app.services.avatar_resolver import build_patient_avatar_fields
 from app.services.ai_execution import AIExecutionDeadlineError, AIExecutionAttemptsExhaustedError
-from typing import List, Dict, Optional
+from app.services.embedding_service import generate_embedding, flatten_note_body
+from typing import List, Dict, Optional, Any
 from datetime import datetime, timezone
 import hashlib
 import difflib
@@ -19,6 +20,10 @@ from app.models.schemas import (
     PatientCreate,
     EvolutionNote,
     EvolutionNoteCreate,
+    ClinicalNote,
+    ClinicalNoteCreate,
+    ClinicalNoteUpdate,
+    ClinicalNoteSearchResult,
     PatientFollowUp,
     PatientFollowUpCreate,
     PatientFollowUpUpdate,
@@ -202,82 +207,185 @@ async def reactivate_patient(patient_id: str, psychologist_id: str = Depends(get
     return {"message": "Patient reactivated successfully"}
 
 
-# TODO Phase 4: Migrate evolution_notes, trackers, AI endpoints from firebase_service to supabase-py
-@router.get("/{patient_id}/evolution-notes", response_model=List[EvolutionNote])
-async def list_evolution_notes(patient_id: str, psychologist_id: str = Depends(get_psychologist_id)):
+# ============================================================
+# Clinical Notes CRUD (clinical_notes table with JSONB body + pgvector)
+# ============================================================
+
+@router.get("/{patient_id}/evolution-notes")
+async def list_evolution_notes(
+    patient_id: str,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
     """
-    Lists all evolution notes for a specific patient.
+    Lists all clinical notes for a specific patient, ordered by created_at desc.
     """
     _get_owned_patient(patient_id, psychologist_id)
-    filters = [
-        ("patient_id", "==", patient_id),
-        ("psychologist_id", "==", psychologist_id)
-    ]
-    notes = firebase_service.list("evolution_notes", EvolutionNote, filters=filters)
-    # Sort by date descending
-    notes.sort(key=lambda x: x.date, reverse=True)
-    return notes
+    supabase = get_supabase_client()
+    result = supabase.table("clinical_notes").select("*")\
+        .eq("patient_id", patient_id)\
+        .eq("psychologist_id", psychologist_id)\
+        .order("created_at", desc=True)\
+        .execute()
+    return result.data or []
 
 @router.post("/{patient_id}/evolution-notes", response_model=str)
-async def create_evolution_note(patient_id: str, note_in: EvolutionNoteCreate, psychologist_id: str = Depends(get_psychologist_id)):
+async def create_evolution_note(
+    patient_id: str,
+    note_in: ClinicalNoteCreate,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
     """
-    Creates a new evolution note for a patient.
+    Creates a new clinical note. Generates embedding from flattened body.
     """
     _get_owned_patient(patient_id, psychologist_id)
-    now = datetime.now(timezone.utc)
-    ai_draft = None
-    therapist_edits_diff = None
+    supabase = get_supabase_client()
 
-    if note_in.ai_draft_id:
-        draft_doc = firebase_service.db.collection("ai_drafts").document(note_in.ai_draft_id).get()
-        if not draft_doc.exists:
-            raise HTTPException(status_code=404, detail="AI draft not found.")
+    flat_text = flatten_note_body(note_in.body)
+    embedding = generate_embedding(flat_text) if flat_text.strip() else None
 
-        ai_draft = draft_doc.to_dict() or {}
-        if ai_draft.get("tenant_id") != psychologist_id or ai_draft.get("patient_id") != patient_id:
-            raise HTTPException(status_code=403, detail="AI draft does not belong to this patient/tenant.")
+    record = {
+        "psychologist_id": psychologist_id,
+        "patient_id": patient_id,
+        "type": note_in.type,
+        "body": note_in.body,
+        "embedding": embedding,
+    }
+    result = supabase.table("clinical_notes").insert(record).execute()
+    if not result.data:
+        raise HTTPException(status_code=500, detail="Failed to create clinical note")
+    return result.data[0]["id"]
 
-        generated_content = str(ai_draft.get("processed_content") or "")
-        therapist_edits_diff = _compute_text_diff_stats(generated_content, note_in.content)
 
-    source = "ai_assisted" if note_in.ai_draft_id else (note_in.source or "manual")
-    ai_prompt_version = note_in.ai_prompt_version or (ai_draft or {}).get("prompt_version")
-    ai_model_id = note_in.ai_model_id or (ai_draft or {}).get("llm_model_id") or (ai_draft or {}).get("model")
-    ai_generated_hash = note_in.ai_generated_content_hash or (ai_draft or {}).get("generated_content_hash")
-    if note_in.ai_draft_id and not ai_generated_hash:
-        ai_generated_hash = _hash_text(str((ai_draft or {}).get("processed_content") or ""))
+@router.get("/evolution-notes/search")
+async def search_evolution_notes(
+    q: str,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    """
+    Semantic search across all clinical notes for the psychologist.
+    Uses pgvector cosine similarity via match_clinical_notes RPC.
+    Returns top 5 results with similarity scores.
+    """
+    if not q or not q.strip():
+        return []
 
-    note = EvolutionNote(
-        content=note_in.content,
-        patient_id=patient_id,
-        psychologist_id=psychologist_id,
-        source=source,
-        ai_draft_id=note_in.ai_draft_id,
-        ai_prompt_version=ai_prompt_version,
-        ai_model_id=ai_model_id,
-        ai_generated_content_hash=ai_generated_hash,
-        therapist_approved=True if note_in.ai_draft_id else None,
-        therapist_approved_at=now if note_in.ai_draft_id else None,
-        therapist_edits_diff=therapist_edits_diff if note_in.ai_draft_id else None,
-    )
-    note_id = firebase_service.create("evolution_notes", note, user_id=psychologist_id)
+    supabase = get_supabase_client()
+    query_embedding = generate_embedding(q.strip())
 
-    if note_in.ai_draft_id:
-        firebase_service.update(
-            "ai_drafts",
-            note_in.ai_draft_id,
-            {
-                "status": "approved",
-                "approved_at": now,
-                "approved_note_id": note_id,
-                "approved_content_hash": _hash_text(note_in.content),
-                "therapist_edits_diff": therapist_edits_diff,
-                "updated_at": now,
-            },
-            user_id=psychologist_id,
-        )
+    rpc_result = supabase.rpc(
+        "match_clinical_notes",
+        {
+            "query_embedding": query_embedding,
+            "match_threshold": 0.5,
+            "match_count": 5,
+            "p_psychologist_id": psychologist_id,
+        },
+    ).execute()
 
-    return note_id
+    results = rpc_result.data or []
+    if not results:
+        return []
+
+    # Enrich results with patient names
+    patient_ids = list(set(r["patient_id"] for r in results))
+    patients_result = supabase.table("patients").select("id, name")\
+        .in_("id", patient_ids)\
+        .execute()
+    patient_names = {}
+    for p in patients_result.data or []:
+        patient_names[p["id"]] = p.get("name", " Paciente")
+
+    enriched = []
+    for r in results:
+        enriched.append({
+            "id": r["id"],
+            "patient_id": r["patient_id"],
+            "patient_name": patient_names.get(r["patient_id"]),
+            "body": r.get("body", {}),
+            "type": r.get("type", "evolution"),
+            "similarity": round(r["similarity"] * 100, 1),
+            "created_at": r.get("created_at", ""),
+        })
+
+    return enriched
+
+
+@router.get("/evolution-notes/{note_id}")
+async def get_evolution_note(
+    note_id: str,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    """
+    Gets a single clinical note by id.
+    """
+    supabase = get_supabase_client()
+    result = supabase.table("clinical_notes").select("*")\
+        .eq("id", note_id)\
+        .eq("psychologist_id", psychologist_id)\
+        .execute()
+    if not result.data:
+        raise HTTPException(status_code=404, detail="Clinical note not found")
+    return result.data[0]
+
+
+@router.put("/evolution-notes/{note_id}")
+async def update_evolution_note(
+    note_id: str,
+    note_in: ClinicalNoteUpdate,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    """
+    Updates a clinical note. Regenerates embedding if body changed.
+    """
+    supabase = get_supabase_client()
+
+    existing = supabase.table("clinical_notes").select("*")\
+        .eq("id", note_id)\
+        .eq("psychologist_id", psychologist_id)\
+        .execute()
+    if not existing.data:
+        raise HTTPException(status_code=404, detail="Clinical note not found")
+
+    updates = {}
+    if note_in.body is not None:
+        updates["body"] = note_in.body
+        flat_text = flatten_note_body(note_in.body)
+        updates["embedding"] = generate_embedding(flat_text) if flat_text.strip() else None
+    if note_in.type is not None:
+        updates["type"] = note_in.type
+    updates["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    result = supabase.table("clinical_notes").update(updates)\
+        .eq("id", note_id)\
+        .eq("psychologist_id", psychologist_id)\
+        .execute()
+    if not result.data:
+        raise HTTPException(status_code=500, detail="Failed to update clinical note")
+    return result.data[0]
+
+
+@router.delete("/evolution-notes/{note_id}")
+async def delete_evolution_note(
+    note_id: str,
+    psychologist_id: str = Depends(get_psychologist_id),
+):
+    """
+    Deletes a clinical note.
+    """
+    supabase = get_supabase_client()
+
+    existing = supabase.table("clinical_notes").select("id")\
+        .eq("id", note_id)\
+        .eq("psychologist_id", psychologist_id)\
+        .execute()
+    if not existing.data:
+        raise HTTPException(status_code=404, detail="Clinical note not found")
+
+    supabase.table("clinical_notes").delete()\
+        .eq("id", note_id)\
+        .eq("psychologist_id", psychologist_id)\
+        .execute()
+    return {"message": "Clinical note deleted successfully"}
 
 @router.post("/{patient_id}/ai/process-evolution")
 async def process_evolution_note(patient_id: str, payload: Dict[str, str], psychologist_id: str = Depends(get_psychologist_id)):
@@ -501,13 +609,32 @@ async def generate_trackers_with_ai(
         "suggestions": suggestions,
     }
 
-@router.get("/evolution-notes/all", response_model=List[EvolutionNote])
+@router.get("/evolution-notes/all")
 async def list_all_evolution_notes(psychologist_id: str = Depends(get_psychologist_id)):
     """
-    Lists all evolution notes for all patients of the authenticated psychologist.
+    Lists all clinical notes for all patients of the authenticated psychologist.
+    Strips embedding from response.
     """
-    filters = [("psychologist_id", "==", psychologist_id)]
-    notes = firebase_service.list("evolution_notes", EvolutionNote, filters=filters)
-    # Sort by date descending
-    notes.sort(key=lambda x: x.date, reverse=True)
+    supabase = get_supabase_client()
+    result = supabase.table("clinical_notes").select("*")\
+        .eq("psychologist_id", psychologist_id)\
+        .order("created_at", desc=True)\
+        .execute()
+
+    notes = result.data or []
+
+    # Enrich with patient names
+    patient_ids = list(set(n["patient_id"] for n in notes))
+    if patient_ids:
+        patients_result = supabase.table("patients").select("id, name")\
+            .in_("id", patient_ids)\
+            .execute()
+        patient_names = {p["id"]: p.get("name") for p in (patients_result.data or [])}
+        for note in notes:
+            note["patient_name"] = patient_names.get(note["patient_id"])
+
+    # Strip embedding from response
+    for note in notes:
+        note.pop("embedding", None)
+
     return notes

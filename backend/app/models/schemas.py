@@ -411,6 +411,34 @@ class PatientFollowUpUpdate(BaseModel):
         "use_enum_values": True
     }
 
+class ClinicalNote(BaseIDModel):
+    psychologist_id: str
+    patient_id: str
+    type: str
+    body: Dict[str, Any]
+
+class ClinicalNoteCreate(BaseModel):
+    body: Dict[str, Any]
+    type: str = "evolution"
+    ai_draft_id: Optional[str] = None
+    ai_prompt_version: Optional[str] = None
+    ai_model_id: Optional[str] = None
+    ai_generated_content_hash: Optional[str] = None
+
+class ClinicalNoteUpdate(BaseModel):
+    body: Optional[Dict[str, Any]] = None
+    type: Optional[str] = None
+
+class ClinicalNoteSearchResult(BaseModel):
+    id: str
+    patient_id: str
+    patient_name: Optional[str] = None
+    body: Dict[str, Any]
+    type: str
+    similarity: float
+    created_at: datetime
+
+
 class FinancialRecordType(str):
     REVENUE = "receita"
     EXPENSE = "despesa"
@@ -897,3 +925,33 @@ class SupervisionSlotUnlock(BaseModel):
     reason: Optional[str] = None
     expires_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class AgentJobStatus:
+    QUEUED = "queued"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    DEAD_LETTER = "dead_letter"
+    CANCELED = "canceled"
+
+
+class AgentActionPlan(BaseModel):
+    action_id: str
+    type: str
+    payload: Optional[Dict[str, Any]] = None
+    criticality: str = "normal"
+    depends_on: Optional[List[str]] = None
+    idempotency_key: Optional[str] = None
+
+
+class AgentActionResult(BaseModel):
+    action_id: str
+    type: str
+    status: str
+    ok: bool
+    queued_retry: bool = False
+    error: Optional[str] = None
+    data: Dict[str, Any] = Field(default_factory=dict)
+    started_at: datetime
+    completed_at: Optional[datetime] = None

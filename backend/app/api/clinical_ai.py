@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.models.schemas import Appointment, Patient
 from app.services.auth import get_psychologist_id
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from app.services.pre_consultation_pipeline import (
     PreConsultationPipeline,
     get_daily_pre_consultation_scheduler,
@@ -69,12 +69,23 @@ async def generate_pre_consultation_report(
         HTTPException: 404 when the appointment or patient cannot be found
             or are not owned by the authenticated psychologist.
     """
-    appointment = firebase_service.get("appointments", appointment_id, Appointment)
-    if not appointment or appointment.psychologist_id != psychologist_id:
+    supabase = get_supabase_client()
+    appt_result = supabase.table("appointments").select("*")\
+        .eq("id", appointment_id)\
+        .execute()
+    if not appt_result.data:
+        raise HTTPException(status_code=404, detail="Consulta não encontrada.")
+    appointment = Appointment(**appt_result.data[0])
+    if appointment.psychologist_id != psychologist_id:
         raise HTTPException(status_code=404, detail="Consulta não encontrada.")
 
-    patient = firebase_service.get("patients", appointment.patient_id, Patient)
-    if not patient or patient.psychologist_id != psychologist_id:
+    pat_result = supabase.table("patients").select("*")\
+        .eq("id", appointment.patient_id)\
+        .execute()
+    if not pat_result.data:
+        raise HTTPException(status_code=404, detail="Paciente não encontrado.")
+    patient = Patient(**pat_result.data[0])
+    if patient.psychologist_id != psychologist_id:
         raise HTTPException(status_code=404, detail="Paciente não encontrado.")
 
     pipeline = PreConsultationPipeline(tenant_id=psychologist_id, user_id=psychologist_id)
