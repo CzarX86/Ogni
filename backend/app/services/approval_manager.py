@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from app.models.schemas import HLApprovalTask, HLApprovalStatus
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 
 
 class ApprovalManager:
@@ -34,7 +34,8 @@ class ApprovalManager:
             reason=reason,
             expires_at=now + timedelta(hours=max(1, int(deadline_hours))),
         )
-        firebase_service.create(self.COLLECTION, task, user_id=requester_id)
+        supabase = get_supabase_client()
+        supabase.table(self.COLLECTION).insert(task.model_dump()).execute()
         return task
 
     def decide_task(
@@ -45,11 +46,12 @@ class ApprovalManager:
         decision_by: str,
         decision_note: Optional[str] = None,
     ) -> Optional[HLApprovalTask]:
-        raw = firebase_service.db.collection(self.COLLECTION).document(task_id).get()
-        if not raw.exists:
+        supabase = get_supabase_client()
+        result = supabase.table(self.COLLECTION).select("*").eq("id", task_id).execute()
+        if not result.data:
             return None
 
-        task = HLApprovalTask(**raw.to_dict())
+        task = HLApprovalTask(**result.data[0])
         if task.status != HLApprovalStatus.PENDING:
             return task
 
@@ -64,20 +66,21 @@ class ApprovalManager:
         task.decided_at = now
         task.updated_at = now
 
-        firebase_service.update(self.COLLECTION, task.id, task, user_id=decision_by)
+        supabase.table(self.COLLECTION).update(task.model_dump()).eq("id", task.id).execute()
         return task
 
     def expire_pending_tasks(self, *, now: Optional[datetime] = None) -> int:
         now = now or datetime.now(timezone.utc)
-        docs = firebase_service.db.collection(self.COLLECTION).where("status", "==", HLApprovalStatus.PENDING).stream()
+        supabase = get_supabase_client()
+        result = supabase.table(self.COLLECTION).select("*").eq("status", HLApprovalStatus.PENDING).execute()
 
         expired_count = 0
-        for doc in docs:
-            task = HLApprovalTask(**doc.to_dict())
+        for row in result.data:
+            task = HLApprovalTask(**row)
             if task.expires_at and task.expires_at <= now:
                 task.status = HLApprovalStatus.EXPIRED
                 task.updated_at = now
-                firebase_service.update(self.COLLECTION, task.id, task, user_id="system")
+                supabase.table(self.COLLECTION).update(task.model_dump()).eq("id", task.id).execute()
                 expired_count += 1
 
         return expired_count

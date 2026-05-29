@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from threading import Lock
 from typing import Any, Dict, List, Optional
 
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 
 PROMPT_OVERRIDE_COLLECTION = "ai_prompt_overrides"
 PROMPT_MODEL_OVERRIDE_COLLECTION = "ai_prompt_model_overrides"
@@ -677,17 +677,17 @@ def _merge_builtin_with_metadata_override(base: Dict[str, Any], raw: Dict[str, A
 def _fetch_prompt_definitions_from_db() -> Dict[str, Dict[str, Any]]:
     items: Dict[str, Dict[str, Any]] = {}
     try:
-        docs = firebase_service.db.collection(PROMPT_DEFINITION_COLLECTION).stream()
+        supabase = get_supabase_client()
+        result = supabase.table("prompt_definitions").select("*").execute()
     except Exception:
         return items
 
-    for doc in docs:
-        data = doc.to_dict() or {}
-        prompt_id = _safe_optional_str(data.get("id") or data.get("prompt_id") or doc.id, max_len=120)
+    for row in result.data:
+        prompt_id = _safe_optional_str(row.get("prompt_id") or row.get("id"), max_len=120)
         if not prompt_id:
             continue
-        data["id"] = prompt_id
-        items[prompt_id] = data
+        row["id"] = prompt_id
+        items[prompt_id] = row
     return items
 
 
@@ -753,38 +753,63 @@ def _capture_runtime_usage_hint() -> Dict[str, str]:
 
 def _upsert_prompt_definition_document(prompt_id: str, payload: Dict[str, Any], updated_by: str) -> Dict[str, Any]:
     now = _now_utc()
-    doc_ref = firebase_service.db.collection(PROMPT_DEFINITION_COLLECTION).document(prompt_id)
-    previous_doc = doc_ref.get()
-    previous = previous_doc.to_dict() if previous_doc.exists else {}
+    supabase = get_supabase_client()
+    existing = supabase.table("prompt_definitions").select("*").eq("prompt_id", prompt_id).execute()
+    previous = existing.data[0] if existing.data else {}
+
+    name = _safe_str(payload.get("name"), prompt_id, 180)
+    group_val = _safe_str(payload.get("group"), "Prompts Customizados", 120)
+    kind_val = _safe_str(payload.get("kind"), "template", 24)
+    description_val = _safe_str(
+        payload.get("description"),
+        "Prompt customizado criado via Curadoria.",
+        500,
+    )
+    sort_order_val = int(payload.get("sort_order", 9999) or 9999)
+    placeholders_val = _normalize_string_list(payload.get("placeholders") or [])
+    sample_context_val = _normalize_sample_context(payload.get("sample_context") or {})
+    default_template_val = _safe_str(
+        payload.get("default_template"),
+        "TODO: Defina o conteúdo deste prompt na Curadoria de Prompts antes de uso em produção.",
+        60000,
+    )
+    playground_default_input_val = _safe_optional_str(payload.get("playground_default_input"), max_len=4000)
+    usage_map_val = _normalize_usage_map(payload.get("usage_map") or [])
+    auto_registered_val = bool(payload.get("auto_registered"))
 
     record = {
         "id": prompt_id,
         "prompt_id": prompt_id,
-        "name": _safe_str(payload.get("name"), prompt_id, 180),
-        "group": _safe_str(payload.get("group"), "Prompts Customizados", 120),
-        "kind": _safe_str(payload.get("kind"), "template", 24),
-        "description": _safe_str(
-            payload.get("description"),
-            "Prompt customizado criado via Curadoria.",
-            500,
-        ),
-        "sort_order": int(payload.get("sort_order", 9999) or 9999),
-        "placeholders": _normalize_string_list(payload.get("placeholders") or []),
-        "sample_context": _normalize_sample_context(payload.get("sample_context") or {}),
-        "default_template": _safe_str(
-            payload.get("default_template"),
-            "TODO: Defina o conteúdo deste prompt na Curadoria de Prompts antes de uso em produção.",
-            60000,
-        ),
-        "playground_default_input": _safe_optional_str(payload.get("playground_default_input"), max_len=4000),
-        "usage_map": _normalize_usage_map(payload.get("usage_map") or []),
-        "auto_registered": bool(payload.get("auto_registered")),
+        "name": name,
+        "group": group_val,
+        "kind": kind_val,
+        "description": description_val,
+        "sort_order": sort_order_val,
+        "placeholders": placeholders_val,
+        "sample_context": sample_context_val,
+        "default_template": default_template_val,
+        "playground_default_input": playground_default_input_val,
+        "usage_map": usage_map_val,
+        "auto_registered": auto_registered_val,
         "created_at": previous.get("created_at") or now,
         "created_by": previous.get("created_by") or updated_by,
         "updated_at": now,
         "updated_by": updated_by,
     }
-    doc_ref.set(record, merge=True)
+
+    pg_record = {
+        "prompt_id": prompt_id,
+        "name": name,
+        "template": default_template_val,
+        "version": int(previous.get("version", 0)) + 1 if existing.data else 1,
+        "is_active": True,
+    }
+
+    if existing.data:
+        supabase.table("prompt_definitions").update(pg_record).eq("prompt_id", prompt_id).execute()
+    else:
+        supabase.table("prompt_definitions").insert(pg_record).execute()
+
     _invalidate_definition_cache()
     return record
 
@@ -799,45 +824,35 @@ def save_prompt_definition(
 
     if built_in:
         now = _now_utc()
-        doc_ref = firebase_service.db.collection(PROMPT_DEFINITION_COLLECTION).document(normalized_id)
-        previous_doc = doc_ref.get()
-        previous = previous_doc.to_dict() if previous_doc.exists else {}
-        metadata_record = {
-            "id": normalized_id,
+        supabase = get_supabase_client()
+        existing = supabase.table("prompt_definitions").select("*").eq("prompt_id", normalized_id).execute()
+        previous = existing.data[0] if existing.data else {}
+
+        name_val = _safe_str(payload.get("name"), built_in.get("name", normalized_id), 180)
+        template_val = _safe_str(
+            payload.get("default_template"),
+            built_in.get("default_template", ""),
+            60000,
+        )
+        model_id_val = payload.get("model_id") or built_in.get("model_id")
+        version_val = int(previous.get("version", 0)) + 1
+        is_active_val = bool(payload.get("is_active", True))
+
+        pg_record = {
             "prompt_id": normalized_id,
-            "name": _safe_str(payload.get("name"), built_in.get("name", normalized_id), 180),
-            "group": _safe_str(payload.get("group"), built_in.get("group", "Sem grupo"), 120),
-            "kind": _safe_str(payload.get("kind"), built_in.get("kind", "template"), 24),
-            "description": _safe_str(payload.get("description"), built_in.get("description", ""), 500),
-            "sort_order": int(payload.get("sort_order", built_in.get("sort_order", 9999)) or 9999),
-            "placeholders": _normalize_string_list(
-                payload.get("placeholders")
-                if "placeholders" in payload
-                else (built_in.get("placeholders") or [])
-            ),
-            "sample_context": _normalize_sample_context(
-                payload.get("sample_context")
-                if "sample_context" in payload
-                else (built_in.get("sample_context") or {})
-            ),
-            "playground_default_input": _safe_optional_str(
-                payload.get("playground_default_input")
-                if "playground_default_input" in payload
-                else PROMPT_PLAYGROUND_DEFAULT_INPUTS.get(normalized_id),
-                max_len=4000,
-            ),
-            "usage_map": _normalize_usage_map(
-                payload.get("usage_map")
-                if "usage_map" in payload
-                else PROMPT_USAGE_DEFAULTS.get(normalized_id, []),
-            ),
-            "auto_registered": bool(payload.get("auto_registered")),
-            "created_at": previous.get("created_at") or now,
-            "created_by": previous.get("created_by") or updated_by,
-            "updated_at": now,
-            "updated_by": updated_by,
+            "name": name_val,
+            "template": template_val,
+            "version": version_val,
+            "is_active": is_active_val,
         }
-        doc_ref.set(metadata_record, merge=True)
+        if model_id_val:
+            pg_record["model_id"] = model_id_val
+
+        if existing.data:
+            supabase.table("prompt_definitions").update(pg_record).eq("prompt_id", normalized_id).execute()
+        else:
+            supabase.table("prompt_definitions").insert(pg_record).execute()
+
         _invalidate_definition_cache()
         bundle = get_prompt_bundle(normalized_id)
         if not bundle:
@@ -922,29 +937,32 @@ def ensure_prompt_definition(
 
 def _get_override_from_db(prompt_id: str) -> Optional[Dict[str, Any]]:
     try:
-        doc = firebase_service.db.collection(PROMPT_OVERRIDE_COLLECTION).document(prompt_id).get()
+        supabase = get_supabase_client()
+        result = supabase.table("prompt_overrides").select("*").eq("prompt_id", prompt_id).execute()
     except Exception:
-        # Fail-open to defaults when Firestore is temporarily unavailable.
+        # Fail-open to defaults when DB is temporarily unavailable.
         return None
 
-    if not doc.exists:
+    if not result.data:
         return None
-    data = doc.to_dict() or {}
-    data["id"] = prompt_id
-    return data
+    row = result.data[0]
+    row["id"] = prompt_id
+    row["template"] = row.get("override_template", "")
+    return row
 
 
 def get_prompt_model_override(prompt_id: str) -> Optional[str]:
     try:
-        doc = firebase_service.db.collection(PROMPT_MODEL_OVERRIDE_COLLECTION).document(prompt_id).get()
+        supabase = get_supabase_client()
+        result = supabase.table("prompt_model_overrides").select("*").eq("prompt_id", prompt_id).execute()
     except Exception:
         return None
 
-    if not doc.exists:
+    if not result.data:
         return None
 
-    data = doc.to_dict() or {}
-    model_id = str(data.get("model_id") or "").strip()
+    row = result.data[0]
+    model_id = str(row.get("model_id") or "").strip()
     return model_id or None
 
 
@@ -1112,17 +1130,18 @@ def save_prompt_override(prompt_id: str, template: str, updated_by: str, notes: 
 
     previous = get_prompt_override(normalized_id, use_cache=False) or {}
     now = _now_utc()
-    payload = {
-        "id": normalized_id,
+
+    supabase = get_supabase_client()
+    existing = supabase.table("prompt_overrides").select("*").eq("prompt_id", normalized_id).execute()
+    pg_record = {
         "prompt_id": normalized_id,
-        "template": normalized_template,
-        "notes": (notes or "").strip() or None,
-        "version": int(previous.get("version", 0)) + 1,
-        "updated_by": updated_by,
-        "updated_at": now,
-        "created_at": previous.get("created_at") or now,
+        "override_template": normalized_template,
     }
-    firebase_service.db.collection(PROMPT_OVERRIDE_COLLECTION).document(normalized_id).set(payload)
+    if existing.data:
+        supabase.table("prompt_overrides").update(pg_record).eq("prompt_id", normalized_id).execute()
+    else:
+        supabase.table("prompt_overrides").insert(pg_record).execute()
+
     _invalidate_cache(normalized_id)
     return get_prompt_bundle(normalized_id) or {}
 
@@ -1133,12 +1152,13 @@ def clear_prompt_override(prompt_id: str) -> bool:
     if not definition:
         raise ValueError(f"Prompt '{normalized_id}' não encontrado no registry.")
 
-    doc_ref = firebase_service.db.collection(PROMPT_OVERRIDE_COLLECTION).document(normalized_id)
-    doc = doc_ref.get()
-    if doc.exists:
-        doc_ref.delete()
+    supabase = get_supabase_client()
+    existing = supabase.table("prompt_overrides").select("*").eq("prompt_id", normalized_id).execute()
+    existed = bool(existing.data)
+    if existed:
+        supabase.table("prompt_overrides").delete().eq("prompt_id", normalized_id).execute()
     _invalidate_cache(normalized_id)
-    return doc.exists
+    return existed
 
 
 def save_prompt_model_override(prompt_id: str, model_id: str, updated_by: str) -> Dict[str, Any]:
@@ -1151,22 +1171,16 @@ def save_prompt_model_override(prompt_id: str, model_id: str, updated_by: str) -
     if not normalized_model:
         raise ValueError("model_id não pode ser vazio.")
 
-    previous = (
-        firebase_service.db.collection(PROMPT_MODEL_OVERRIDE_COLLECTION)
-        .document(normalized_id)
-        .get()
-    )
-    previous_data = previous.to_dict() if previous.exists else {}
-    now = _now_utc()
-    payload = {
-        "id": normalized_id,
+    supabase = get_supabase_client()
+    existing = supabase.table("prompt_model_overrides").select("*").eq("prompt_id", normalized_id).execute()
+    pg_record = {
         "prompt_id": normalized_id,
         "model_id": normalized_model,
-        "updated_by": updated_by,
-        "updated_at": now,
-        "created_at": previous_data.get("created_at") or now,
     }
-    firebase_service.db.collection(PROMPT_MODEL_OVERRIDE_COLLECTION).document(normalized_id).set(payload, merge=True)
+    if existing.data:
+        supabase.table("prompt_model_overrides").update(pg_record).eq("prompt_id", normalized_id).execute()
+    else:
+        supabase.table("prompt_model_overrides").insert(pg_record).execute()
     return get_prompt_bundle(normalized_id) or {}
 
 
@@ -1176,8 +1190,9 @@ def clear_prompt_model_override(prompt_id: str) -> bool:
     if not definition:
         raise ValueError(f"Prompt '{normalized_id}' não encontrado no registry.")
 
-    doc_ref = firebase_service.db.collection(PROMPT_MODEL_OVERRIDE_COLLECTION).document(normalized_id)
-    doc = doc_ref.get()
-    if doc.exists:
-        doc_ref.delete()
-    return doc.exists
+    supabase = get_supabase_client()
+    existing = supabase.table("prompt_model_overrides").select("*").eq("prompt_id", normalized_id).execute()
+    existed = bool(existing.data)
+    if existed:
+        supabase.table("prompt_model_overrides").delete().eq("prompt_id", normalized_id).execute()
+    return existed

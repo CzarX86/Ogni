@@ -1,10 +1,11 @@
-from app.services.firebase import firebase_service
 from app.models.schemas import AIUsageLog, AIToolCall
+from app.services.supabase import get_supabase_client
 from typing import Optional, Any, Dict, Tuple, Iterable, List
 import os
 import re
 import json
 from datetime import datetime, timezone
+
 
 class UsageTrackingService:
     def __init__(self):
@@ -195,30 +196,34 @@ class UsageTrackingService:
 
     def list_pricing_rules(self) -> List[Dict[str, Any]]:
         """
-        Returns model pricing rules from Firestore.
+        Returns model pricing rules from ai_pricing table.
         """
         rules: List[Dict[str, Any]] = []
         try:
-            docs = firebase_service.db.collection(self.pricing_collection).stream()
-            for doc in docs:
-                data = doc.to_dict() or {}
-                model_id = self._normalize_model_key(str(data.get("model_id") or data.get("model") or ""))
-                effective_from = self._coerce_datetime(data.get("effective_from"))
+            supabase = get_supabase_client()
+            result = supabase.table("ai_pricing").select("*").execute()
+            for row in result.data:
+                model_id = self._normalize_model_key(
+                    str(row.get("model_id") or row.get("model") or "")
+                )
+                effective_from = self._coerce_datetime(row.get("effective_from"))
                 if not model_id or effective_from is None:
                     continue
                 rules.append(
                     {
-                        "id": data.get("id") or doc.id,
+                        "id": row.get("id"),
                         "model_id": model_id,
                         "effective_from": effective_from,
-                        "input": max(0.0, self._coerce_float(data.get("input_usd_per_1k"))),
-                        "output": max(0.0, self._coerce_float(data.get("output_usd_per_1k"))),
+                        "input": max(0.0, self._coerce_float(row.get("input_price"))),
+                        "output": max(0.0, self._coerce_float(row.get("output_price"))),
                     }
                 )
         except Exception:
             return []
 
-        rules.sort(key=lambda item: (item["model_id"], item["effective_from"]), reverse=True)
+        rules.sort(
+            key=lambda item: (item["model_id"], item["effective_from"]), reverse=True
+        )
         return rules
 
     def _resolve_model_pricing(
@@ -328,7 +333,7 @@ class UsageTrackingService:
         safe_input_tokens = max(0, self._coerce_int(input_tokens))
         safe_output_tokens = max(0, self._coerce_int(output_tokens))
         total_tokens = safe_input_tokens + safe_output_tokens
-        
+
         # Calculate cost based on selected model pricing.
         pricing_rules = self.list_pricing_rules()
         cost_usd, cost_brl = self.estimate_cost(
@@ -338,7 +343,7 @@ class UsageTrackingService:
             at=datetime.now(timezone.utc).replace(tzinfo=None),
             pricing_rules=pricing_rules,
         )
-        
+
         usage_log = AIUsageLog(
             tenant_id=tenant_id,
             user_id=user_id,
@@ -359,12 +364,18 @@ class UsageTrackingService:
             estimated_cost_usd=cost_usd,
             estimated_cost_brl=cost_brl
         )
-        
-        # Persist using the same id from the model so downstream references
-        # (e.g., usage_log.id) can safely update this exact document.
-        firebase_service.db.collection("ai_usage_logs").document(usage_log.id).set(
-            usage_log.model_dump()
-        )
+
+        # Persist using supabase-py (maps tenant_id to psychologist_id for PG table schema)
+        supabase = get_supabase_client()
+        usage_log_data = usage_log.model_dump()
+        pg_record = {
+            "psychologist_id": usage_log_data.get("tenant_id"),
+            "model_id": usage_log_data.get("model", ""),
+            "input_tokens": safe_input_tokens,
+            "output_tokens": safe_output_tokens,
+            "duration_ms": None,
+        }
+        supabase.table("ai_usage_logs").insert(pg_record).execute()
         return usage_log
 
     def log_tool_call(
@@ -408,10 +419,19 @@ class UsageTrackingService:
             metadata=metadata,
         )
 
-        firebase_service.db.collection("ai_tool_calls").document(tool_call.id).set(
-            tool_call.model_dump()
-        )
+        # Persist using supabase-py (maps to ai_tool_calls table)
+        supabase = get_supabase_client()
+        tool_call_data = tool_call.model_dump()
+        pg_record = {
+            "psychologist_id": tool_call_data.get("tenant_id"),
+            "tool_name": tool_call_data.get("tool_name", ""),
+            "input": {"args_preview": tool_call_data.get("tool_args_preview", "")},
+            "output": {"result_preview": tool_call_data.get("result_preview", "")},
+            "duration_ms": round(max(0, float(duration_ms or 0.0))),
+        }
+        supabase.table("ai_tool_calls").insert(pg_record).execute()
         return tool_call
+
 
 # Singleton instance
 usage_tracker = UsageTrackingService()
