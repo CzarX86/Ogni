@@ -2,6 +2,12 @@
 -- D-03: UUID PK via gen_random_uuid()
 -- D-04: One policy per operation
 -- D-05: created_at/updated_at with trigger auto-update
+--
+-- NOTE: patient_id has no UNIQUE constraint. This was an intentional design
+-- choice to allow point-in-time balance snapshots (append-only history).
+-- If the requirement changes to store only a single current balance per
+-- patient, add: create unique index idx_patient_balances_patient_id
+-- on public.patient_balances(patient_id);
 
 -- ============================================================
 -- 1. Create patient_balances table
