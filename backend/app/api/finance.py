@@ -1,4 +1,5 @@
 from fastapi import APIRouter, HTTPException, Depends, Security, Query
+import logging
 from app.services.supabase import get_supabase_client
 from app.services.auth import (
     get_psychologist_id,
@@ -33,6 +34,7 @@ from pydantic import BaseModel
 import calendar
 
 router = APIRouter(prefix="/finance", tags=["finance"])
+logger = logging.getLogger("psicosecretary")
 ACCOUNTANT_LINK_COLLECTION = "psychologist_accountant_links"
 
 RECURRING_EXPENSE_DEFAULTS: list[dict] = [
@@ -1128,14 +1130,14 @@ async def create_record(record_in: FinancialRecordCreate, psychologist_id: str =
     # If linked to an appointment, mark appointment as paid
     if record_in.appointment_id:
         try:
-            appt_result = supabase.table("appointments").select("*").eq("id", record_in.appointment_id).eq("psychologist_id", psychologist_id).single().execute()
+            appt_result = supabase.table("appointments").select("id").eq("id", record_in.appointment_id).eq("psychologist_id", psychologist_id).execute()
             if appt_result.data:
                 supabase.table("appointments").update({
                     "status": AppointmentStatus.PAID,
                     "payment_confirmed": True,
                 }).eq("id", record_in.appointment_id).eq("psychologist_id", psychologist_id).execute()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.error(f"Failed to update appointment payment status: {exc}")
 
     return record_id
 
