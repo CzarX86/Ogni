@@ -145,7 +145,17 @@ def _as_utc_datetime(value: object) -> Optional[datetime]:
 
 
 def _create_supabase_token(uid: str, phone: str) -> str:
-    """Generate a Supabase-compatible JWT for the given user."""
+    """Generate a Supabase-compatible JWT for the given user.
+
+    SECURITY NOTE: This function generates custom JWTs directly using
+    SUPABASE_JWT_SECRET, bypassing Supabase Auth's built-in token management
+    (refresh tokens, token revocation, session management). This means:
+    - There is no way to revoke sessions generated this way.
+    - Tokens have a fixed 24-hour TTL and cannot be refreshed.
+    - If SUPABASE_JWT_SECRET is compromised, all tokens are compromised.
+    For production, prefer supabase.auth.admin.generate_link() or Supabase
+    Auth API for token generation with proper session management.
+    """
     jwt_secret = os.environ.get("SUPABASE_JWT_SECRET", "")
     if not jwt_secret:
         raise RuntimeError("SUPABASE_JWT_SECRET not configured for token generation.")
