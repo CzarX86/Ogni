@@ -15,17 +15,18 @@ class PatientTools:
         """
         try:
             supabase = get_supabase_client()
-            result = supabase.table("patients").select("*").eq("psychologist_id", self.tenant_id).execute()
-            patients = [Patient(**item) for item in result.data]
-
+            result = supabase.table("patients").select("id, name, phone, modality")\
+                .eq("psychologist_id", self.tenant_id)\
+                .ilike("name", f"%{name}%")\
+                .execute()
             matches = [
                 {
-                    "id": p.id,
-                    "name": p.name,
-                    "phone": p.phone,
-                    "modality": p.modality
+                    "id": item["id"],
+                    "name": item["name"],
+                    "phone": item.get("phone"),
+                    "modality": item.get("modality"),
                 }
-                for p in patients if name.lower() in p.name.lower()
+                for item in (result.data or [])
             ]
 
             if not matches:
