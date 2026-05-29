@@ -1,5 +1,5 @@
 from typing import Optional, List, Dict, Any, Tuple
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -168,7 +168,7 @@ class ClinicalAIService:
             },
             "recent_notes": self._notes_snippet(notes),
             "recent_appointments_count": len(recent_appointments),
-            "now_utc": datetime.utcnow().isoformat(),
+            "now_utc": datetime.now(timezone.utc).isoformat(),
         }
 
         prompt = render_prompt_template(
@@ -377,7 +377,7 @@ class ClinicalAIService:
 
         parts = [
             f"# Relatório Pré-Consulta - {patient.name}",
-            f"- Gerado em: {datetime.utcnow().strftime('%d/%m/%Y %H:%M UTC')}",
+            f"- Gerado em: {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')}",
             f"- Consulta: {appointment.start_time.strftime('%d/%m/%Y %H:%M')}",
             "",
             "## Resumo Clínico",

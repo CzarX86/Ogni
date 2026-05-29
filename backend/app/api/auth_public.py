@@ -69,16 +69,12 @@ def _mask_phone(phone_e164: str) -> str:
 
 
 def _code_hash(phone_e164: str, code: str) -> str:
-    salt = os.getenv("AUTH_OTP_SALT", "")
+    salt = os.getenv("AUTH_OTP_SALT")
     if not salt:
-        if os.getenv("AUTH_OTP_SALT_STRICT", "0") == "1":
-            raise RuntimeError("AUTH_OTP_SALT não configurado.")
-        salt = os.getenv("AUTH_OTP_SALT", "")
-        if not salt:
-            raise RuntimeError(
-                "AUTH_OTP_SALT must be configured for OTP code hashing. "
-                "Set AUTH_OTP_SALT to a unique, secret string."
-            )
+        raise RuntimeError(
+            "AUTH_OTP_SALT must be configured for OTP code hashing. "
+            "Set AUTH_OTP_SALT to a unique, secret string."
+        )
     payload = f"{phone_e164}|{code}|{salt}".encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 

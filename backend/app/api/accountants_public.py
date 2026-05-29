@@ -5,7 +5,7 @@ or signup forms to submit accountant lead information. Submitted leads
 are normalized and stored in PostgreSQL via supabase-py.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 import uuid
 
@@ -74,7 +74,7 @@ async def create_accountant_lead(payload: AccountantLeadCreatePayload):
     if normalized_capacity is not None and normalized_capacity < 0:
         raise HTTPException(status_code=400, detail="A capacidade mensal não pode ser negativa.")
 
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     lead_id = str(uuid.uuid4())
     doc: Dict[str, Any] = {
         "id": lead_id,
