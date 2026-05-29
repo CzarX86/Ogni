@@ -39,14 +39,6 @@ onMounted(async () => {
   }
 })
 
-const fetchPatients = async () => {
-  try {
-    patients.value = await api.get('/patients/')
-  } catch (e) {
-    console.error('Failed to fetch patients', e)
-  }
-}
-
 const calendarEvents = computed(() => {
   return appointments.value.map((apt: Appointment) => {
     const isSlot = !apt.patient_id
