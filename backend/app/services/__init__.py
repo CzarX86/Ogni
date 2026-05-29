@@ -30,6 +30,7 @@ from .avatar_resolver import resolve_avatar_url
 from .calendar_links import generate_calendar_links
 from .supervision_privacy_guard import apply_supervision_privacy_filters
 from .supervision_profile_prefill import prefill_supervision_profile
+from .embedding_service import generate_embedding, flatten_note_body
 
 __all__ = [
     "firebase_service", "get_current_user", "is_owner", "is_accountant", "resolve_tenant_id",
