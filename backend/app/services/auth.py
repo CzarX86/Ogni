@@ -133,7 +133,7 @@ async def is_owner(user = Security(get_current_user)) -> bool:
     Checks if the current user is an owner of the system.
     """
     email = user.get("email", "").lower()
-    return email in [e.lower() for e in OWNER_EMAILS]
+    return email in _normalized_owner_emails()
 
 
 def _normalized_owner_emails() -> List[str]:
