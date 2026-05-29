@@ -497,22 +497,19 @@ def generate_embedding(text: str) -> List[float]:
 | A2 | No new Python packages needed | Standard Stack | If pgvector requires new psycopg2 adapter or similar. Supabase SDK already handles it. |
 | A3 | Existing admin/ and finance/ sub-router patterns are the correct template | Architecture Patterns | Admin.py has different route structures (overview, support actions) that may not cleanly fit existing patterns. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **invitations endpoints in admin.py**
+1. **invitations endpoints in admin.py — RESOLVED: No admin invitation routes exist.**
    - What we know: The admin/ sub-routers directory does NOT have an `invitations.py`. The admin.py 57 routes do not include "invitation" paths (grep confirmed). The standalone `invitations.py` API file handles all invitation CRUD.
-   - What's unclear: Whether admin invitation management features exist elsewhere that need migration.
-   - Recommendation: Proceed with migration assuming invitations are fully in `api/invitations.py`. If admin-owned invitation features emerge during admin.py audit, extract them into admin/invitations.py.
+   - Decision: Proceed with migration assuming invitations are fully in `api/invitations.py`. If admin-owned invitation features emerge during admin.py audit, extract them into admin/invitations.py.
 
-2. **audit_logs migration priority**
+2. **audit_logs migration priority — RESOLVED: Skip during migration.**
    - What we know: FirebaseService.log_action() writes to `audit_logs` collection. An `audit_logs` PostgreSQL table exists (migration 00009).
-   - What's unclear: Whether audit logging is critical during migration or can be skipped.
-   - Recommendation: Skip audit logging during migration. The system has no production data. If needed, implement a lightweight wrapper function that writes to the existing `audit_logs` table.
+   - Decision: Skip audit logging during migration. The system has no production data. If needed post-migration, implement a lightweight wrapper function that writes to the existing `audit_logs` table.
 
-3. **Embedding model provider selection**
+3. **Embedding model provider selection — RESOLVED: OpenAI text-embedding-3-small exclusively.**
    - What we know: D-03 specifies OpenAI text-embedding-3-small. The project has `model_router.py` for model selection.
-   - What's unclear: Whether DeepSeek embedding (if available) should be supported as fallback.
-   - Recommendation: Use OpenAI exclusively for embeddings to keep pgvector dimensions consistent (1536). DeepSeek embeddings may differ in dimension/variance.
+   - Decision: Use OpenAI exclusively for embeddings to keep pgvector dimensions consistent (1536). DeepSeek embeddings may differ in dimension/variance. No fallback needed.
 
 ## Environment Availability
 
