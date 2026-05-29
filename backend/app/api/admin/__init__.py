@@ -48,6 +48,13 @@ from pathlib import Path
 
 _LEGACY_PATH = Path(__file__).resolve().parent.parent / 'admin.py'
 if _LEGACY_PATH.exists():
+    # FIXME(FRAGILE): Dynamic import via importlib is fragile.
+    # Relative imports in admin.py (e.g. `from .admin._shared import ...`)
+    # depend on __package__ being set correctly by the spec loader.
+    # Any change to the module layout or import mechanism can silently
+    # break these routes. Move the remaining admin.py routes (WhatsApp
+    # auth-instance management) into a dedicated sub-module under
+    # app/api/admin/ and remove this dynamic import entirely.
     _spec = importlib.util.spec_from_file_location(
         'app.api.admin_legacy',
         str(_LEGACY_PATH),
