@@ -578,13 +578,11 @@ def _calculate_pending_receivables(psychologist_id: str, start_date: datetime, e
 def _build_accountant_payload(psychologist_id: str, month: int, year: int) -> Dict:
     start_date, end_date = _period_bounds(month, year)
     supabase = get_supabase_client()
-    result = supabase.table("financial_records").select("*").eq("psychologist_id", psychologist_id).execute()
-    all_records_raw = result.data if result.data else []
-    records = []
-    for item in all_records_raw:
-        rec = _pg_financial_record(item)
-        if start_date <= rec.date <= end_date:
-            records.append(rec)
+    result = supabase.table("financial_records").select("*").eq("psychologist_id", psychologist_id)\
+        .gte("due_date", start_date.isoformat())\
+        .lte("due_date", end_date.isoformat())\
+        .execute()
+    records = [_pg_financial_record(item) for item in (result.data or [])]
 
     entries = _build_accountant_entries(records)
     total_revenue = sum(r.amount for r in records if r.type == FinancialRecordType.REVENUE)
@@ -972,10 +970,12 @@ async def get_dashboard(psychologist_id: str = Depends(get_psychologist_id)):
         start_of_month = datetime(year, month, 1)
         end_of_month = datetime(year, month, last_day, 23, 59, 59)
 
-        # 1. Fetch all records for the last 6 months
+        # 1. Fetch records for the last 6 months (DB-side date filtering)
         six_months_ago = now.replace(day=1) - timedelta(days=180)
         supabase_fin = get_supabase_client()
-        fin_result = supabase_fin.table("financial_records").select("*").eq("psychologist_id", psychologist_id).execute()
+        fin_result = supabase_fin.table("financial_records").select("*").eq("psychologist_id", psychologist_id)\
+            .gte("due_date", six_months_ago.isoformat())\
+            .execute()
         all_raw = fin_result.data if fin_result.data else []
         all_records = [_pg_financial_record(item) for item in all_raw]
         
@@ -1665,13 +1665,11 @@ async def export_accountant(month: int, year: int, psychologist_id: str = Depend
     end_date = datetime(year, month, last_day, 23, 59, 59)
     
     supabase = get_supabase_client()
-    result = supabase.table("financial_records").select("*").eq("psychologist_id", psychologist_id).execute()
-    all_raw = result.data if result.data else []
-    records = []
-    for item in all_raw:
-        rec = _pg_financial_record(item)
-        if start_date <= rec.date <= end_date:
-            records.append(rec)
+    result = supabase.table("financial_records").select("*").eq("psychologist_id", psychologist_id)\
+        .gte("due_date", start_date.isoformat())\
+        .lte("due_date", end_date.isoformat())\
+        .execute()
+    records = [_pg_financial_record(item) for item in (result.data or [])]
 
     summary = {
         "period": f"{month}/{year}",
