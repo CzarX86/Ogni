@@ -113,7 +113,7 @@ const formatCrp = (value: string): string => {
 const crpMasked = computed({
   get: () => formatCrp(profile.value.crp || ''),
   set: (value: string) => {
-    profile.value.crp = formatCrp(value)
+    profile.value.crp = normalizeCrpDigits(value)
   }
 })
 
