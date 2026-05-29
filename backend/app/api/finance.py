@@ -1,5 +1,4 @@
 from fastapi import APIRouter, HTTPException, Depends, Security, Query
-from app.services.firebase import firebase_service
 from app.services.supabase import get_supabase_client
 from app.services.auth import (
     get_psychologist_id,
@@ -24,7 +23,7 @@ from app.services.billing_catalog import (
 )
 from app.services.feature_access import resolve_feature_access
 from app.models.schemas import (
-    FinancialRecord, RecurringExpense, Patient, Appointment, 
+    FinancialRecord, RecurringExpense, Patient, Appointment,
     FinancialRecordType, RecurringExpenseType, AppointmentStatus,
     RecurringExpenseCreate, RecurringExpenseUpdate, FinancialRecordCreate, PatientBalance
 )
@@ -32,7 +31,6 @@ from typing import List, Dict, Optional
 from datetime import datetime, timedelta, timezone, date
 from pydantic import BaseModel
 import calendar
-from google.cloud.firestore_v1.base_query import FieldFilter
 
 router = APIRouter(prefix="/finance", tags=["finance"])
 ACCOUNTANT_LINK_COLLECTION = "psychologist_accountant_links"
@@ -64,6 +62,123 @@ RECURRENCE_MONTHS = {
     "anual": 12,
 }
 
+
+# ── PG-to-Model adaptors ──────────────────────────────────────────
+# These map PostgreSQL column names to Pydantic model field names,
+# since the PG table schemas differ from the Firestore-based models.
+
+def _pg_financial_record(item: dict) -> FinancialRecord:
+    return FinancialRecord(
+        id=str(item["id"]),
+        psychologist_id=str(item.get("psychologist_id")) if item.get("psychologist_id") else None,
+        patient_id=str(item.get("patient_id")) if item.get("patient_id") else None,
+        amount=float(item.get("value", 0)),
+        description=item.get("description", "") or "",
+        date=_coerce_datetime(item.get("due_date") or item.get("created_at")) or datetime.utcnow(),
+        type=item.get("type", FinancialRecordType.REVENUE),
+    )
+
+
+def _pg_recurring_expense(item: dict) -> RecurringExpense:
+    return RecurringExpense(
+        id=str(item["id"]),
+        psychologist_id=str(item.get("psychologist_id")),
+        description=item.get("description", ""),
+        preset_key=item.get("preset_key"),
+        enabled=item.get("active", True),
+        recurrence=_pg_frequency(item.get("frequency", "monthly")),
+        due_day=item.get("day_of_month"),
+        amount=float(item.get("value", 0)),
+        type=item.get("type", RecurringExpenseType.FIXED),
+        percentage=item.get("percentage"),
+        percentage_base=item.get("percentage_base", "faturamento"),
+        amount_history=item.get("amount_history", []),
+        percentage_history=item.get("percentage_history", []),
+    )
+
+
+def _pg_patient_balance(item: dict) -> PatientBalance:
+    return PatientBalance(
+        id=str(item["id"]),
+        patient_id=str(item.get("patient_id")),
+        psychologist_id=str(item.get("psychologist_id")),
+        sessions_allowed=item.get("sessions_allowed", 0),
+        sessions_used=item.get("sessions_used", 0),
+        balance_amount=float(item.get("balance", 0)),
+        last_updated=_coerce_datetime(item.get("last_calculated_at") or item.get("updated_at")) or datetime.utcnow(),
+    )
+
+
+def _pg_appointment(item: dict) -> Appointment:
+    return Appointment(
+        id=str(item["id"]),
+        psychologist_id=str(item.get("psychologist_id")),
+        patient_id=str(item.get("patient_id")),
+        patient_name=item.get("title"),
+        start_time=_coerce_datetime(item.get("start_time") or item.get("date")) or datetime.utcnow(),
+        end_time=_coerce_datetime(item.get("end_time") or item.get("date")) or datetime.utcnow(),
+        status=item.get("status", AppointmentStatus.PENDING_CONFIRMATION),
+        type=item.get("appointment_type", "Presencial"),
+        amount=float(item.get("amount", 0)),
+        payment_confirmed=item.get("payment_confirmed", False),
+        payment_required=item.get("payment_required", False),
+    )
+
+
+def _pg_frequency(value: str) -> str:
+    mapping = {
+        "monthly": "mensal", "bimonthly": "bimestral", "bimestral": "bimestral",
+        "quarterly": "trimestral", "semiannual": "semestral", "semestral": "semestral",
+        "annual": "anual", "yearly": "anual",
+    }
+    return mapping.get(value.strip().lower(), "mensal")
+
+
+def _pg_financial_insert(record: FinancialRecord) -> dict:
+    """Convert FinancialRecord model to PG financial_records columns."""
+    return {
+        "psychologist_id": record.psychologist_id,
+        "patient_id": record.patient_id,
+        "type": record.type,
+        "value": float(record.amount),
+        "description": record.description,
+        "due_date": _to_iso(record.date) if isinstance(record.date, datetime) else record.date,
+    }
+
+
+def _pg_financial_update(record: FinancialRecord) -> dict:
+    data = _pg_financial_insert(record)
+    return {k: v for k, v in data.items() if v is not None}
+
+
+def _pg_recurring_expense_insert(expense: RecurringExpense) -> dict:
+    return {
+        "psychologist_id": expense.psychologist_id,
+        "description": expense.description,
+        "value": float(expense.amount),
+        "active": expense.enabled,
+        "frequency": expense.recurrence,
+        "day_of_month": expense.due_day,
+    }
+
+
+def _pg_patient_balance_insert(balance: PatientBalance) -> dict:
+    return {
+        "psychologist_id": balance.psychologist_id,
+        "patient_id": balance.patient_id,
+        "balance": float(balance.balance_amount),
+        "last_calculated_at": balance.last_updated.isoformat() if isinstance(balance.last_updated, datetime) else balance.last_updated,
+    }
+
+
+def _pg_patient_balance_update(balance: PatientBalance) -> dict:
+    return {
+        "balance": float(balance.balance_amount),
+        "last_calculated_at": balance.last_updated.isoformat() if isinstance(balance.last_updated, datetime) else balance.last_updated,
+    }
+
+
+# ── Helper functions ──────────────────────────────────────────────
 
 def _effective_from_history(history: list, fallback: float, as_of: datetime) -> float:
     """
@@ -413,19 +528,21 @@ def _build_accountant_entries(records: List[FinancialRecord]) -> List[Dict]:
 
 
 def _list_fiscal_documents(psychologist_id: str, start_date: datetime, end_date: datetime) -> List[Dict]:
-    docs = firebase_service.db.collection("fiscal_documents").where(
-        filter=FieldFilter("psychologist_id", "==", psychologist_id)
-    ).stream()
+    supabase = get_supabase_client()
+    try:
+        result = supabase.table("fiscal_documents").select("*").eq("psychologist_id", psychologist_id).execute()
+        docs_data = result.data
+    except Exception:
+        docs_data = []
 
     results: List[Dict] = []
-    for doc in docs:
-        data = doc.to_dict() or {}
+    for data in docs_data:
         issued_at = _coerce_datetime(data.get("issued_at") or data.get("created_at") or data.get("updated_at"))
         if issued_at and not (start_date <= issued_at <= end_date):
             continue
 
         results.append({
-            "id": data.get("id") or doc.id,
+            "id": data.get("id"),
             "type": data.get("type") or "nf",
             "number": data.get("number"),
             "issued_at": issued_at.isoformat() if issued_at else None,
@@ -438,19 +555,19 @@ def _list_fiscal_documents(psychologist_id: str, start_date: datetime, end_date:
 
 
 def _calculate_pending_receivables(psychologist_id: str, start_date: datetime, end_date: datetime) -> Dict:
-    app_filters = [
-        ("psychologist_id", "==", psychologist_id),
-        ("start_time", ">=", start_date),
-        ("start_time", "<=", end_date),
-    ]
-    appointments = firebase_service.list("appointments", Appointment, filters=app_filters)
+    supabase = get_supabase_client()
+    result = supabase.table("appointments").select("*").eq("psychologist_id", psychologist_id).execute()
+    appointments_raw = result.data if result.data else []
 
     pending = []
-    for app in appointments:
+    for item in appointments_raw:
+        app = _pg_appointment(item)
         status = (app.status or "").lower()
         if status in {AppointmentStatus.PAID, AppointmentStatus.CANCELED}:
             continue
-        pending.append(app)
+        start_time = _coerce_datetime(item.get("start_time") or item.get("date"))
+        if start_time and (start_date <= start_time <= end_date):
+            pending.append(app)
 
     return {
         "count": len(pending),
@@ -460,12 +577,15 @@ def _calculate_pending_receivables(psychologist_id: str, start_date: datetime, e
 
 def _build_accountant_payload(psychologist_id: str, month: int, year: int) -> Dict:
     start_date, end_date = _period_bounds(month, year)
-    filters = [
-        ("psychologist_id", "==", psychologist_id),
-        ("date", ">=", start_date),
-        ("date", "<=", end_date),
-    ]
-    records = firebase_service.list("financial_records", FinancialRecord, filters=filters)
+    supabase = get_supabase_client()
+    result = supabase.table("financial_records").select("*").eq("psychologist_id", psychologist_id).execute()
+    all_records_raw = result.data if result.data else []
+    records = []
+    for item in all_records_raw:
+        rec = _pg_financial_record(item)
+        if start_date <= rec.date <= end_date:
+            records.append(rec)
+
     entries = _build_accountant_entries(records)
     total_revenue = sum(r.amount for r in records if r.type == FinancialRecordType.REVENUE)
     total_expense = sum(r.amount for r in records if r.type == FinancialRecordType.EXPENSE)
@@ -474,8 +594,11 @@ def _build_accountant_payload(psychologist_id: str, month: int, year: int) -> Di
     counterparties = len({entry["counterparty_ref"] for entry in entries if entry["counterparty_ref"]})
 
     closure_id = f"{psychologist_id}_{year}_{month:02d}"
-    closure_doc = firebase_service.db.collection("finance_month_closures").document(closure_id).get()
-    closure_data = closure_doc.to_dict() if closure_doc.exists else None
+    try:
+        closure_result = supabase.table("finance_month_closures").select("*").eq("id", closure_id).single().execute()
+        closure_data = closure_result.data if closure_result.data else None
+    except Exception:
+        closure_data = None
     closed_at_value = _coerce_datetime(closure_data.get("closed_at")) if closure_data else None
 
     return {
@@ -553,10 +676,11 @@ def _serialize_datetime_values(value: object) -> object:
 
 
 def _get_psychologist_raw(psychologist_id: str) -> Dict:
-    doc = firebase_service.db.collection("psychologists").document(psychologist_id).get()
-    if not doc.exists:
+    supabase = get_supabase_client()
+    result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
+    if not result.data:
         return {}
-    return doc.to_dict() or {}
+    return result.data[0] or {}
 
 
 def _create_mock_expense_record(
@@ -594,7 +718,12 @@ def _create_mock_expense_record(
         payment_signature=signature,
         payment_integrity_ok=True if confirmation_hash and signature else None,
     )
-    return firebase_service.create("financial_records", record, user_id=psychologist_id)
+    supabase = get_supabase_client()
+    pg_data = _pg_financial_insert(record)
+    result = supabase.table("financial_records").insert(pg_data).execute()
+    if result.data:
+        return str(result.data[0]["id"])
+    return None
 
 
 def _normalize_money(value: object, default: float = 0.0) -> float:
@@ -705,10 +834,11 @@ def _list_accountant_links_for_scope(user: Dict, explicit_psychologist_id: Optio
     else:
         allowed_ids = list(dict.fromkeys(get_accountant_psychologist_ids(user)))
 
-    docs = list(firebase_service.db.collection(ACCOUNTANT_LINK_COLLECTION).stream())
+    supabase = get_supabase_client()
+    result = supabase.table("accountant_links").select("*").execute()
+    raw_links = result.data if result.data else []
     links: List[Dict] = []
-    for doc in docs:
-        item = doc.to_dict() or {}
+    for item in raw_links:
         psychologist_id = item.get("psychologist_id")
         if not isinstance(psychologist_id, str) or not psychologist_id:
             continue
@@ -756,13 +886,14 @@ def _build_accountant_portfolio_payload(user: Dict, month: int, year: int, psych
         }
 
     psychologist_map: Dict[str, Dict] = {}
-    psychologist_ids = [item.get("psychologist_id") for item in links if isinstance(item.get("psychologist_id"), str)]
+    supabase = get_supabase_client()
+    psychologist_ids = [str(item.get("psychologist_id")) for item in links if item.get("psychologist_id")]
     for pid in psychologist_ids:
         if pid in psychologist_map:
             continue
-        doc = firebase_service.db.collection("psychologists").document(pid).get()
-        if doc.exists:
-            psychologist_map[pid] = doc.to_dict() or {}
+        ps_result = supabase.table("psychologists").select("*").eq("id", pid).execute()
+        if ps_result.data:
+            psychologist_map[pid] = ps_result.data[0]
         else:
             psychologist_map[pid] = {}
 
@@ -843,12 +974,10 @@ async def get_dashboard(psychologist_id: str = Depends(get_psychologist_id)):
 
         # 1. Fetch all records for the last 6 months
         six_months_ago = now.replace(day=1) - timedelta(days=180)
-        all_filters = [
-            ("psychologist_id", "==", psychologist_id),
-            ("date", ">=", six_months_ago)
-        ]
-        
-        all_records = firebase_service.list("financial_records", FinancialRecord, filters=all_filters)
+        supabase_fin = get_supabase_client()
+        fin_result = supabase_fin.table("financial_records").select("*").eq("psychologist_id", psychologist_id).execute()
+        all_raw = fin_result.data if fin_result.data else []
+        all_records = [_pg_financial_record(item) for item in all_raw]
         
         # Ensure all records have valid naive UTC datetime objects for sorting/filtering
         valid_records = []
@@ -867,8 +996,10 @@ async def get_dashboard(psychologist_id: str = Depends(get_psychologist_id)):
         total_realized_expense = sum(r.amount for r in records if r.type == FinancialRecordType.EXPENSE)
 
         # 3. Fetch Patients for Forecast
-        patient_filters = [("psychologist_id", "==", psychologist_id)]
-        patients = firebase_service.list("patients", Patient, filters=patient_filters)
+        supabase_pat = get_supabase_client()
+        pat_result = supabase_pat.table("patients").select("*").eq("psychologist_id", psychologist_id).execute()
+        patients_raw = pat_result.data if pat_result.data else []
+        patients = [Patient(**item) for item in patients_raw]
         
         forecasted_revenue = 0.0
         for p in patients:
@@ -882,8 +1013,10 @@ async def get_dashboard(psychologist_id: str = Depends(get_psychologist_id)):
                 forecasted_revenue += (p.value_per_session * multiplier)
 
         # 4. Calculate Forecasted Expenses (month-level projection)
-        expense_filters = [("psychologist_id", "==", psychologist_id)]
-        recurring_expenses = firebase_service.list("recurring_expenses", RecurringExpense, filters=expense_filters)
+        supabase_re = get_supabase_client()
+        re_result = supabase_re.table("recurring_expenses").select("*").eq("psychologist_id", psychologist_id).execute()
+        re_raw = re_result.data if re_result.data else []
+        recurring_expenses = [_pg_recurring_expense(item) for item in re_raw]
         forecast_breakdown = _estimate_recurring_expense_breakdown(
             recurring_expenses,
             float(forecasted_revenue),
@@ -985,16 +1118,25 @@ async def create_record(record_in: FinancialRecordCreate, psychologist_id: str =
             True if record_in.payment_confirmation_hash and record_in.payment_signature else None
         ),
     )
-    record_id = firebase_service.create("financial_records", record, user_id=psychologist_id)
-    
+    supabase = get_supabase_client()
+    pg_data = _pg_financial_insert(record)
+    create_result = supabase.table("financial_records").insert(pg_data).execute()
+    if not create_result.data:
+        raise HTTPException(status_code=500, detail="Failed to create financial record")
+    record_id = str(create_result.data[0]["id"])
+
     # If linked to an appointment, mark appointment as paid
     if record_in.appointment_id:
-        appointment = firebase_service.get("appointments", record_in.appointment_id, Appointment)
-        if appointment and appointment.psychologist_id == psychologist_id:
-            appointment.status = AppointmentStatus.PAID
-            appointment.payment_confirmed = True
-            firebase_service.update("appointments", record_in.appointment_id, appointment, user_id=psychologist_id)
-            
+        try:
+            appt_result = supabase.table("appointments").select("*").eq("id", record_in.appointment_id).eq("psychologist_id", psychologist_id).single().execute()
+            if appt_result.data:
+                supabase.table("appointments").update({
+                    "status": AppointmentStatus.PAID,
+                    "payment_confirmed": True,
+                }).eq("id", record_in.appointment_id).eq("psychologist_id", psychologist_id).execute()
+        except Exception:
+            pass
+
     return record_id
 
 
@@ -1124,7 +1266,8 @@ async def set_mock_subscription_plan(
         "started_at": current_subscription.get("started_at") or now.isoformat(),
         "next_billing_date": (now + timedelta(days=30)).isoformat(),
     }
-    firebase_service.update("psychologists", psychologist_id, {"subscription": next_subscription}, user_id=psychologist_id)
+    supabase = get_supabase_client()
+    supabase.table("psychologists").update({"subscription": next_subscription}).eq("id", psychologist_id).execute()
 
     return {
         "message": "Plano mock atualizado com sucesso.",
@@ -1199,12 +1342,8 @@ async def run_mock_subscription_payment(
         "cancel_at_period_end": False,
         "customer_portal_url": None,
     })
-    firebase_service.update(
-        "psychologists",
-        psychologist_id,
-        {"subscription": updated_subscription},
-        user_id=psychologist_id,
-    )
+    supabase = get_supabase_client()
+    supabase.table("psychologists").update({"subscription": updated_subscription}).eq("id", psychologist_id).execute()
 
     _create_mock_expense_record(
         psychologist_id=psychologist_id,
@@ -1493,27 +1632,28 @@ async def run_mock_accountant_payment(
 
 @router.get("/patient-balance/{patient_id}", response_model=Optional[PatientBalance])
 async def get_patient_balance(patient_id: str, psychologist_id: str = Depends(get_psychologist_id)):
-    filters = [
-        ("psychologist_id", "==", psychologist_id),
-        ("patient_id", "==", patient_id)
-    ]
-    balances = firebase_service.list("patient_balances", PatientBalance, filters=filters)
-    return balances[0] if balances else None
+    supabase = get_supabase_client()
+    result = supabase.table("patient_balances").select("*").eq("psychologist_id", psychologist_id).eq("patient_id", patient_id).execute()
+    if result.data:
+        return _pg_patient_balance(result.data[0])
+    return None
 
 @router.post("/patient-balance", response_model=str)
 async def update_patient_balance(balance_in: PatientBalance, psychologist_id: str = Depends(get_psychologist_id)):
     balance_in.psychologist_id = psychologist_id
+    supabase = get_supabase_client()
     # Check if exists
-    filters = [
-        ("psychologist_id", "==", psychologist_id),
-        ("patient_id", "==", balance_in.patient_id)
-    ]
-    existing = firebase_service.list("patient_balances", PatientBalance, filters=filters)
-    if existing:
-        firebase_service.update("patient_balances", existing[0].id, balance_in, user_id=psychologist_id)
-        return existing[0].id
+    result = supabase.table("patient_balances").select("id").eq("psychologist_id", psychologist_id).eq("patient_id", balance_in.patient_id).execute()
+    if result.data:
+        existing_id = result.data[0]["id"]
+        supabase.table("patient_balances").update(_pg_patient_balance_update(balance_in)).eq("id", existing_id).eq("psychologist_id", psychologist_id).execute()
+        return str(existing_id)
     else:
-        return firebase_service.create("patient_balances", balance_in, user_id=psychologist_id)
+        pg_data = _pg_patient_balance_insert(balance_in)
+        insert_result = supabase.table("patient_balances").insert(pg_data).execute()
+        if insert_result.data:
+            return str(insert_result.data[0]["id"])
+        raise HTTPException(status_code=500, detail="Failed to create patient balance")
 
 @router.get("/export-accountant")
 async def export_accountant(month: int, year: int, psychologist_id: str = Depends(get_psychologist_id)):
@@ -1524,20 +1664,21 @@ async def export_accountant(month: int, year: int, psychologist_id: str = Depend
     start_date = datetime(year, month, 1)
     end_date = datetime(year, month, last_day, 23, 59, 59)
     
-    filters = [
-        ("psychologist_id", "==", psychologist_id),
-        ("date", ">=", start_date),
-        ("date", "<=", end_date)
-    ]
-    
-    records = firebase_service.list("financial_records", FinancialRecord, filters=filters)
-    
+    supabase = get_supabase_client()
+    result = supabase.table("financial_records").select("*").eq("psychologist_id", psychologist_id).execute()
+    all_raw = result.data if result.data else []
+    records = []
+    for item in all_raw:
+        rec = _pg_financial_record(item)
+        if start_date <= rec.date <= end_date:
+            records.append(rec)
+
     summary = {
         "period": f"{month}/{year}",
         "total_revenue": sum(r.amount for r in records if r.type == FinancialRecordType.REVENUE),
         "total_expense": sum(r.amount for r in records if r.type == FinancialRecordType.EXPENSE),
         "item_count": len(records),
-        "records": [r.dict() for r in records]
+        "records": [r.model_dump() for r in records]
     }
     
     return summary
@@ -1671,7 +1812,11 @@ async def run_accountant_close_month(
         "created_at": datetime.utcnow(),
         "updated_at": datetime.utcnow(),
     }
-    firebase_service.db.collection("finance_month_closures").document(closure_id).set(closure_data, merge=True)
+    supabase = get_supabase_client()
+    try:
+        supabase.table("finance_month_closures").upsert(closure_data, on_conflict="id").execute()
+    except Exception:
+        supabase.table("finance_month_closures").insert(closure_data).execute()
 
     return {
         "message": "Fechamento mensal executado com sucesso.",
@@ -1704,25 +1849,23 @@ async def get_patient_statement(patient_id: str, psychologist_id: str = Depends(
     """
     Generates a detailed session and payment history for the patient.
     """
+    supabase = get_supabase_client()
+
     # 1. Get Patient info
-    patient = firebase_service.get("patients", patient_id, Patient)
-    if not patient or patient.psychologist_id != psychologist_id:
+    pat_result = supabase.table("patients").select("*").eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
+    if not pat_result.data:
         raise HTTPException(status_code=404, detail="Patient not found")
-        
+    patient = Patient(**pat_result.data[0])
+
     # 2. Get all appointments
-    app_filters = [
-        ("patient_id", "==", patient_id),
-        ("psychologist_id", "==", psychologist_id)
-    ]
-    appointments = firebase_service.list("appointments", Appointment, filters=app_filters)
-    
+    appt_result = supabase.table("appointments").select("*").eq("patient_id", patient_id).eq("psychologist_id", psychologist_id).execute()
+    appts_raw = appt_result.data if appt_result.data else []
+    appointments = [_pg_appointment(item) for item in appts_raw]
+
     # 3. Get all financial records
-    fin_filters = [
-        ("patient_id", "==", patient_id),
-        ("psychologist_id", "==", psychologist_id),
-        ("type", "==", FinancialRecordType.REVENUE)
-    ]
-    records = firebase_service.list("financial_records", FinancialRecord, filters=fin_filters)
+    fin_result = supabase.table("financial_records").select("*").eq("patient_id", patient_id).eq("psychologist_id", psychologist_id).eq("type", FinancialRecordType.REVENUE).execute()
+    fin_raw = fin_result.data if fin_result.data else []
+    records = [_pg_financial_record(item) for item in fin_raw]
     payment_transactions = list_mock_payment_transactions(
         psychologist_id=psychologist_id,
         patient_id=patient_id,
@@ -1746,25 +1889,30 @@ async def get_patient_statement(patient_id: str, psychologist_id: str = Depends(
 
 @router.put("/records/{record_id}", response_model=bool)
 async def update_record(record_id: str, record_in: FinancialRecord, psychologist_id: str = Depends(get_psychologist_id)):
-    existing = firebase_service.get("financial_records", record_id, FinancialRecord)
-    if not existing or existing.psychologist_id != psychologist_id:
+    supabase = get_supabase_client()
+    existing_result = supabase.table("financial_records").select("id,psychologist_id").eq("id", record_id).eq("psychologist_id", psychologist_id).execute()
+    if not existing_result.data:
         raise HTTPException(status_code=404, detail="Record not found")
     record_in.psychologist_id = psychologist_id
-    firebase_service.update("financial_records", record_id, record_in, user_id=psychologist_id)
+    pg_data = _pg_financial_update(record_in)
+    supabase.table("financial_records").update(pg_data).eq("id", record_id).eq("psychologist_id", psychologist_id).execute()
     return True
 
 @router.delete("/records/{record_id}", response_model=bool)
 async def delete_record(record_id: str, psychologist_id: str = Depends(get_psychologist_id)):
-    existing = firebase_service.get("financial_records", record_id, FinancialRecord)
-    if not existing or existing.psychologist_id != psychologist_id:
+    supabase = get_supabase_client()
+    existing_result = supabase.table("financial_records").select("id,psychologist_id").eq("id", record_id).eq("psychologist_id", psychologist_id).execute()
+    if not existing_result.data:
         raise HTTPException(status_code=404, detail="Record not found")
-    firebase_service.delete("financial_records", record_id, user_id=psychologist_id)
+    supabase.table("financial_records").delete().eq("id", record_id).eq("psychologist_id", psychologist_id).execute()
     return True
 
 @router.get("/recurring-expenses", response_model=List[RecurringExpense])
 async def list_recurring_expenses(psychologist_id: str = Depends(get_psychologist_id)):
-    filters = [("psychologist_id", "==", psychologist_id)]
-    existing = firebase_service.list("recurring_expenses", RecurringExpense, filters=filters)
+    supabase = get_supabase_client()
+    re_result = supabase.table("recurring_expenses").select("*").eq("psychologist_id", psychologist_id).execute()
+    re_raw = re_result.data if re_result.data else []
+    existing = [_pg_recurring_expense(item) for item in re_raw]
     if not existing:
         for template in RECURRING_EXPENSE_DEFAULTS:
             expense = RecurringExpense(
@@ -1775,8 +1923,10 @@ async def list_recurring_expenses(psychologist_id: str = Depends(get_psychologis
                 type=template.get("type", RecurringExpenseType.FIXED),
                 percentage_base=template.get("percentage_base", "faturamento"),
             )
-            firebase_service.create("recurring_expenses", expense, user_id=psychologist_id)
-        existing = firebase_service.list("recurring_expenses", RecurringExpense, filters=filters)
+            pg_expense = _pg_recurring_expense_insert(expense)
+            supabase.table("recurring_expenses").insert(pg_expense).execute()
+        re_result = supabase.table("recurring_expenses").select("*").eq("psychologist_id", psychologist_id).execute()
+        existing = [_pg_recurring_expense(item) for item in (re_result.data or [])]
     as_of = datetime.utcnow()
     return [_normalize_recurring_expense_for_response(e, as_of) for e in existing]
 
@@ -1804,13 +1954,20 @@ async def create_recurring_expense(expense_in: RecurringExpenseCreate, psycholog
         expense.percentage_history.append({"value": float(expense_in.percentage or 0.0), "valid_from": valid_from})
         if valid_from <= now:
             expense.percentage = float(expense_in.percentage or 0.0)
-    return firebase_service.create("recurring_expenses", expense, user_id=psychologist_id)
+    supabase = get_supabase_client()
+    pg_expense = _pg_recurring_expense_insert(expense)
+    result = supabase.table("recurring_expenses").insert(pg_expense).execute()
+    if result.data:
+        return str(result.data[0]["id"])
+    raise HTTPException(status_code=500, detail="Failed to create recurring expense")
 
 @router.put("/recurring-expenses/{expense_id}", response_model=bool)
 async def update_recurring_expense(expense_id: str, expense_in: RecurringExpenseUpdate, psychologist_id: str = Depends(get_psychologist_id)):
-    existing = firebase_service.get("recurring_expenses", expense_id, RecurringExpense)
-    if not existing or existing.psychologist_id != psychologist_id:
+    supabase = get_supabase_client()
+    existing_result = supabase.table("recurring_expenses").select("*").eq("id", expense_id).eq("psychologist_id", psychologist_id).execute()
+    if not existing_result.data:
         raise HTTPException(status_code=404, detail="Expense not found")
+    existing = _pg_recurring_expense(existing_result.data[0])
     now = datetime.utcnow()
     valid_from = _coerce_datetime(expense_in.value_valid_from)
 
@@ -1890,13 +2047,15 @@ async def update_recurring_expense(expense_id: str, expense_in: RecurringExpense
         )
 
     existing.updated_at = datetime.now(timezone.utc)
-    firebase_service.update("recurring_expenses", expense_id, existing, user_id=psychologist_id)
+    supabase_update = get_supabase_client()
+    supabase_update.table("recurring_expenses").update(_pg_recurring_expense_insert(existing)).eq("id", expense_id).eq("psychologist_id", psychologist_id).execute()
     return True
 
 @router.delete("/recurring-expenses/{expense_id}", response_model=bool)
 async def delete_recurring_expense(expense_id: str, psychologist_id: str = Depends(get_psychologist_id)):
-    existing = firebase_service.get("recurring_expenses", expense_id, RecurringExpense)
-    if not existing or existing.psychologist_id != psychologist_id:
+    supabase = get_supabase_client()
+    existing_result = supabase.table("recurring_expenses").select("id,psychologist_id").eq("id", expense_id).eq("psychologist_id", psychologist_id).execute()
+    if not existing_result.data:
         raise HTTPException(status_code=404, detail="Expense not found")
-    firebase_service.delete("recurring_expenses", expense_id, user_id=psychologist_id)
+    supabase.table("recurring_expenses").delete().eq("id", expense_id).eq("psychologist_id", psychologist_id).execute()
     return True
