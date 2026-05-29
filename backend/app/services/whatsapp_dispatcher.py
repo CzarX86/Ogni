@@ -9,7 +9,6 @@ from typing import Any, Dict, Optional, Tuple
 from app.services.alert_service import send_ops_alert
 from app.services.rate_limiter import enforce_rate_limit, RateLimitExceeded
 from app.services.supabase import get_supabase_client
-from app.services.firebase import get_firestore_client as get_firebase_firestore_client
 from app.services.whatsapp_service import whatsapp_service
 
 logger = logging.getLogger("psicosecretary")
@@ -57,7 +56,6 @@ def sanitize_whatsapp_result(result: Dict[str, Any]) -> Dict[str, Any]:
 class WhatsAppDispatcher:
     def __init__(self) -> None:
         self._supabase = None
-        self._firestore = None
         self.max_attempts = int(os.getenv("WHATSAPP_OUTBOX_MAX_ATTEMPTS", "5"))
         self.base_retry_seconds = int(os.getenv("WHATSAPP_OUTBOX_BASE_RETRY_SECONDS", "30"))
         self.retry_deadline_seconds = int(os.getenv("WHATSAPP_OUTBOX_RETRY_DEADLINE_SECONDS", "900"))
@@ -67,16 +65,6 @@ class WhatsAppDispatcher:
         if self._supabase is None:
             self._supabase = get_supabase_client()
         return self._supabase
-
-    @property
-    def _firestore(self):
-        if self.__firestore is None:
-            self.__firestore = get_firebase_firestore_client()
-        return self.__firestore
-
-    @_firestore.setter
-    def _firestore(self, value):
-        self.__firestore = value
 
     @staticmethod
     def _coerce_utc_datetime(value: Any) -> Optional[datetime]:
@@ -110,7 +98,7 @@ class WhatsAppDispatcher:
         reason: str,
         metadata: Optional[Dict[str, Any]],
     ) -> None:
-        """Firestore clinic_notifications — kept as-is, not migrated this phase."""
+        """Insert a notification into the clinic_notifications table."""
         if not tenant_id:
             return
         now = _utc_now()
@@ -119,20 +107,19 @@ class WhatsAppDispatcher:
             "title": "Falha no envio pelo WhatsApp",
             "message": "Nao foi possivel concluir o envio dentro do prazo configurado.",
             "type": "whatsapp_dispatch_failed",
-            "status": "unread",
-            "metadata": {
+            "data": {
                 "message_id": message_id,
                 "context_type": context_type,
                 "context_id": context_id,
                 "reason": reason,
                 "dispatcher_metadata": metadata or {},
+                "status": "unread",
             },
+            "read": False,
             "created_at": now,
             "updated_at": now,
         }
-        self._firestore.collection("clinic_notifications").document(
-            f"wa_deadline_{message_id}"
-        ).set(payload, merge=True)
+        self.supabase.table("clinic_notifications").insert(payload).execute()
 
     async def _mark_dead_letter(
         self,
