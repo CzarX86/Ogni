@@ -2,7 +2,7 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: Phase 3 Complete
+status: Phase 4 Context Gathered
 last_updated: "2026-05-29T00:00:00.000Z"
 progress:
   total_phases: 5
@@ -18,7 +18,7 @@ progress:
 
 **Core value:** Uma psicóloga consegue gerenciar sua agenda, registrar presença de pacientes e cobrar corretamente (pacotes mensais ou consultas avulsas) com o mínimo de trabalho manual.
 
-**Current focus:** Phase 3 — Mensageria WhatsApp (Complete)
+**Current focus:** Phase 4 — Migração Funcionalidades Existentes (Context Gathered)
 
 ## Phase Status
 
@@ -27,7 +27,7 @@ progress:
 | Fase 1: Fundação Supabase + Auth + Inventário | Complete | 2026-05-19 | 2026-05-19 |
 | Fase 2: MVP Core | Complete | 2026-05-19 | 2026-05-27 |
 | Fase 3: Mensageria WhatsApp | Complete | 2026-05-28 | 2026-05-29 |
-| Fase 4: Migração Funcionalidades Existentes | Pending | — | — |
+| Fase 4: Migração Funcionalidades Existentes | Context Gathered | 2026-05-29 | — |
 | Fase 5: Multi-tenant SaaS | Future | — | — |
 
 ## Active Branch
@@ -43,6 +43,7 @@ progress:
 | Supabase local first development | 2026-05-19 | Approved |
 | ASAAS as payment gateway | 2026-05-19 | Approved |
 | Phase 3: Mensageria WhatsApp (14 decisions) | 2026-05-28 | Approved |
+| Phase 4: Migração Funcionalidades Existentes (4 decisions) | 2026-05-29 | Approved |
 
 ## Phase 3 Deliverables
 
@@ -64,7 +65,7 @@ progress:
 
 ## Next Action
 
-Fase 3 completa. Próximo: `/gsd:discuss-phase 4` para Migração de Funcionalidades Existentes.
+Fase 4 context gathered. Próximo: `/gsd:plan-phase 4` para Migração de Funcionalidades Existentes.
 
 ---
-*Last updated: 2026-05-29 after Phase 3 completion*
+*Last updated: 2026-05-29 after Phase 4 context gathering*
