@@ -67,7 +67,7 @@ Plans:
 - Supervisão clínica
 - Financeiro completo (registros, despesas recorrentes, saldos)
 - AI agents e assistente (conforme necessidade)
-**Status:** In Progress
+**Status:** Complete
 **Dependências:** Fase 1
 **Plans:** 9 plans
 
@@ -80,7 +80,7 @@ Plans:
 - [x] 04-06-PLAN.md — Admin Refactoring: admin.py sub-routers + migrate all admin/ sub-routers (CLI-01, CLI-02, CLI-03)
 - [x] 04-07-PLAN.md — Services Migration: prompt_registry + approval_manager + usage_tracker + feature_access + orb_branding + agent_manager + model_router
 - [x] 04-08-PLAN.md — AI Agents + Frontend: 7 tool files + ai.py + chat.py + whatsapp.py + feedback.py (AI-03, AI-04)
-- [ ] 04-09-PLAN.md — Cleanup: FirebaseService removal + secondary API files + Firebase Admin SDK removal
+- [x] 04-09-PLAN.md — Cleanup: FirebaseService removal + secondary API files + Firebase Admin SDK removal
 
 ## Fase 5: Multi-tenant SaaS
 **Objetivo:** Permitir múltiplas psicólogas/consultórios com isolamento de dados e faturamento.
