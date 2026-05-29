@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from datetime import datetime, timezone
 
 from app.services.auth import get_current_user, is_owner
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from app.services.prompt_registry import (
     get_prompt_text,
     get_prompt_definition,
@@ -29,13 +29,15 @@ from ._shared import (
 
 router = APIRouter(prefix="/admin/ai-prompts", tags=["admin-prompts"])
 
+PROMPT_DEFINITIONS_TABLE = "prompt_definitions"
+PROMPT_MODEL_OVERRIDES_TABLE = "prompt_model_overrides"
+
 
 # ============================================================================
 # Pydantic Models
 # ============================================================================
 
 class AIPromptUsageEntryPayload(BaseModel):
-    """Track where prompt is used."""
     surface: Optional[str] = None
     screen: Optional[str] = None
     route: Optional[str] = None
@@ -46,7 +48,6 @@ class AIPromptUsageEntryPayload(BaseModel):
 
 
 class AIPromptDefinitionCreatePayload(BaseModel):
-    """Create new prompt definition with metadata."""
     id: str = Field(..., min_length=3, max_length=120)
     name: str = Field(..., min_length=1, max_length=180)
     group: str = Field(..., min_length=1, max_length=120)
@@ -61,7 +62,6 @@ class AIPromptDefinitionCreatePayload(BaseModel):
 
 
 class AIPromptDefinitionUpdatePayload(BaseModel):
-    """Update existing prompt definition."""
     name: Optional[str] = Field(default=None, min_length=1, max_length=180)
     group: Optional[str] = Field(default=None, min_length=1, max_length=120)
     kind: Optional[str] = Field(default=None, min_length=1, max_length=24)
@@ -75,20 +75,17 @@ class AIPromptDefinitionUpdatePayload(BaseModel):
 
 
 class AIPromptUpdatePayload(BaseModel):
-    """Update prompt template."""
     template: str = Field(..., min_length=1)
     notes: Optional[str] = None
 
 
 class AIPromptComparePayload(BaseModel):
-    """Compare prompt outputs across models."""
     template: str
     input_text: str
     model_ids: List[str] = Field(default_factory=lambda: ["gpt-4o-mini", "gpt-4o"])
 
 
 class AIPromptModelOverridePayload(BaseModel):
-    """Override model for specific prompt."""
     model_id: str
 
 
@@ -96,15 +93,14 @@ class AIPromptModelOverridePayload(BaseModel):
 # API Endpoints
 # ============================================================================
 
+
 @router.get("")
 async def list_prompts(
     group: Optional[str] = None,
     user=Depends(get_current_user),
     owner: bool = Depends(is_owner),
 ):
-    """List all AI prompt definitions."""
     _ensure_owner(owner)
-    
     definitions = list_prompt_definitions(group=group)
     return {"definitions": _to_iso_deep(definitions)}
 
@@ -115,9 +111,7 @@ async def create_prompt(
     user=Depends(get_current_user),
     owner: bool = Depends(is_owner),
 ):
-    """Create a new AI prompt definition."""
     _ensure_owner(owner)
-    
     definition = create_prompt_definition(
         prompt_id=payload.id,
         name=payload.name,
@@ -131,7 +125,6 @@ async def create_prompt(
         playground_default_input=payload.playground_default_input,
         usage_map=payload.usage_map,
     )
-    
     return {"definition": definition}
 
 
@@ -142,19 +135,16 @@ async def update_prompt_definition(
     user=Depends(get_current_user),
     owner: bool = Depends(is_owner),
 ):
-    """Update prompt definition."""
     _ensure_owner(owner)
-    
-    db = firebase_service.db
-    doc_ref = db.collection("ai_prompt_definitions").document(prompt_id)
-    
-    doc = doc_ref.get()
-    if not doc.exists:
+    supabase = get_supabase_client()
+    existing = supabase.table(PROMPT_DEFINITIONS_TABLE).select("*").eq("prompt_id", prompt_id).execute()
+    if not existing.data:
         raise HTTPException(status_code=404, detail="Prompt definition not found")
-    
+
     update_data = {k: v for k, v in payload.dict(exclude_unset=True).items() if v is not None}
-    doc_ref.update(update_data)
-    
+    if update_data:
+        supabase.table(PROMPT_DEFINITIONS_TABLE).update(update_data).eq("prompt_id", prompt_id).execute()
+
     return {"message": "Definition updated", "prompt_id": prompt_id}
 
 
@@ -163,15 +153,12 @@ async def list_supported_models(
     user=Depends(get_current_user),
     owner: bool = Depends(is_owner),
 ):
-    """List supported AI models for prompts."""
     _ensure_owner(owner)
-    
     models = [
         {"id": "gpt-4o-mini", "name": "GPT-4o Mini", "provider": "openai", "available": True},
         {"id": "gpt-4o", "name": "GPT-4o", "provider": "openai", "available": True},
         {"id": "deepseek-chat", "name": "DeepSeek Chat", "provider": "deepseek", "available": True},
     ]
-    
     return {"models": models}
 
 
@@ -181,13 +168,10 @@ async def get_prompt(
     user=Depends(get_current_user),
     owner: bool = Depends(is_owner),
 ):
-    """Get prompt by ID."""
     _ensure_owner(owner)
-    
     definition = get_prompt_definition(prompt_id)
     if not definition:
         raise HTTPException(status_code=404, detail="Prompt not found")
-    
     return {"definition": definition}
 
 
@@ -198,14 +182,11 @@ async def get_prompt_preview(
     user=Depends(get_current_user),
     owner: bool = Depends(is_owner),
 ):
-    """Get prompt preview with rendered template."""
     _ensure_owner(owner)
-    
     try:
         text = get_prompt_text(prompt_id)
         if input_text:
             text = render_prompt_template(prompt_id, context={"input": input_text})
-        
         return {"prompt_id": prompt_id, "template": text}
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Error rendering prompt: {str(e)}")
@@ -218,22 +199,17 @@ async def compare_prompt_outputs(
     user=Depends(get_current_user),
     owner: bool = Depends(is_owner),
 ):
-    """Compare prompt outputs across models."""
     _ensure_owner(owner)
-    
     results = []
-    
     for model_id in payload.model_ids:
         try:
             model = create_ai_model(model_id=model_id, provider=None, raise_on_missing_key=False)
             if not model:
                 continue
-            
             response = run_sync_with_deadline(
                 lambda m=model: m.generate_message([{"role": "user", "content": payload.template}]),
                 deadline_seconds=30
             )
-            
             results.append({
                 "model_id": model_id,
                 "output": response.content if response else None,
@@ -245,7 +221,6 @@ async def compare_prompt_outputs(
                 "error": str(e),
                 "success": False,
             })
-    
     return {"comparisons": results}
 
 
@@ -256,11 +231,8 @@ async def update_prompt_template(
     user=Depends(get_current_user),
     owner: bool = Depends(is_owner),
 ):
-    """Update prompt template (create override)."""
     _ensure_owner(owner)
-    
     save_prompt_override(prompt_id, payload.template, payload.notes)
-    
     return {"message": "Override saved", "prompt_id": prompt_id}
 
 
@@ -271,17 +243,12 @@ async def set_model_override(
     user=Depends(get_current_user),
     owner: bool = Depends(is_owner),
 ):
-    """Set model override for prompt."""
     _ensure_owner(owner)
-    
-    db = firebase_service.db
-    doc_ref = db.collection("ai_prompt_model_overrides").document(prompt_id)
-    doc_ref.set({
+    supabase = get_supabase_client()
+    supabase.table(PROMPT_MODEL_OVERRIDES_TABLE).upsert({
         "prompt_id": prompt_id,
         "model_id": payload.model_id,
-        "updated_at": datetime.now(timezone.utc),
-    })
-    
+    }, on_conflict="prompt_id").execute()
     return {"message": "Model override set", "prompt_id": prompt_id}
 
 
@@ -291,9 +258,6 @@ async def clear_prompt_override(
     user=Depends(get_current_user),
     owner: bool = Depends(is_owner),
 ):
-    """Clear prompt override."""
     _ensure_owner(owner)
-    
     clear_prompt_override(prompt_id)
-    
     return {"message": "Override cleared", "prompt_id": prompt_id}

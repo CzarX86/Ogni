@@ -1,13 +1,13 @@
 """Admin AI Tool Calls Module
 
 Endpoints for auditing AI tool call history.
-Extracted from the monolithic admin.py.
+Extracted from the monolithic admin.py. Migrated to Supabase.
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import List, Optional, Dict, Any
 
 from app.services.auth import get_current_user, is_owner
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from ._shared import (
     _ensure_owner,
     _to_iso,
@@ -18,14 +18,16 @@ from ._shared import (
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
+AI_TOOL_CALLS_TABLE = "ai_tool_calls"
+
 
 # ============================================================================
-# Local Helpers (admin.py version — uses timestamp_field)
+# Local Helpers
 # ============================================================================
 
 
 def _build_next_cursor(*, item: Dict[str, Any], timestamp_field: str) -> Optional[str]:
-    """Build next page cursor from last item (admin.py version)."""
+    """Build next page cursor from last item."""
     raw_ts = item.get(timestamp_field)
     normalized_ts = _to_iso(raw_ts)
     cursor_id = str(item.get("id") or "").strip()
@@ -54,55 +56,45 @@ async def list_ai_tool_calls(
 ):
     _ensure_owner(owner)
 
-    from firebase_admin import firestore as firebase_firestore
-
-    query = firebase_service.db.collection("ai_tool_calls")
-    normalized_agent = (agent_name or "").strip().lower()
+    supabase = get_supabase_client()
+    query = supabase.table(AI_TOOL_CALLS_TABLE).select("*")
     normalized_tool = (tool_name or "").strip().lower()
 
     if tenant_id:
-        query = query.where("tenant_id", "==", tenant_id)
-    if normalized_agent:
-        query = query.where("agent_name", "==", normalized_agent)
+        query = query.eq("psychologist_id", tenant_id)
     if normalized_tool:
-        query = query.where("tool_name", "==", normalized_tool)
-    if success is not None:
-        query = query.where("success", "==", bool(success))
+        query = query.eq("tool_name", normalized_tool)
 
-    query = query.order_by("timestamp", direction=firebase_firestore.Query.DESCENDING)
-    query = query.order_by("id", direction=firebase_firestore.Query.DESCENDING)
+    query = query.order("created_at", desc=True)
 
     decoded_cursor = _decode_cursor(cursor)
     if decoded_cursor:
         cursor_ts = _coerce_datetime(decoded_cursor.get("ts"))
-        cursor_id = str(decoded_cursor.get("id") or "").strip()
-        if cursor_ts and cursor_id:
-            query = query.start_after({"timestamp": cursor_ts, "id": cursor_id})
+        if cursor_ts:
+            query = query.lt("created_at", cursor_ts)
 
-    docs = list(query.limit(page_size + 1).stream())
-    has_more = len(docs) > page_size
-    docs = docs[:page_size]
+    result = query.limit(page_size + 1).execute()
+    rows = result.data or []
+    has_more = len(rows) > page_size
+    rows = rows[:page_size]
 
     items: List[Dict[str, Any]] = []
-
-    for doc in docs:
-        data = doc.to_dict() or {}
-
+    for row in rows:
         items.append(
             {
-                "id": data.get("id") or doc.id,
-                "tenant_id": data.get("tenant_id"),
-                "user_id": data.get("user_id"),
-                "agent_name": data.get("agent_name"),
-                "tool_name": data.get("tool_name"),
-                "tool_args_preview": data.get("tool_args_preview"),
-                "result_preview": data.get("result_preview"),
-                "duration_ms": data.get("duration_ms"),
-                "success": data.get("success"),
-                "error_message": data.get("error_message"),
-                "trace_id": data.get("trace_id"),
-                "metadata": _to_iso_deep(data.get("metadata")),
-                "timestamp": data.get("timestamp"),
+                "id": row.get("id"),
+                "tenant_id": row.get("psychologist_id"),
+                "user_id": row.get("psychologist_id"),
+                "agent_name": None,
+                "tool_name": row.get("tool_name"),
+                "tool_args_preview": None,
+                "result_preview": None,
+                "duration_ms": row.get("duration_ms"),
+                "success": row.get("success"),
+                "error_message": None,
+                "trace_id": None,
+                "metadata": {},
+                "timestamp": row.get("created_at"),
             }
         )
 

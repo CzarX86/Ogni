@@ -1,7 +1,8 @@
 """Admin Psychologists Support Module
 
 Endpoints for managing psychologists (listing, support actions, deletion).
-Extracted from the monolithic admin.py.
+Extracted from the monolithic admin.py. Migrated to supabase-py for
+psychologists CRUD. auth_phone_identities remains in Firestore.
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import List, Optional, Dict, Any
@@ -9,6 +10,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from app.services.auth import get_current_user, is_owner
+from app.services.supabase import get_supabase_client
 from app.services.firebase import firebase_service
 from ._shared import (
     _ensure_owner,
@@ -20,7 +22,7 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 
 
 # ============================================================================
-# Constants (extracted from admin.py)
+# Constants
 # ============================================================================
 
 DEFAULT_UI_SETTINGS = {
@@ -45,40 +47,37 @@ class SubscriptionStatusUpdate(BaseModel):
 
 
 # ============================================================================
-# Local Helpers (extracted from admin.py)
+# Local Helpers
 # ============================================================================
 
 
 def _get_psychologist_data(psychologist_id: str) -> Dict[str, Any]:
-    """Fetch psychologist data from Firestore."""
-    doc_ref = firebase_service.db.collection("psychologists").document(psychologist_id)
-    doc = doc_ref.get()
-    if not doc.exists:
+    supabase = get_supabase_client()
+    result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
+    if not result.data:
         raise HTTPException(status_code=404, detail="Psicologo nao encontrado.")
-    return doc.to_dict() or {}
+    return result.data[0]
 
 
-def _build_psychologist_summary(doc: Any) -> Dict[str, Any]:
-    """Build psychologist summary from Firestore document."""
-    data = doc.to_dict() or {}
-    settings = data.get("settings") or {}
-    subscription = data.get("subscription") or {}
+def _build_psychologist_summary(row: Dict[str, Any]) -> Dict[str, Any]:
+    settings = row.get("settings") or {}
+    subscription = row.get("subscription") or {}
     subscription_status = (subscription.get("status") or "inactive").lower()
-    setup_completed = bool(data.get("setup_completed"))
+    setup_completed = bool(row.get("setup_completed"))
 
     requires_support = (not setup_completed) or subscription_status in {"inactive", "past_due", "canceled"}
 
     return {
-        "id": data.get("id") or doc.id,
-        "name": data.get("name") or "Sem nome",
-        "email": data.get("email") or "",
-        "crp": data.get("crp") or "",
+        "id": row.get("id"),
+        "name": row.get("name") or "Sem nome",
+        "email": row.get("email") or "",
+        "crp": row.get("crp") or "",
         "setup_completed": setup_completed,
         "ai_model": settings.get("ai_model") or "gpt-4o-mini",
         "subscription_status": subscription_status,
         "subscription_plan": subscription.get("plan_name") or "Plano Professional",
-        "updated_at": _to_iso(data.get("updated_at")),
-        "created_at": _to_iso(data.get("created_at")),
+        "updated_at": _to_iso(row.get("updated_at")),
+        "created_at": _to_iso(row.get("created_at")),
         "requires_support": requires_support,
     }
 
@@ -96,13 +95,14 @@ async def list_psychologists(
 ):
     _ensure_owner(owner)
 
-    query = firebase_service.db.collection("psychologists")
-    docs = query.stream()
+    supabase = get_supabase_client()
+    result = supabase.table("psychologists").select("*").execute()
+    rows = result.data or []
     search_term = (search or "").strip().lower()
 
     results: List[Dict[str, Any]] = []
-    for doc in docs:
-        summary = _build_psychologist_summary(doc)
+    for row in rows:
+        summary = _build_psychologist_summary(row)
         if search_term:
             haystack = f'{summary["id"]} {summary["name"]} {summary["email"]}'.lower()
             if search_term not in haystack:
@@ -122,12 +122,8 @@ async def complete_onboarding(
     _ensure_owner(owner)
     _get_psychologist_data(psychologist_id)
 
-    firebase_service.update(
-        "psychologists",
-        psychologist_id,
-        {"setup_completed": True},
-        user_id=user.get("uid", "owner"),
-    )
+    supabase = get_supabase_client()
+    supabase.table("psychologists").update({"setup_completed": True}).eq("id", psychologist_id).execute()
     return {"message": "Onboarding marcado como concluido."}
 
 
@@ -143,12 +139,8 @@ async def reset_ui_settings(
     settings = data.get("settings") or {}
     updated_settings = {**settings, "ui": DEFAULT_UI_SETTINGS}
 
-    firebase_service.update(
-        "psychologists",
-        psychologist_id,
-        {"settings": updated_settings},
-        user_id=user.get("uid", "owner"),
-    )
+    supabase = get_supabase_client()
+    supabase.table("psychologists").update({"settings": updated_settings}).eq("id", psychologist_id).execute()
     return {"message": "Preferencias de interface resetadas."}
 
 
@@ -171,12 +163,8 @@ async def set_subscription_status(
     if status == "active" and not updated_subscription.get("started_at"):
         updated_subscription["started_at"] = datetime.utcnow().isoformat()
 
-    firebase_service.update(
-        "psychologists",
-        psychologist_id,
-        {"subscription": updated_subscription},
-        user_id=user.get("uid", "owner"),
-    )
+    supabase = get_supabase_client()
+    supabase.table("psychologists").update({"subscription": updated_subscription}).eq("id", psychologist_id).execute()
     return {"message": f"Assinatura atualizada para '{status}'."}
 
 
@@ -194,15 +182,11 @@ async def grant_full_access(
     if not updated_subscription.get("started_at"):
         updated_subscription["started_at"] = datetime.utcnow().isoformat()
 
-    firebase_service.update(
-        "psychologists",
-        psychologist_id,
-        {
-            "setup_completed": True,
-            "subscription": updated_subscription,
-        },
-        user_id=user.get("uid", "owner"),
-    )
+    supabase = get_supabase_client()
+    supabase.table("psychologists").update({
+        "setup_completed": True,
+        "subscription": updated_subscription,
+    }).eq("id", psychologist_id).execute()
     return {"message": "Acesso liberado (onboarding + assinatura ativa)."}
 
 
@@ -215,23 +199,17 @@ async def delete_psychologist_account(
     _ensure_owner(owner)
     _get_psychologist_data(psychologist_id)
 
-    # Remove the main psychologist profile.
-    firebase_service.delete(
-        "psychologists",
-        psychologist_id,
-        user_id=user.get("uid", "owner"),
-    )
+    # Remove the main psychologist profile from Supabase
+    supabase = get_supabase_client()
+    supabase.table("psychologists").delete().eq("id", psychologist_id).execute()
 
-    # Remove related phone identity bindings to avoid stale UID links.
+    # Remove related phone identity bindings (Firestore only — no Supabase table)
+    db = firebase_service.db
     identity_docs = list(
-        firebase_service.db.collection("auth_phone_identities").where("uid", "==", psychologist_id).stream()
+        db.collection("auth_phone_identities").where("uid", "==", psychologist_id).stream()
     )
     for doc in identity_docs:
-        firebase_service.delete(
-            "auth_phone_identities",
-            doc.id,
-            user_id=user.get("uid", "owner"),
-        )
+        db.collection("auth_phone_identities").document(doc.id).delete()
 
     # Try to remove Firebase Auth account (if it exists).
     auth_account_removed = False

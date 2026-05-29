@@ -1,7 +1,8 @@
 """Admin Overview Dashboard Module
 
 Endpoints for admin overview, AI insights, and finance dashboard.
-Extracted from the monolithic admin.py.
+Extracted from the monolithic admin.py. Migrated to supabase-py for
+psychologists and ai_usage_logs. chat_feedback remains in Firestore.
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import List, Optional, Dict, Any
@@ -9,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from app.services.auth import get_current_user, is_owner
+from app.services.supabase import get_supabase_client
 from app.services.firebase import firebase_service
 from ._shared import (
     _ensure_owner,
@@ -28,17 +30,23 @@ TZ_BRT = ZoneInfo("America/Sao_Paulo")
 
 
 # ============================================================================
-# Local Helpers (extracted from admin.py — dict-based versions)
+# Local Helpers
 # ============================================================================
 
 
 def _monthly_subscription_amount(subscription: Dict[str, Any]) -> float:
-    """Normalize subscription amount to monthly from a subscription dict."""
     amount = _coerce_float(subscription.get("amount"), 0.0)
     cycle = str(subscription.get("billing_cycle") or "monthly").strip().lower()
     if cycle == "yearly":
         return amount / 12.0
     return amount
+
+
+def _get_subscription_status(subscription: Dict[str, Any]) -> str:
+    """Get normalized subscription status from a subscription dict or psychologist row."""
+    if isinstance(subscription, dict):
+        return str(subscription.get("status") or "inactive").strip().lower()
+    return "inactive"
 
 
 # ============================================================================
@@ -50,20 +58,20 @@ def _monthly_subscription_amount(subscription: Dict[str, Any]) -> float:
 async def get_admin_overview(owner: bool = Depends(is_owner)):
     _ensure_owner(owner)
 
-    psychologists_docs = list(firebase_service.db.collection("psychologists").stream())
-    feedback_docs = list(firebase_service.db.collection("chat_feedback").stream())
+    supabase = get_supabase_client()
+    psych_result = supabase.table("psychologists").select("*").execute()
+    psychologists_rows = psych_result.data or []
 
-    total_psychologists = len(psychologists_docs)
+    total_psychologists = len(psychologists_rows)
     setup_pending = 0
     active_subscriptions = 0
     trialing_subscriptions = 0
     support_pending = 0
 
-    for doc in psychologists_docs:
-        item = doc.to_dict() or {}
-        setup_completed = bool(item.get("setup_completed"))
-        subscription = item.get("subscription") or {}
-        subscription_status = (subscription.get("status") or "inactive").lower()
+    for row in psychologists_rows:
+        setup_completed = bool(row.get("setup_completed"))
+        subscription = row.get("subscription") or {}
+        subscription_status = _get_subscription_status(subscription)
 
         if not setup_completed:
             setup_pending += 1
@@ -74,6 +82,8 @@ async def get_admin_overview(owner: bool = Depends(is_owner)):
         if (not setup_completed) or subscription_status in {"inactive", "past_due", "canceled"}:
             support_pending += 1
 
+    # chat_feedback stays in Firestore
+    feedback_docs = list(firebase_service.db.collection("chat_feedback").stream())
     feedback_pending = 0
     for doc in feedback_docs:
         item = doc.to_dict() or {}
@@ -100,12 +110,15 @@ async def get_admin_ai_insights(
 ):
     _ensure_owner(owner)
 
+    supabase = get_supabase_client()
     now = datetime.utcnow()
     window_start = now - timedelta(days=days)
     trend_days = min(days, 14)
     trend_start = now - timedelta(days=trend_days - 1)
 
-    docs = list(firebase_service.db.collection("ai_usage_logs").stream())
+    # Read all ai_usage_logs from Supabase
+    usage_result = supabase.table("ai_usage_logs").select("*").execute()
+    docs = usage_result.data or []
 
     model_map: Dict[str, Dict[str, Any]] = {}
     feature_map: Dict[str, Dict[str, Any]] = {}
@@ -132,29 +145,18 @@ async def get_admin_ai_insights(
         "automations_calls": 0,
     }
 
-    for doc in docs:
-        data = doc.to_dict() or {}
-        timestamp = _coerce_datetime(data.get("timestamp")) or _coerce_datetime(data.get("created_at"))
+    for data in docs:
+        timestamp = _coerce_datetime(data.get("created_at"))
         if not timestamp or timestamp < window_start:
             continue
 
-        total_tokens = int(data.get("total_tokens") or 0)
-        if total_tokens <= 0:
-            input_tokens = int(data.get("input_tokens") or 0)
-            output_tokens = int(data.get("output_tokens") or 0)
-            total_tokens = max(0, input_tokens + output_tokens)
-
-        cost_usd = _coerce_float(data.get("estimated_cost_usd"), 0.0)
-        cost_brl = _coerce_float(data.get("estimated_cost_brl"), 0.0)
-        model_id = str(data.get("model") or "unknown").strip().lower() or "unknown"
-        call_type = str(data.get("call_type") or "chat").strip().lower() or "chat"
-        feature_id = str(
-            data.get("function_name")
-            or data.get("context_type")
-            or data.get("agent_name")
-            or "feature_desconhecida"
-        ).strip()
-        tenant_id = str(data.get("tenant_id") or "").strip()
+        total_tokens = int(data.get("input_tokens") or 0) + int(data.get("output_tokens") or 0)
+        cost_usd = 0.0
+        cost_brl = 0.0
+        model_id = str(data.get("model_id") or "unknown").strip().lower() or "unknown"
+        call_type = "chat"
+        feature_id = "feature_desconhecida"
+        tenant_id = str(data.get("psychologist_id") or "").strip()
 
         totals["calls"] += 1
         totals["tokens"] += total_tokens
@@ -165,12 +167,7 @@ async def get_admin_ai_insights(
 
         model_row = model_map.get(model_id)
         if not model_row:
-            model_row = {
-                "model": model_id,
-                "calls": 0,
-                "tokens": 0,
-                "cost_usd": 0.0,
-            }
+            model_row = {"model": model_id, "calls": 0, "tokens": 0, "cost_usd": 0.0}
             model_map[model_id] = model_row
         model_row["calls"] += 1
         model_row["tokens"] += total_tokens
@@ -178,36 +175,16 @@ async def get_admin_ai_insights(
 
         feature_row = feature_map.get(feature_id)
         if not feature_row:
-            feature_row = {
-                "feature": feature_id,
-                "calls": 0,
-                "tokens": 0,
-            }
+            feature_row = {"feature": feature_id, "calls": 0, "tokens": 0}
             feature_map[feature_id] = feature_row
         feature_row["calls"] += 1
         feature_row["tokens"] += total_tokens
 
         call_type_row = call_type_map.get(call_type)
         if not call_type_row:
-            call_type_row = {
-                "type": call_type,
-                "calls": 0,
-            }
+            call_type_row = {"type": call_type, "calls": 0}
             call_type_map[call_type] = call_type_row
         call_type_row["calls"] += 1
-
-        if call_type in {"user_automation", "background"}:
-            totals["automations_calls"] += 1
-            automation_row = automation_map.get(feature_id)
-            if not automation_row:
-                automation_row = {
-                    "name": feature_id,
-                    "calls": 0,
-                    "tokens": 0,
-                }
-                automation_map[feature_id] = automation_row
-            automation_row["calls"] += 1
-            automation_row["tokens"] += total_tokens
 
         day_key = timestamp.date().isoformat()
         if day_key in daily_trend_map:
@@ -258,14 +235,11 @@ async def get_admin_ai_insights(
     recent_24h_tokens = 0
     previous_days_tokens = 0
     cutoff_24h = now - timedelta(hours=24)
-    for doc in docs:
-        data = doc.to_dict() or {}
-        timestamp = _coerce_datetime(data.get("timestamp")) or _coerce_datetime(data.get("created_at"))
+    for data in docs:
+        timestamp = _coerce_datetime(data.get("created_at"))
         if not timestamp or timestamp < window_start:
             continue
-        total_tokens = int(data.get("total_tokens") or 0)
-        if total_tokens <= 0:
-            total_tokens = int(data.get("input_tokens") or 0) + int(data.get("output_tokens") or 0)
+        total_tokens = int(data.get("input_tokens") or 0) + int(data.get("output_tokens") or 0)
         if timestamp >= cutoff_24h:
             recent_24h_tokens += max(0, total_tokens)
         else:
@@ -310,6 +284,7 @@ async def get_admin_finance_dashboard(
 ):
     _ensure_owner(owner)
 
+    supabase = get_supabase_client()
     now = datetime.utcnow()
     month_start = datetime(now.year, now.month, 1)
     month_keys: List[str] = []
@@ -334,15 +309,16 @@ async def get_admin_finance_dashboard(
     attention_accounts: List[Dict[str, Any]] = []
     total_mrr = 0.0
 
-    psychologists_docs = list(firebase_service.db.collection("psychologists").stream())
-    for doc in psychologists_docs:
-        raw = doc.to_dict() or {}
-        psychologist_id = raw.get("id") or doc.id
-        name = raw.get("name") or "Psicologo"
-        email = raw.get("email") or ""
-        subscription = raw.get("subscription") or {}
+    psych_result = supabase.table("psychologists").select("*").execute()
+    psychologists_rows = psych_result.data or []
 
-        status = str(subscription.get("status") or "inactive").strip().lower()
+    for row in psychologists_rows:
+        psychologist_id = row.get("id")
+        name = row.get("name") or "Psicologo"
+        email = row.get("email") or ""
+        subscription = row.get("subscription") or {}
+
+        status = _get_subscription_status(subscription)
         if status not in status_counts:
             status = "inactive"
         status_counts[status] += 1
@@ -358,12 +334,7 @@ async def get_admin_finance_dashboard(
             total_mrr += monthly_amount
             plan_row = plan_breakdown_map.get(plan_name)
             if not plan_row:
-                plan_row = {
-                    "plan_name": plan_name,
-                    "active": 0,
-                    "trialing": 0,
-                    "mrr": 0.0,
-                }
+                plan_row = {"plan_name": plan_name, "active": 0, "trialing": 0, "mrr": 0.0}
                 plan_breakdown_map[plan_name] = plan_row
             if status == "active":
                 plan_row["active"] += 1
@@ -380,62 +351,54 @@ async def get_admin_finance_dashboard(
         if next_billing_date and status in {"active", "trialing"}:
             days_left = (next_billing_date.date() - now.date()).days
             if 0 <= days_left <= 30:
-                upcoming_renewals.append(
-                    {
-                        "psychologist_id": psychologist_id,
-                        "name": name,
-                        "email": email,
-                        "plan_name": plan_name,
-                        "status": status,
-                        "date": _to_iso(next_billing_date),
-                        "days_left": days_left,
-                        "mrr": round(monthly_amount, 2),
-                    }
-                )
-
-        if trial_ends_at and status == "trialing":
-            days_left = (trial_ends_at.date() - now.date()).days
-            if 0 <= days_left <= 30:
-                trial_expirations.append(
-                    {
-                        "psychologist_id": psychologist_id,
-                        "name": name,
-                        "email": email,
-                        "plan_name": plan_name,
-                        "trial_ends_at": _to_iso(trial_ends_at),
-                        "days_left": days_left,
-                        "mrr": round(monthly_amount, 2),
-                    }
-                )
-
-        if status in {"past_due", "inactive", "canceled"} or cancel_at_period_end:
-            reason = "cancel_at_period_end" if cancel_at_period_end and status not in {"past_due", "inactive", "canceled"} else status
-            attention_accounts.append(
-                {
+                upcoming_renewals.append({
                     "psychologist_id": psychologist_id,
                     "name": name,
                     "email": email,
                     "plan_name": plan_name,
                     "status": status,
-                    "reason": reason,
-                    "next_billing_date": _to_iso(next_billing_date),
-                    "trial_ends_at": _to_iso(trial_ends_at),
+                    "date": _to_iso(next_billing_date),
+                    "days_left": days_left,
                     "mrr": round(monthly_amount, 2),
-                }
-            )
+                })
+
+        if trial_ends_at and status == "trialing":
+            days_left = (trial_ends_at.date() - now.date()).days
+            if 0 <= days_left <= 30:
+                trial_expirations.append({
+                    "psychologist_id": psychologist_id,
+                    "name": name,
+                    "email": email,
+                    "plan_name": plan_name,
+                    "trial_ends_at": _to_iso(trial_ends_at),
+                    "days_left": days_left,
+                    "mrr": round(monthly_amount, 2),
+                })
+
+        if status in {"past_due", "inactive", "canceled"} or cancel_at_period_end:
+            reason = "cancel_at_period_end" if cancel_at_period_end and status not in {"past_due", "inactive", "canceled"} else status
+            attention_accounts.append({
+                "psychologist_id": psychologist_id,
+                "name": name,
+                "email": email,
+                "plan_name": plan_name,
+                "status": status,
+                "reason": reason,
+                "next_billing_date": _to_iso(next_billing_date),
+                "trial_ends_at": _to_iso(trial_ends_at),
+                "mrr": round(monthly_amount, 2),
+            })
 
     cumulative_mrr = 0.0
     monthly_trend: List[Dict[str, Any]] = []
     for key in month_keys:
         row = trend_by_month[key]
         cumulative_mrr += row["new_mrr"]
-        monthly_trend.append(
-            {
-                **row,
-                "new_mrr": round(row["new_mrr"], 2),
-                "cumulative_mrr": round(cumulative_mrr, 2),
-            }
-        )
+        monthly_trend.append({
+            **row,
+            "new_mrr": round(row["new_mrr"], 2),
+            "cumulative_mrr": round(cumulative_mrr, 2),
+        })
 
     active_plus_trialing = status_counts["active"] + status_counts["trialing"]
     plan_breakdown = sorted(
@@ -462,7 +425,7 @@ async def get_admin_finance_dashboard(
 
     return {
         "kpis": {
-            "psychologists_total": len(psychologists_docs),
+            "psychologists_total": len(psychologists_rows),
             "subscriptions_active": status_counts["active"],
             "subscriptions_trialing": status_counts["trialing"],
             "subscriptions_past_due": status_counts["past_due"],

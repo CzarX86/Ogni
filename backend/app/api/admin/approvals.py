@@ -1,7 +1,7 @@
 """Admin Approvals Module
 
 Endpoints for managing AI approval tasks (human-in-the-loop decisions).
-Extracted from the monolithic admin.py.
+Extracted from the monolithic admin.py. Migrated to Supabase.
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import List, Optional, Dict, Any
@@ -9,7 +9,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from app.services.auth import get_current_user, is_owner
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from app.services.approval_manager import approval_manager
 from ._shared import (
     _ensure_owner,
@@ -38,7 +38,7 @@ class HLApprovalDecisionPayload(BaseModel):
 
 
 def _build_next_cursor(*, item: Dict[str, Any], timestamp_field: str) -> Optional[str]:
-    """Build next page cursor from last item (admin.py version)."""
+    """Build next page cursor from last item."""
     raw_ts = item.get(timestamp_field)
     normalized_ts = _to_iso(raw_ts)
     cursor_id = str(item.get("id") or "").strip()
@@ -66,54 +66,50 @@ async def list_approval_tasks(
 ):
     _ensure_owner(owner)
 
-    from firebase_admin import firestore as firebase_firestore
-
-    query = firebase_service.db.collection(approval_manager.COLLECTION)
+    supabase = get_supabase_client()
+    query = supabase.table(approval_manager.COLLECTION).select("*")
     normalized_status = (status or "").strip().lower()
 
     if tenant_id:
-        query = query.where("tenant_id", "==", tenant_id)
+        query = query.eq("tenant_id", tenant_id)
     if requester_id:
-        query = query.where("requester_id", "==", requester_id)
+        query = query.eq("requester_id", requester_id)
     if normalized_status:
-        query = query.where("status", "==", normalized_status)
+        query = query.eq("status", normalized_status)
 
-    query = query.order_by("created_at", direction=firebase_firestore.Query.DESCENDING)
-    query = query.order_by("id", direction=firebase_firestore.Query.DESCENDING)
+    query = query.order("created_at", desc=True)
 
     decoded_cursor = _decode_cursor(cursor)
     if decoded_cursor:
         cursor_ts = _coerce_datetime(decoded_cursor.get("ts"))
-        cursor_id = str(decoded_cursor.get("id") or "").strip()
-        if cursor_ts and cursor_id:
-            query = query.start_after({"created_at": cursor_ts, "id": cursor_id})
+        if cursor_ts:
+            query = query.lt("created_at", cursor_ts)
 
-    docs = list(query.limit(page_size + 1).stream())
-    has_more = len(docs) > page_size
-    docs = docs[:page_size]
+    result = query.limit(page_size + 1).execute()
+    rows = result.data or []
+    has_more = len(rows) > page_size
+    rows = rows[:page_size]
 
     items: List[Dict[str, Any]] = []
-    for doc in docs:
-        data = doc.to_dict() or {}
-
+    for row in rows:
         items.append(
             {
-                "id": data.get("id") or doc.id,
-                "tenant_id": data.get("tenant_id"),
-                "requester_id": data.get("requester_id"),
-                "approval_type": data.get("approval_type"),
-                "status": data.get("status"),
-                "source_agent": data.get("source_agent"),
-                "context_type": data.get("context_type"),
-                "context_id": data.get("context_id"),
-                "payload": _to_iso_deep(data.get("payload") or {}),
-                "reason": data.get("reason"),
-                "decision_by": data.get("decision_by"),
-                "decision_note": data.get("decision_note"),
-                "decided_at": _to_iso(data.get("decided_at")),
-                "expires_at": _to_iso(data.get("expires_at")),
-                "created_at": data.get("created_at"),
-                "updated_at": _to_iso(data.get("updated_at")),
+                "id": row.get("id"),
+                "tenant_id": row.get("tenant_id"),
+                "requester_id": row.get("requester_id"),
+                "approval_type": row.get("approval_type"),
+                "status": row.get("status"),
+                "source_agent": row.get("source_agent"),
+                "context_type": row.get("context_type"),
+                "context_id": row.get("context_id"),
+                "payload": _to_iso_deep(row.get("payload") or {}),
+                "reason": row.get("reason"),
+                "decision_by": row.get("decision_by"),
+                "decision_note": row.get("decision_note"),
+                "decided_at": _to_iso(row.get("decided_at")),
+                "expires_at": _to_iso(row.get("expires_at")),
+                "created_at": row.get("created_at"),
+                "updated_at": _to_iso(row.get("updated_at")),
             }
         )
 
