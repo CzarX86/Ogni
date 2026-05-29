@@ -20,9 +20,6 @@ ALLOWED_TRANSITIONS = {
 }
 
 
-class StatusUpdate(BaseModel):
-    status: str
-
 
 async def update_appointment_status_internal(
     supabase,
@@ -146,15 +143,3 @@ async def maybe_enqueue_confirmation(supabase, psychologist_id: str, appointment
         "metadata": {},
     }, on_conflict="idempotency_key").execute()
     logger.info(f"Confirmacao WhatsApp enfileirada: appointment={appointment['id']}, paciente={patient_id}")
-
-
-@router.patch("/{appointment_id}/status")
-async def update_status_endpoint(
-    appointment_id: str,
-    body: StatusUpdate,
-    psychologist_id: str = Depends(get_psychologist_id),
-):
-    supabase = get_supabase_client()
-    return await update_appointment_status_internal(
-        supabase, appointment_id, body.status, psychologist_id
-    )
