@@ -205,10 +205,10 @@ const onPatientAvatarSelected = async (event: Event) => {
       <div class="w-16 h-16 bg-red-50 text-red-500 rounded-full flex items-center justify-center mx-auto mb-6">
         <AlertCircle class="w-8 h-8" />
       </div>
-      <h2 class="text-2xl font-bold text-slate-800 mb-2">Ops! Algo deu errado</h2>
-      <p class="text-slate-500 mb-8">{{ error }}</p>
-      <p class="text-xs text-slate-400 mb-6">Se o link expirou, solicite um novo ao(à) profissional.</p>
-      <Button @click="router.push('/')" variant="neu" class="w-full h-12 rounded-full bg-slate-900">Voltar para o Início</Button>
+      <h2 class="text-2xl font-bold text-slate-800 mb-2">Algo deu errado</h2>
+      <p class="text-slate-500 mb-4">{{ error }}</p>
+      <p class="text-xs text-slate-400 mb-8">Tente novamente ou contate o suporte se o problema persistir.</p>
+      <Button @click="router.push('/')" variant="neu" class="w-full h-12 rounded-full bg-slate-900" aria-label="Voltar para o Início">Voltar para o Início</Button>
     </Card>
 
     <Card v-else-if="isSuccess" class="max-w-md w-full rounded-[2.5rem] border-none shadow-2xl glass p-10 text-center animate-in fade-in zoom-in-95">
@@ -282,6 +282,7 @@ const onPatientAvatarSelected = async (event: Event) => {
             class="sm:ml-auto rounded-full bg-emerald-700 hover:bg-emerald-800 text-white"
             :disabled="isEnablingPush || isPushEnabled || !webPushPublicKey"
             @click="enablePushFallback"
+            aria-label="Ativar notificações do aplicativo"
           >
             {{
               isPushEnabled
@@ -306,7 +307,7 @@ const onPatientAvatarSelected = async (event: Event) => {
               </div>
               <div class="sm:ml-auto flex gap-2">
                 <input ref="avatarInput" type="file" accept="image/*" class="hidden" @change="onPatientAvatarSelected" />
-                <Button type="button" variant="outline" class="rounded-full" :disabled="isUploadingAvatar" @click="openAvatarPicker">
+                <Button type="button" variant="outline" class="rounded-full" :disabled="isUploadingAvatar" @click="openAvatarPicker" aria-label="Enviar foto do paciente">
                   {{ isUploadingAvatar ? 'Enviando...' : 'Enviar Foto' }}
                 </Button>
                 <Button
@@ -315,6 +316,7 @@ const onPatientAvatarSelected = async (event: Event) => {
                   variant="outline"
                   class="rounded-full text-rose-600 border-rose-200 hover:bg-rose-50"
                   @click="patientData.avatar_custom_url = ''"
+                  aria-label="Remover foto do paciente"
                 >
                   Remover
                 </Button>
@@ -385,11 +387,11 @@ const onPatientAvatarSelected = async (event: Event) => {
               </label>
             </div>
 
-            <Button type="submit" :disabled="isSubmitting" class="w-full h-16 rounded-full bg-slate-900 text-lg font-bold shadow-xl hover:scale-[1.02] active:scale-[0.98] transition-all mt-6">
+            <Button type="submit" :disabled="isSubmitting" class="w-full h-16 rounded-full bg-slate-900 text-lg font-bold shadow-xl hover:scale-[1.02] active:scale-[0.98] transition-all mt-6" aria-label="Finalizar cadastro do paciente">
               <Spinner v-if="isSubmitting" class="w-5 h-5 mr-3" />
               Finalizar Cadastro
             </Button>
-            <p class="text-center text-[10px] text-slate-400 uppercase tracking-widest mt-4">RorschApp • Plataforma Segura</p>
+            <p class="text-center text-[10px] text-slate-400 uppercase tracking-widest mt-4">Ogni • Plataforma Segura</p>
           </form>
         </CardContent>
       </Card>
