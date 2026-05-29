@@ -1813,10 +1813,10 @@ async def run_accountant_close_month(
         "updated_at": datetime.now(timezone.utc),
     }
     supabase = get_supabase_client()
-    try:
-        supabase.table("finance_month_closures").upsert(closure_data, on_conflict="id").execute()
-    except Exception:
-        supabase.table("finance_month_closures").insert(closure_data).execute()
+    # upsert with on_conflict="id" handles both create and update.
+    # No fallback insert needed — if upsert fails, let the error propagate
+    # so the caller is informed of the failure.
+    supabase.table("finance_month_closures").upsert(closure_data, on_conflict="id").execute()
 
     return {
         "message": "Fechamento mensal executado com sucesso.",
