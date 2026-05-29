@@ -107,7 +107,11 @@ def _get_request_or_404(request_id: str) -> Dict[str, Any]:
     result = supabase.table(SUPERVISION_REQUESTS_COLLECTION).select("*").eq("id", request_id).execute()
     if not result.data:
         raise HTTPException(status_code=404, detail="Solicitação de supervisão não encontrada.")
-    return result.data[0]
+    data = result.data[0]
+    # PG column is psychologist_id; internal code reads requester_id
+    if "requester_id" not in data and "psychologist_id" in data:
+        data["requester_id"] = data["psychologist_id"]
+    return data
 
 
 def _get_session_or_404(session_id: str) -> Dict[str, Any]:
@@ -415,7 +419,7 @@ async def _dispatch_session_whatsapp(
 
 
 def _serialize_supervision_request(data: Dict[str, Any]) -> Dict[str, Any]:
-    return {
+    serialized = {
         **data,
         "created_at": _to_iso(data.get("created_at")),
         "updated_at": _to_iso(data.get("updated_at")),
@@ -426,6 +430,10 @@ def _serialize_supervision_request(data: Dict[str, Any]) -> Dict[str, Any]:
             for item in (data.get("proposed_slots") or [])
         ],
     }
+    # PG column is psychologist_id; frontend/internal code may read requester_id
+    if "requester_id" not in serialized and "psychologist_id" in serialized:
+        serialized["requester_id"] = serialized["psychologist_id"]
+    return serialized
 
 
 @router.get("/profile/me")
@@ -677,6 +685,8 @@ async def create_supervision_request(
     }
 
     normalized_doc = SupervisionRequest(**request_doc).model_dump()
+    # PG column is psychologist_id, not requester_id
+    normalized_doc["psychologist_id"] = normalized_doc.pop("requester_id")
     supabase = get_supabase_client()
     supabase.table(SUPERVISION_REQUESTS_COLLECTION).insert(normalized_doc).execute()
 
@@ -692,6 +702,7 @@ async def create_supervision_request(
         {
             "id": str(uuid.uuid4()),
             "event": "request_created",
+            "event_type": "request_created",
             "request_id": request_id,
             "requester_id": psychologist_id,
             "supervisor_id": supervisor_id,
@@ -1002,6 +1013,8 @@ async def confirm_supervision_slot(
         created_at=now,
         updated_at=now,
     ).model_dump()
+    # PG requires psychologist_id (NOT NULL) for tenant isolation
+    session_doc["psychologist_id"] = session_doc.get("requester_id", "")
 
     supabase = get_supabase_client()
     supabase.table(SUPERVISION_SESSIONS_COLLECTION).upsert(session_doc).execute()
