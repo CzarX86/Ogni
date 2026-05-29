@@ -74,7 +74,7 @@ def _pg_financial_record(item: dict) -> FinancialRecord:
         patient_id=str(item.get("patient_id")) if item.get("patient_id") else None,
         amount=float(item.get("value", 0)),
         description=item.get("description", "") or "",
-        date=_coerce_datetime(item.get("due_date") or item.get("created_at")) or datetime.utcnow(),
+        date=_coerce_datetime(item.get("due_date") or item.get("created_at")) or datetime.now(timezone.utc),
         type=item.get("type", FinancialRecordType.REVENUE),
     )
 
@@ -105,7 +105,7 @@ def _pg_patient_balance(item: dict) -> PatientBalance:
         sessions_allowed=item.get("sessions_allowed", 0),
         sessions_used=item.get("sessions_used", 0),
         balance_amount=float(item.get("balance", 0)),
-        last_updated=_coerce_datetime(item.get("last_calculated_at") or item.get("updated_at")) or datetime.utcnow(),
+        last_updated=_coerce_datetime(item.get("last_calculated_at") or item.get("updated_at")) or datetime.now(timezone.utc),
     )
 
 
@@ -115,8 +115,8 @@ def _pg_appointment(item: dict) -> Appointment:
         psychologist_id=str(item.get("psychologist_id")),
         patient_id=str(item.get("patient_id")),
         patient_name=item.get("title"),
-        start_time=_coerce_datetime(item.get("start_time") or item.get("date")) or datetime.utcnow(),
-        end_time=_coerce_datetime(item.get("end_time") or item.get("date")) or datetime.utcnow(),
+        start_time=_coerce_datetime(item.get("start_time") or item.get("date")) or datetime.now(timezone.utc),
+        end_time=_coerce_datetime(item.get("end_time") or item.get("date")) or datetime.now(timezone.utc),
         status=item.get("status", AppointmentStatus.PENDING_CONFIRMATION),
         type=item.get("appointment_type", "Presencial"),
         amount=float(item.get("amount", 0)),
@@ -477,7 +477,7 @@ def _resolve_feature_access_with_plan(
     plan: Dict[str, Any],
     at: Optional[datetime] = None,
 ) -> Dict[str, Any]:
-    resolved_at = _coerce_datetime(at) or datetime.utcnow()
+    resolved_at = _coerce_datetime(at) or datetime.now(timezone.utc)
     grant_result = resolve_feature_access(
         user_id=user_id,
         tenant_id=tenant_id,
@@ -705,7 +705,7 @@ def _create_mock_expense_record(
         appointment_id=appointment_id,
         amount=safe_amount,
         description=description,
-        date=datetime.utcnow(),
+        date=datetime.now(timezone.utc),
         type=FinancialRecordType.EXPENSE,
         payment_transaction_id=(transaction or {}).get("id"),
         payment_flow_type=(transaction or {}).get("flow_type"),
@@ -961,7 +961,7 @@ async def get_dashboard(psychologist_id: str = Depends(get_psychologist_id)):
     Calculates financial history and forecast for the current month.
     """
     try:
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         year = now.year
         month = now.month
         
@@ -1106,7 +1106,7 @@ async def create_record(record_in: FinancialRecordCreate, psychologist_id: str =
         appointment_id=record_in.appointment_id,
         amount=record_in.amount,
         description=record_in.description,
-        date=record_in.date or datetime.utcnow(),
+        date=record_in.date or datetime.now(timezone.utc),
         type=record_in.type,
         payment_transaction_id=record_in.payment_transaction_id,
         payment_flow_type=record_in.payment_flow_type,
@@ -1186,7 +1186,7 @@ async def resolve_feature_access_finance(
     user: Dict = Security(get_current_user),
 ):
     scope_psychologist_id = resolve_finance_scope_for_user(user, tenant_id)
-    resolved_at = _coerce_datetime(at) or datetime.utcnow()
+    resolved_at = _coerce_datetime(at) or datetime.now(timezone.utc)
     raw_psychologist = _get_psychologist_raw(scope_psychologist_id)
     subscription = raw_psychologist.get("subscription") if isinstance(raw_psychologist.get("subscription"), dict) else {}
     plan = apply_plan_defaults(subscription, as_of=resolved_at)
@@ -1258,7 +1258,7 @@ async def set_mock_subscription_plan(
         }
     )
     next_status = "trialing" if requested_plan_code == "free" else "active"
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     next_subscription = {
         **base,
         "platform_plan_code": requested_plan_code,
@@ -1319,11 +1319,11 @@ async def run_mock_subscription_payment(
             "charge_type": "subscription",
             "test_mode": True,
         },
-        reference_key=f"subscription:{psychologist_id}:{datetime.utcnow().isoformat()}",
+        reference_key=f"subscription:{psychologist_id}:{datetime.now(timezone.utc).isoformat()}",
         force_status="succeeded" if amount <= 0 else None,
     )
 
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     next_cycle_days = 365 if normalized_cycle == "yearly" else 30
     updated_subscription = apply_plan_defaults({
         **effective_subscription,
@@ -1376,7 +1376,7 @@ async def run_mock_token_overage_charge(
         tenant_id=psychologist_id,
         feature_code="token_overage",
         plan=effective_subscription,
-        at=datetime.utcnow(),
+        at=datetime.now(timezone.utc),
     )
     if not feature_check.get("allowed"):
         raise HTTPException(status_code=403, detail="Funcionalidade de excedente de tokens não habilitada.")
@@ -1436,7 +1436,7 @@ async def run_mock_token_overage_charge(
             "charge_type": "token_overage",
             "test_mode": True,
         },
-        reference_key=f"token-overage:{psychologist_id}:{datetime.utcnow().isoformat()}",
+        reference_key=f"token-overage:{psychologist_id}:{datetime.now(timezone.utc).isoformat()}",
     )
 
     _create_mock_expense_record(
@@ -1472,7 +1472,7 @@ async def run_mock_ai_feature_charge(
         tenant_id=psychologist_id,
         feature_code=feature_code,
         plan=effective_subscription,
-        at=datetime.utcnow(),
+        at=datetime.now(timezone.utc),
     )
     if not feature_check.get("allowed"):
         raise HTTPException(status_code=403, detail=f"Funcionalidade {feature_code} não habilitada para este plano.")
@@ -1525,7 +1525,7 @@ async def run_mock_ai_feature_charge(
             "charge_type": "ai_feature",
             "test_mode": True,
         },
-        reference_key=f"ai-feature:{psychologist_id}:{feature_code}:{datetime.utcnow().isoformat()}",
+        reference_key=f"ai-feature:{psychologist_id}:{feature_code}:{datetime.now(timezone.utc).isoformat()}",
     )
 
     _create_mock_expense_record(
@@ -1568,7 +1568,7 @@ async def run_mock_accountant_payment(
         tenant_id=psychologist_id,
         feature_code="accountant_payout",
         plan=effective_subscription,
-        at=datetime.utcnow(),
+        at=datetime.now(timezone.utc),
     )
     if not feature_check.get("allowed"):
         raise HTTPException(status_code=403, detail="Funcionalidade de pagamento a contador não habilitada.")
@@ -1608,7 +1608,7 @@ async def run_mock_accountant_payment(
             "settlement_flow": "platform_split_then_payout",
             "test_mode": True,
         },
-        reference_key=f"accountant-payment:{psychologist_id}:{accountant_id}:{datetime.utcnow().isoformat()}",
+        reference_key=f"accountant-payment:{psychologist_id}:{accountant_id}:{datetime.now(timezone.utc).isoformat()}",
     )
 
     _create_mock_expense_record(
@@ -1693,7 +1693,7 @@ async def get_accountant_dashboard(
     if "accountant" not in roles and "owner" not in roles:
         raise HTTPException(status_code=403, detail="Acesso permitido apenas para contador ou admin.")
 
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     selected_month = month or now.month
     selected_year = year or now.year
     _validate_period(selected_month, selected_year)
@@ -1714,7 +1714,7 @@ async def get_accountant_portfolio(
     if "accountant" not in roles and "owner" not in roles:
         raise HTTPException(status_code=403, detail="Acesso permitido apenas para contador ou admin.")
 
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     selected_month = month or now.month
     selected_year = year or now.year
     _validate_period(selected_month, selected_year)
@@ -1736,7 +1736,7 @@ async def get_accountant_settlement(
     if "accountant" not in roles and "owner" not in roles:
         raise HTTPException(status_code=403, detail="Acesso permitido apenas para contador ou admin.")
 
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     selected_month = month or now.month
     selected_year = year or now.year
     _validate_period(selected_month, selected_year)
@@ -1772,14 +1772,14 @@ async def export_accountant_report(
     if "accountant" not in roles and "owner" not in roles:
         raise HTTPException(status_code=403, detail="Acesso permitido apenas para contador ou admin.")
 
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     selected_month = month or now.month
     selected_year = year or now.year
     _validate_period(selected_month, selected_year)
 
     scope_psychologist_id = resolve_finance_scope_for_user(user, psychologist_id)
     report = _build_accountant_payload(scope_psychologist_id, selected_month, selected_year)
-    report["generated_at"] = datetime.utcnow().isoformat()
+    report["generated_at"] = datetime.now(timezone.utc).isoformat()
     report["report_type"] = "monthly_accountant_report"
     return report
 
@@ -1803,12 +1803,12 @@ async def run_accountant_close_month(
         "psychologist_id": scope_psychologist_id,
         "month": payload.month,
         "year": payload.year,
-        "closed_at": datetime.utcnow(),
+        "closed_at": datetime.now(timezone.utc),
         "closed_by": user.get("uid"),
         "totals": report["totals"],
         "pending_receivables": report["pending_receivables"],
-        "created_at": datetime.utcnow(),
-        "updated_at": datetime.utcnow(),
+        "created_at": datetime.now(timezone.utc),
+        "updated_at": datetime.now(timezone.utc),
     }
     supabase = get_supabase_client()
     try:
@@ -1925,12 +1925,12 @@ async def list_recurring_expenses(psychologist_id: str = Depends(get_psychologis
             supabase.table("recurring_expenses").insert(pg_expense).execute()
         re_result = supabase.table("recurring_expenses").select("*").eq("psychologist_id", psychologist_id).execute()
         existing = [_pg_recurring_expense(item) for item in (re_result.data or [])]
-    as_of = datetime.utcnow()
+    as_of = datetime.now(timezone.utc)
     return [_normalize_recurring_expense_for_response(e, as_of) for e in existing]
 
 @router.post("/recurring-expenses", response_model=str)
 async def create_recurring_expense(expense_in: RecurringExpenseCreate, psychologist_id: str = Depends(get_psychologist_id)):
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     valid_from = _coerce_datetime(expense_in.value_valid_from) or now
     expense = RecurringExpense(
         psychologist_id=psychologist_id,
@@ -1966,7 +1966,7 @@ async def update_recurring_expense(expense_id: str, expense_in: RecurringExpense
     if not existing_result.data:
         raise HTTPException(status_code=404, detail="Expense not found")
     existing = _pg_recurring_expense(existing_result.data[0])
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     valid_from = _coerce_datetime(expense_in.value_valid_from)
 
     if expense_in.description is not None:
