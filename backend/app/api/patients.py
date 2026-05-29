@@ -96,7 +96,6 @@ def _evolution_note_from_clinical(note_data: Dict) -> EvolutionNote:
 
 
 @router.post("", response_model=str)
-@router.post("/", response_model=str)
 async def create_patient(patient_in: PatientCreate, psychologist_id: str = Depends(get_psychologist_id)):
     """
     Creates a new patient. The psychologist_id is automatically taken from the auth token.
@@ -116,7 +115,6 @@ async def create_patient(patient_in: PatientCreate, psychologist_id: str = Depen
 
 
 @router.get("", response_model=List[Patient])
-@router.get("/", response_model=List[Patient])
 async def list_patients(
     psychologist_id: str = Depends(get_psychologist_id),
     search: Optional[str] = Query(None),
