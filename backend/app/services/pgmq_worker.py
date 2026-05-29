@@ -66,13 +66,20 @@ async def process_asaas_event(event_body: dict) -> None:
     rec = record.data[0]
     new_status = _map_asaas_status(event_type)
 
+    psychologist_id = rec.get("psychologist_id")
     update_data = {"status": new_status, "updated_at": datetime.now(timezone.utc).isoformat()}
     if new_status == "paid":
         update_data["paid_date"] = date.today().isoformat()
 
-    supabase.table("financial_records").update(update_data).eq(
+    # Tenant isolation: filter by psychologist_id even though the
+    # financial_record was already found by asaas_id (bypasses RLS
+    # via service_role client)
+    query = supabase.table("financial_records").update(update_data).eq(
         "id", rec["id"]
-    ).execute()
+    )
+    if psychologist_id:
+        query = query.eq("psychologist_id", psychologist_id)
+    query.execute()
 
     if new_status == "paid" and rec.get("patient_id") and rec.get("value"):
         balance_result = (
