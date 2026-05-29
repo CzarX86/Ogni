@@ -17,6 +17,7 @@ import { toast } from '@/components/ui/sonner'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { resolveAvatarUrl, avatarInitials, imageFileToAvatarDataUrl } from '@/lib/avatar'
 import VoiceDictationInput from '@/components/ui/VoiceDictationInput.vue'
+import PatientChat from '@/components/patient/PatientChat.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -73,6 +74,7 @@ const tabs = [
   { id: 'info', label: 'Dados Gerais', icon: '👤' },
   { id: 'evolution', label: 'Evolução', icon: '📝' },
   { id: 'followups', label: 'Acompanhamentos', icon: '🎯' },
+  { id: 'chat', label: 'Chat', icon: '💬' },
   { id: 'finance', label: 'Financeiro', icon: '💰' },
   { id: 'docs', label: 'Contrato', icon: '📄' }
 ]
@@ -914,6 +916,12 @@ watch(
             </div>
           </div>
         </CardContent>
+      </Card>
+
+      <Card v-if="activeTab === 'chat'" class="app-card-soft p-0 overflow-hidden" style="min-height: 400px">
+        <PatientChat
+          :patient-id="patient.id"
+          :patient-name="patient.name" />
       </Card>
 
       <Card v-if="activeTab === 'finance'" class="app-card-soft">

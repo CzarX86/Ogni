@@ -29,6 +29,8 @@ import {
 } from 'lucide-vue-next'
 import AvailabilityManager from '@/components/agenda/AvailabilityManager.vue'
 import WhatsappSettings from '@/components/integrations/WhatsappSettings.vue'
+import MessageTemplateEditor from '@/components/settings/MessageTemplateEditor.vue'
+import WhatsAppNotificationToggles from '@/components/settings/WhatsAppNotificationToggles.vue'
 import { toast } from '@/components/ui/sonner'
 import { resolveAvatarUrl, avatarInitials, imageFileToAvatarDataUrl } from '@/lib/avatar'
 
@@ -585,8 +587,12 @@ onMounted(async () => {
         </div>
 
         <!-- WHATSAPP -->
-        <div v-if="activeCategory === 'whatsapp'">
+        <div v-if="activeCategory === 'whatsapp'" class="space-y-6">
           <WhatsappSettings />
+          <Separator class="my-8" />
+          <WhatsAppNotificationToggles />
+          <Separator class="my-8" />
+          <MessageTemplateEditor />
         </div>
 
       </main>
