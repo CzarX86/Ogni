@@ -55,6 +55,9 @@ async def create_asaas_charge(
         description=record.get("description"),
     )
 
+    if not payment or "id" not in payment:
+        raise HTTPException(status_code=502, detail="ASAAS payment creation failed after retries")
+
     supabase.table("financial_records").update({
         "asaas_id": payment["id"],
         "updated_at": datetime.now(timezone.utc).isoformat(),
