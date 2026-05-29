@@ -71,7 +71,7 @@ async def calculate_charge_for_appointment(
         .eq("patient_id", patient_id)
         .eq("psychologist_id", psychologist_id)
         .eq("type", "package")
-        .eq("status", "active")
+        .in_("status", ["active", "pending"])
         .gte("due_date", month_start.isoformat())
         .lt("due_date", month_end.isoformat())
         .execute()
