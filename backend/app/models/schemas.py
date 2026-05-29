@@ -275,6 +275,52 @@ class Patient(BaseIDModel):
                 return normalized
         return PaymentTiming.AFTER_CONSULTATION.value
 
+class PatientUpdate(BaseModel):
+    """Updatable patient fields. Explicitly OMIT psychologist_id and id."""
+    name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    birth_date: Optional[str] = None
+    cpf: Optional[str] = None
+    address: Optional[str] = None
+    occupation: Optional[str] = None
+    emergency_contact_name: Optional[str] = None
+    emergency_contact_phone: Optional[str] = None
+    notes: Optional[str] = None
+    lgpd_consent: Optional[bool] = None
+    lgpd_consent_at: Optional[datetime] = None
+    lgpd_consent_version: Optional[str] = None
+    avatar_custom_url: Optional[str] = None
+    # Payment and contract fields
+    modality: Optional[str] = None
+    contract_status: Optional[str] = None
+    value_per_session: Optional[float] = None
+    value_per_month: Optional[float] = None
+    recurrence: Optional[str] = None
+    discharge_date: Optional[str] = None
+    payment_modality: Optional[PaymentModality] = None
+    payment_timing: Optional[PaymentTiming] = None
+    session_discount_value: Optional[float] = None
+    active: Optional[bool] = None
+
+    model_config = {
+        "use_enum_values": True
+    }
+
+    @field_validator("payment_timing", mode="before")
+    @classmethod
+    def normalize_payment_timing(cls, v):
+        if v is None:
+            return v
+        if isinstance(v, PaymentTiming):
+            return v.value
+        if isinstance(v, str):
+            normalized = PAYMENT_TIMING_ALIASES.get(v.strip().lower(), v.strip().lower())
+            if normalized in {item.value for item in PaymentTiming}:
+                return normalized
+        return v
+
+
 class PatientCreate(BaseModel):
     name: str
     email: Optional[EmailStr] = None

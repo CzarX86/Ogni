@@ -17,6 +17,7 @@ router = APIRouter(prefix="/patients", tags=["patients"])
 from app.models.schemas import (
     Patient,
     PatientCreate,
+    PatientUpdate,
     EvolutionNote,
     EvolutionNoteCreate,
     ClinicalNote,
@@ -155,22 +156,23 @@ async def get_patient(patient_id: str, psychologist_id: str = Depends(get_psycho
 
 
 @router.put("/{patient_id}")
-async def update_patient(patient_id: str, updates: dict, psychologist_id: str = Depends(get_psychologist_id)):
+async def update_patient(patient_id: str, updates: PatientUpdate, psychologist_id: str = Depends(get_psychologist_id)):
     """
     Updates patient details.
     """
     # Verify ownership
     existing = _get_owned_patient(patient_id, psychologist_id)
 
+    update_data = updates.model_dump(exclude_unset=True, exclude_none=True)
     avatar_fields = await build_patient_avatar_fields(
-        updates,
+        update_data,
         psychologist_id=psychologist_id,
         existing=existing.model_dump(),
     )
-    updates = {**updates, **avatar_fields}
+    update_data = {**update_data, **avatar_fields}
 
     supabase = get_supabase_client()
-    result = supabase.table("patients").update(updates).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
+    result = supabase.table("patients").update(update_data).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
     if not result.data:
         raise HTTPException(status_code=404, detail="Patient not found")
     return {"message": "Patient updated successfully"}
