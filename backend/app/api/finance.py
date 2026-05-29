@@ -1882,8 +1882,8 @@ async def get_patient_statement(patient_id: str, psychologist_id: str = Depends(
             "name": patient.name,
             "cpf": patient.cpf
         },
-        "appointments": sorted([a.dict() for a in appointments], key=lambda x: x['start_time'], reverse=True),
-        "payments": sorted([r.dict() for r in records], key=lambda x: x['date'], reverse=True),
+        "appointments": sorted([a.model_dump() for a in appointments], key=lambda x: x['start_time'], reverse=True),
+        "payments": sorted([r.model_dump() for r in records], key=lambda x: x['date'], reverse=True),
         "payment_transactions": payment_transactions_payload,
     }
 
