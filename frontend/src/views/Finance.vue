@@ -11,6 +11,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { toast } from '@/components/ui/sonner'
 import OwnerFinanceDashboard from '@/components/finance/OwnerFinanceDashboard.vue'
 import PatientFinanceDashboard from '@/components/finance/PatientFinanceDashboard.vue'
 import AccountantDashboard from '@/views/AccountantDashboard.vue'
@@ -145,6 +146,10 @@ const isSubmittingRecord = ref(false)
 const isExporting = ref(false)
 const deletingId = ref<string | null>(null)
 const markingPaidId = ref<string | null>(null)
+const isLoadingExpenses = ref(true)
+const fieldErrors = ref<Record<string, string>>({})
+const setFieldError = (rowKey: string, message: string) => { fieldErrors.value[rowKey] = message }
+const clearFieldError = (rowKey: string) => { delete fieldErrors.value[rowKey] }
 
 const STATUS = {
   PAID: 'pago',
@@ -474,7 +479,7 @@ const deleteExpenseRow = async (row: RecurringExpenseRow) => {
     return
   }
   if (!row.serverId) return
-  if (!confirm('Deseja excluir esta despesa recorrente?')) return
+  if (!confirm('Tem certeza que deseja excluir esta despesa recorrente?')) return
   try {
     deletingId.value = row.serverId
     await api.delete(`/finance/recurring-expenses/${row.serverId}`)
@@ -545,6 +550,8 @@ const saveExpenseRow = async (row: RecurringExpenseRow) => {
     await fetchDashboard()
   } catch (error) {
     console.error('Failed to save expense:', error)
+    toast.error('Erro ao salvar despesa. Tente novamente.')
+    setFieldError(row.key, 'Erro ao salvar despesa. Tente novamente.')
   } finally {
     row.isSaving = false
   }
@@ -553,6 +560,7 @@ const saveExpenseRow = async (row: RecurringExpenseRow) => {
 const fetchDashboard = async () => {
   try {
     isLoading.value = true
+    isLoadingExpenses.value = true
     dashboardData.value = await api.get('/finance/dashboard')
     const serverExpenses = (await api.get('/finance/recurring-expenses')) as any[]
     const mockPaymentsPayload = await api.get('/finance/mock/transactions', { params: { limit: 20 } })
@@ -590,8 +598,12 @@ const fetchDashboard = async () => {
     if (error.message?.includes('401')) {
       window.location.href = '/login'
     }
+    if (!error.message?.includes('401')) {
+      toast.error('Algo deu errado. Tente novamente ou contate o suporte se o problema persistir.')
+    }
   } finally {
     isLoading.value = false
+    isLoadingExpenses.value = false
   }
 }
 
@@ -887,7 +899,7 @@ const shortHash = (value?: string) => {
 		                </p>
 		                <Button variant="neu" class="rounded-full bg-slate-900 text-white h-9 px-3.5 text-xs font-semibold hover:scale-105 active:scale-95 transition-all shadow-md flex items-center gap-1.5" @click="addBlankExpenseRow">
 		                  <Plus class="w-3.5 h-3.5" />
-		                  Nova linha
+		                  Nova Despesa
 		                </Button>
 		              </div>
 
@@ -905,15 +917,29 @@ const shortHash = (value?: string) => {
 		                  </TableRow>
 		                </TableHeader>
 		                <TableBody>
+		                  <template v-if="isLoadingExpenses">
+		                    <TableRow v-for="i in 5" :key="'skeleton-'+i" class="odd:bg-white/70 even:bg-slate-50/20">
+		                      <TableCell class="py-2 px-2.5 min-w-[200px]"><div class="h-8 bg-slate-200 rounded-lg animate-pulse" /></TableCell>
+		                      <TableCell class="py-2 px-2.5 min-w-[132px]"><div class="h-8 bg-slate-200 rounded-lg animate-pulse" /></TableCell>
+		                      <TableCell class="py-2 px-2.5 min-w-[76px]"><div class="h-8 bg-slate-200 rounded-lg animate-pulse" /></TableCell>
+		                      <TableCell class="py-2 px-2.5 min-w-[120px]"><div class="h-8 bg-slate-200 rounded-lg animate-pulse" /></TableCell>
+		                      <TableCell class="py-2 px-2.5 min-w-[120px]"><div class="h-8 bg-slate-200 rounded-lg animate-pulse" /></TableCell>
+		                      <TableCell class="py-2 px-2.5 min-w-[148px]"><div class="h-8 bg-slate-200 rounded-lg animate-pulse" /></TableCell>
+		                      <TableCell class="py-2 px-2.5 min-w-[132px]"><div class="h-8 bg-slate-200 rounded-lg animate-pulse" /></TableCell>
+		                      <TableCell class="py-2 px-2.5 text-right min-w-[124px]"><div class="h-7 w-20 bg-slate-200 rounded-full animate-pulse ml-auto" /></TableCell>
+		                    </TableRow>
+		                  </template>
 		                  <TableRow v-for="row in recurringExpenseRows" :key="row.key" class="odd:bg-white/70 even:bg-slate-50/20">
-		                    <TableCell class="py-1.5 px-2.5 min-w-[200px]">
+		                    <TableCell class="py-2 px-2.5 min-w-[200px]">
 		                      <Input
 		                        v-model="row.draft.description"
 		                        placeholder="Ex: Aluguel da sala"
 		                        class="neu-input border-none h-8 rounded-lg px-2.5 text-[12px] font-medium placeholder:text-slate-400"
+		                        :class="fieldErrors[row.key] ? '!border !border-red-400' : ''"
+		                        @input="clearFieldError(row.key)"
 		                      />
 		                    </TableCell>
-		                    <TableCell class="py-1.5 px-2.5 min-w-[132px]">
+		                    <TableCell class="py-2 px-2.5 min-w-[132px]">
 		                      <Select v-model="row.draft.recurrence">
 		                        <SelectTrigger
 		                          size="sm"
@@ -930,7 +956,7 @@ const shortHash = (value?: string) => {
 		                        </SelectContent>
 		                      </Select>
 		                    </TableCell>
-		                    <TableCell class="py-1.5 px-2.5 min-w-[76px]">
+		                    <TableCell class="py-2 px-2.5 min-w-[76px]">
 		                      <Input
 		                        type="number"
 		                        v-model.number="row.draft.due_day"
@@ -940,7 +966,7 @@ const shortHash = (value?: string) => {
 		                        max="31"
 		                      />
 		                    </TableCell>
-		                    <TableCell class="py-1.5 px-2.5 min-w-[120px]">
+		                    <TableCell class="py-2 px-2.5 min-w-[120px]">
 		                      <Select v-model="row.draft.type" @update:modelValue="() => onExpenseTypeChange(row)">
 		                        <SelectTrigger size="sm" class="bg-paper neu-input border-none rounded-lg h-8 px-2.5 text-[12px]">
 		                          <SelectValue />
@@ -951,7 +977,7 @@ const shortHash = (value?: string) => {
 		                        </SelectContent>
 		                      </Select>
 		                    </TableCell>
-		                    <TableCell class="py-1.5 px-2.5 min-w-[120px]">
+		                    <TableCell class="py-2 px-2.5 min-w-[120px]">
 		                      <Input
 		                        v-if="row.draft.type === 'fixo'"
 		                        type="number"
@@ -969,7 +995,7 @@ const shortHash = (value?: string) => {
 		                        @input="ensureValidFromIfNeeded(row)"
 		                      />
 		                    </TableCell>
-		                    <TableCell class="py-1.5 px-2.5 min-w-[148px]">
+		                    <TableCell class="py-2 px-2.5 min-w-[148px]">
 		                      <Select v-model="row.draft.percentage_base">
 		                        <SelectTrigger
 		                          size="sm"
@@ -985,7 +1011,7 @@ const shortHash = (value?: string) => {
 		                        </SelectContent>
 		                      </Select>
 		                    </TableCell>
-                    <TableCell class="py-1.5 px-2.5 min-w-[132px]">
+                    <TableCell class="py-2 px-2.5 min-w-[132px]">
                       <div class="space-y-1">
                         <Input
                           type="date"
@@ -1000,7 +1026,7 @@ const shortHash = (value?: string) => {
                         </p>
                       </div>
                     </TableCell>
-		                    <TableCell class="py-1.5 px-2.5 text-right min-w-[124px]">
+		                    <TableCell class="py-2 px-2.5 text-right min-w-[124px]">
 		                      <div class="flex items-center justify-end gap-1">
 		                        <Button
 		                          variant="neu"
@@ -1039,8 +1065,9 @@ const shortHash = (value?: string) => {
 	                </TableBody>
 	              </Table>
 
-	              <div v-if="recurringExpenseRows.length === 0" class="text-center py-10">
-	                <p class="text-slate-400 italic text-sm">Nenhuma despesa configurada.</p>
+	              <div v-if="!isLoadingExpenses && recurringExpenseRows.length === 0" class="text-center py-10">
+	                <p class="text-slate-500 font-medium text-sm">Nenhuma despesa recorrente cadastrada</p>
+		                <p class="text-slate-400 text-xs mt-1">Adicione despesas como aluguel, ferramentas e impostos para calcular o lucro liquido automaticamente.</p>
 	              </div>
 	            </CardContent>
 	          </Card>
