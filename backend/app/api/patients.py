@@ -17,6 +17,7 @@ router = APIRouter(prefix="/patients", tags=["patients"])
 from app.models.schemas import (
     Patient,
     PatientCreate,
+    PatientUpdate,
     EvolutionNote,
     EvolutionNoteCreate,
     ClinicalNote,
@@ -28,7 +29,12 @@ from app.models.schemas import (
     PatientFollowUpUpdate,
 )
 
+# NOTE: The "patient_follow_ups" table may be defined outside the standard migration chain
+# (migrations 00001-00009 in supabase/migrations/). Verify the table exists in the target
+# database before referencing it at runtime.
 PATIENT_FOLLOWUPS_TABLE = "patient_follow_ups"
+
+ALLOWED_SORT_COLUMNS = {"name", "created_at", "updated_at", "phone", "email", "active", "birth_date", "cpf"}
 
 
 def _get_owned_patient(patient_id: str, psychologist_id: str) -> Patient:
@@ -93,7 +99,6 @@ def _evolution_note_from_clinical(note_data: Dict) -> EvolutionNote:
 
 
 @router.post("", response_model=str)
-@router.post("/", response_model=str)
 async def create_patient(patient_in: PatientCreate, psychologist_id: str = Depends(get_psychologist_id)):
     """
     Creates a new patient. The psychologist_id is automatically taken from the auth token.
@@ -113,7 +118,6 @@ async def create_patient(patient_in: PatientCreate, psychologist_id: str = Depen
 
 
 @router.get("", response_model=List[Patient])
-@router.get("/", response_model=List[Patient])
 async def list_patients(
     psychologist_id: str = Depends(get_psychologist_id),
     search: Optional[str] = Query(None),
@@ -139,6 +143,8 @@ async def list_patients(
         )
 
     order_direction = "desc" if sort_order.lower() == "desc" else "asc"
+    if sort_by not in ALLOWED_SORT_COLUMNS:
+        sort_by = "name"
     query = query.order(sort_by, desc=(order_direction == "desc"))
     query = query.range(offset, offset + limit - 1)
 
@@ -155,22 +161,23 @@ async def get_patient(patient_id: str, psychologist_id: str = Depends(get_psycho
 
 
 @router.put("/{patient_id}")
-async def update_patient(patient_id: str, updates: dict, psychologist_id: str = Depends(get_psychologist_id)):
+async def update_patient(patient_id: str, updates: PatientUpdate, psychologist_id: str = Depends(get_psychologist_id)):
     """
     Updates patient details.
     """
     # Verify ownership
     existing = _get_owned_patient(patient_id, psychologist_id)
 
+    update_data = updates.model_dump(exclude_unset=True, exclude_none=True)
     avatar_fields = await build_patient_avatar_fields(
-        updates,
+        update_data,
         psychologist_id=psychologist_id,
         existing=existing.model_dump(),
     )
-    updates = {**updates, **avatar_fields}
+    update_data = {**update_data, **avatar_fields}
 
     supabase = get_supabase_client()
-    result = supabase.table("patients").update(updates).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
+    result = supabase.table("patients").update(update_data).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
     if not result.data:
         raise HTTPException(status_code=404, detail="Patient not found")
     return {"message": "Patient updated successfully"}
@@ -327,6 +334,37 @@ async def search_evolution_notes(
         })
 
     return enriched
+
+
+@router.get("/evolution-notes/all")
+async def list_all_evolution_notes(psychologist_id: str = Depends(get_psychologist_id)):
+    """
+    Lists all clinical notes for all patients of the authenticated psychologist.
+    Strips embedding from response.
+    """
+    supabase = get_supabase_client()
+    result = supabase.table("clinical_notes").select("*")\
+        .eq("psychologist_id", psychologist_id)\
+        .order("created_at", desc=True)\
+        .execute()
+
+    notes = result.data or []
+
+    # Enrich with patient names
+    patient_ids = list(set(n["patient_id"] for n in notes))
+    if patient_ids:
+        patients_result = supabase.table("patients").select("id, name")\
+            .in_("id", patient_ids)\
+            .execute()
+        patient_names = {p["id"]: p.get("name") for p in (patients_result.data or [])}
+        for note in notes:
+            note["patient_name"] = patient_names.get(note["patient_id"])
+
+    # Strip embedding from response
+    for note in notes:
+        note.pop("embedding", None)
+
+    return notes
 
 
 @router.get("/evolution-notes/{note_id}")
@@ -647,34 +685,3 @@ async def generate_trackers_with_ai(
         "created_ids": created_ids,
         "suggestions": suggestions,
     }
-
-
-@router.get("/evolution-notes/all")
-async def list_all_evolution_notes(psychologist_id: str = Depends(get_psychologist_id)):
-    """
-    Lists all clinical notes for all patients of the authenticated psychologist.
-    Strips embedding from response.
-    """
-    supabase = get_supabase_client()
-    result = supabase.table("clinical_notes").select("*")\
-        .eq("psychologist_id", psychologist_id)\
-        .order("created_at", desc=True)\
-        .execute()
-
-    notes = result.data or []
-
-    # Enrich with patient names
-    patient_ids = list(set(n["patient_id"] for n in notes))
-    if patient_ids:
-        patients_result = supabase.table("patients").select("id, name")\
-            .in_("id", patient_ids)\
-            .execute()
-        patient_names = {p["id"]: p.get("name") for p in (patients_result.data or [])}
-        for note in notes:
-            note["patient_name"] = patient_names.get(note["patient_id"])
-
-    # Strip embedding from response
-    for note in notes:
-        note.pop("embedding", None)
-
-    return notes

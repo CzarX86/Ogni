@@ -113,7 +113,7 @@ const formatCrp = (value: string): string => {
 const crpMasked = computed({
   get: () => formatCrp(profile.value.crp || ''),
   set: (value: string) => {
-    profile.value.crp = formatCrp(value)
+    profile.value.crp = normalizeCrpDigits(value)
   }
 })
 
@@ -208,7 +208,7 @@ const completeOnboarding = async () => {
     await api.post('/psychologists/profile?defer_avatar_refresh=true', profile.value)
     removeEverywhere(APP_STORAGE_KEYS.whatsappPhonePrefill)
     toast.success('Configuração inicial concluída!')
-    router.push('/')
+    router.push('/dashboard')
   } catch (error: any) {
     telemetryStatus = 'error'
     telemetryError = String(error?.message || 'unknown_error')
