@@ -1,5 +1,5 @@
 from typing import List, Optional
-from app.services.firebase import firebase_service
+from app.services.supabase import get_supabase_client
 from app.models.schemas import FinancialRecord, FinancialRecordType
 import json
 from datetime import datetime
@@ -17,19 +17,19 @@ class FinancialTools:
             now = datetime.now()
             month = month or now.month
             year = year or now.year
-            
-            # Simple list and filtering for the month
-            filters = [("psychologist_id", "==", self.tenant_id)]
-            records = firebase_service.list("financial_records", FinancialRecord, filters=filters)
-            
+
+            supabase = get_supabase_client()
+            result = supabase.table("financial_records").select("*").eq("psychologist_id", self.tenant_id).execute()
+            records = [FinancialRecord(**item) for item in result.data]
+
             month_records = [
-                r for r in records 
+                r for r in records
                 if r.date.month == month and r.date.year == year
             ]
-            
+
             total_revenue = sum(r.amount for r in month_records if r.type == FinancialRecordType.REVENUE)
             total_expense = sum(r.amount for r in month_records if r.type == FinancialRecordType.EXPENSE)
-            
+
             summary = {
                 "period": f"{year}-{month:02d}",
                 "total_revenue": total_revenue,
@@ -37,7 +37,7 @@ class FinancialTools:
                 "net_profit": total_revenue - total_expense,
                 "record_count": len(month_records)
             }
-            
+
             return json.dumps(summary, ensure_ascii=False)
         except Exception as e:
             return f"Error getting financial summary: {str(e)}"
@@ -61,8 +61,9 @@ class FinancialTools:
                 type=type,
                 date=datetime.utcnow()
             )
-            
-            firebase_service.create("financial_records", record, user_id=self.tenant_id)
+
+            supabase = get_supabase_client()
+            result = supabase.table("financial_records").insert(record.model_dump()).execute()
             return f"Financial record created successfully: {description} (R$ {amount:.2f})"
         except Exception as e:
             return f"Error creating financial record: {str(e)}"
