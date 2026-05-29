@@ -284,19 +284,19 @@ if retry_scheduler_enabled:
 else:
     logger.info("WhatsApp retry scheduler disabled by config.")
 
-    # Reminder job (a cada 15 minutos) — D-14
-    reminders_scheduler_enabled = os.getenv("WHATSAPP_REMINDERS_SCHEDULER_ENABLED", "1") != "0"
-    if reminders_scheduler_enabled:
-        scheduler.add_job(
-            check_whatsapp_reminders,
-            IntervalTrigger(minutes=15),
-            id="check_whatsapp_reminders",
-            name="Check WhatsApp Reminders",
-        )
-        jobs_registered = True
-        logger.info("WhatsApp reminders scheduler enabled (interval: 15 minutes).")
-    else:
-        logger.info("WhatsApp reminders scheduler disabled by config.")
+# Reminder job (a cada 15 minutos) — independent of retry scheduler config
+reminders_scheduler_enabled = os.getenv("WHATSAPP_REMINDERS_SCHEDULER_ENABLED", "1") != "0"
+if reminders_scheduler_enabled:
+    scheduler.add_job(
+        check_whatsapp_reminders,
+        IntervalTrigger(minutes=15),
+        id="check_whatsapp_reminders",
+        name="Check WhatsApp Reminders",
+    )
+    jobs_registered = True
+    logger.info("WhatsApp reminders scheduler enabled (interval: 15 minutes).")
+else:
+    logger.info("WhatsApp reminders scheduler disabled by config.")
 
 if jobs_registered:
     scheduler.start()
