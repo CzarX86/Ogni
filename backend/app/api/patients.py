@@ -23,7 +23,6 @@ from app.models.schemas import (
     ClinicalNote,
     ClinicalNoteCreate,
     ClinicalNoteUpdate,
-    ClinicalNoteSearchResult,
     PatientFollowUp,
     PatientFollowUpCreate,
     PatientFollowUpUpdate,
