@@ -26,12 +26,12 @@ async def calculate_charge_for_appointment(
     Calculate charge for a single appointment.
 
     Logic (per D-13):
-    1. Fetch patient session_value from patients table
+    1. Fetch patient value_per_session from patients table
     2. Check active monthly package in financial_records
     3. If package active: count sessions 'realizado' this month
        - If session_count <= included_sessions: charge = 0 (within package)
-       - If session_count > included_sessions: charge = session_value (excess)
-    4. If no active package: charge = session_value
+       - If session_count > included_sessions: charge = value_per_session (excess)
+    4. If no active package: charge = value_per_session
     5. If charge > 0: create financial_record + update patient_balances
 
     Returns:
@@ -48,10 +48,10 @@ async def calculate_charge_for_appointment(
     else:
         month_end = month_start.replace(month=month_start.month + 1)
 
-    # 1. Fetch patient session_value with tenant isolation
+    # 1. Fetch patient value_per_session with tenant isolation
     patient_result = (
         supabase.table("patients")
-        .select("session_value")
+        .select("value_per_session")
         .eq("id", patient_id)
         .eq("psychologist_id", psychologist_id)
         .execute()
@@ -60,7 +60,7 @@ async def calculate_charge_for_appointment(
     if not patient_result.data:
         return {"charge_amount": 0, "has_package": False, "note": "Patient not found"}
 
-    session_value = float(patient_result.data[0].get("session_value", 0) or 0)
+    value_per_session = float(patient_result.data[0].get("value_per_session", 0) or 0)
 
     # 2. Check active monthly package in financial_records
     # A package is active for the current month if due_date falls within
@@ -78,7 +78,7 @@ async def calculate_charge_for_appointment(
     )
 
     has_active_package = len(package_result.data) > 0
-    charge_amount = session_value  # Default: per-session charge
+    charge_amount = value_per_session  # Default: per-session charge
 
     if has_active_package:
         pkg = package_result.data[0]
@@ -103,9 +103,9 @@ async def calculate_charge_for_appointment(
 
             if session_count <= included_sessions:
                 charge_amount = 0  # Within package limit
-            # else: charge_amount remains session_value (excess session)
+            # else: charge_amount remains value_per_session (excess session)
         # else: included_sessions == 0, treat as no package benefit
-        # charge_amount remains session_value
+        # charge_amount remains value_per_session
 
     financial_record_id = None
 
@@ -125,6 +125,11 @@ async def calculate_charge_for_appointment(
 
         if record_result.data:
             financial_record_id = record_result.data[0]["id"]
+
+        # Mark appointment payment as confirmed
+        supabase.table("appointments").update({
+            "payment_confirmed": True,
+        }).eq("id", appointment_id).eq("psychologist_id", psychologist_id).execute()
 
         # UPSERT patient_balances: check if exists, then insert or update
         balance_result = (
