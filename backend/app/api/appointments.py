@@ -91,9 +91,9 @@ async def schedule_patient(
     if not slot.data:
         raise HTTPException(status_code=404, detail="Slot não encontrado")
     if slot.data[0].get("patient_id") is not None:
-        raise HTTPException(status_code=404, detail="Slot já está agendado")
+        raise HTTPException(status_code=409, detail="Slot já está agendado")
     if slot.data[0].get("status") != "agendado":
-        raise HTTPException(status_code=404, detail="Slot não está disponível para agendamento")
+        raise HTTPException(status_code=409, detail="Slot não está disponível para agendamento")
 
     result = (
         supabase.table("appointments")
