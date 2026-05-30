@@ -84,6 +84,11 @@ class AsaasClient:
             resp.raise_for_status()
             return resp.json()
 
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=2, min=2, max=10),
+        retry=retry_if_exception_type(_RETRYABLE_EXCEPTIONS),
+    )
     async def _get(self, endpoint: str) -> dict:
         """GET from ASAAS API endpoint."""
         url = f"{self.base_url}{endpoint}"
