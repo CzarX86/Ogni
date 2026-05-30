@@ -47,10 +47,14 @@ async def update_appointment_status_internal(
             detail=f"Transição inválida: {current_status} -> {new_status}",
         )
 
-    supabase.table("appointments").update({
+    update_result = supabase.table("appointments").update({
         "status": new_status,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }).eq("id", appointment_id).eq("psychologist_id", psychologist_id).execute()
+
+    if not update_result.data:
+        logger.error(f"Appointment {appointment_id} not found during status update")
+        raise HTTPException(status_code=404, detail="Consulta nao encontrada durante atualizacao de status")
 
     # WhatsApp confirmation trigger — respect trigger_moment setting
     if new_status == "confirmado" and appointment.get("patient_id"):
