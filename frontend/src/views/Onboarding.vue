@@ -251,6 +251,10 @@ const onAvatarSelected = async (event: Event) => {
 
   try {
     isUploadingAvatar.value = true
+    // TODO: Migrate avatar upload to Supabase Storage instead of storing base64
+    // data URLs (~300KB each) directly in PostgreSQL. Upload to:
+    //   supabase.storage.from('avatars').upload(`psychologists/${userId}/${file.name}`, file)
+    // Then store only the storage path reference in avatar_url.
     const dataUrl = await imageFileToAvatarDataUrl(file, { maxSize: 512, quality: 0.82 })
     profile.value.avatar_custom_url = dataUrl
     profile.value.avatar_url = dataUrl
