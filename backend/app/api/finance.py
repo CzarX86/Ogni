@@ -169,6 +169,8 @@ def _pg_patient_balance_insert(balance: PatientBalance) -> dict:
         "psychologist_id": balance.psychologist_id,
         "patient_id": balance.patient_id,
         "balance": float(balance.balance_amount),
+        "sessions_allowed": balance.sessions_allowed,
+        "sessions_used": balance.sessions_used,
         "last_calculated_at": balance.last_updated.isoformat() if isinstance(balance.last_updated, datetime) else balance.last_updated,
     }
 
@@ -176,6 +178,8 @@ def _pg_patient_balance_insert(balance: PatientBalance) -> dict:
 def _pg_patient_balance_update(balance: PatientBalance) -> dict:
     return {
         "balance": float(balance.balance_amount),
+        "sessions_allowed": balance.sessions_allowed,
+        "sessions_used": balance.sessions_used,
         "last_calculated_at": balance.last_updated.isoformat() if isinstance(balance.last_updated, datetime) else balance.last_updated,
     }
 
