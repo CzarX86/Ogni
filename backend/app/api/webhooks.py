@@ -127,9 +127,9 @@ verification and payload processing for WhatsApp events.
         except Exception:
             raise HTTPException(status_code=400, detail="Invalid JSON")
 
-        stored, updated = whatsapp_dispatcher.process_webhook_event(payload)
+        result = whatsapp_dispatcher.process_webhook_event(payload)
         return {
             "ok": True,
-            "stored_events": stored,
-            "updated_messages": updated,
+            "stored_events": 0,
+            "updated_messages": result["updated"],
         }

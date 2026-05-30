@@ -382,8 +382,10 @@ class WhatsAppDispatcher:
 
         return {"processed": processed, "sent": sent, "dead_letter": dead}
 
-    def process_webhook_event(self, payload: Dict[str, Any]) -> Tuple[int, int]:
+    def process_webhook_event(self, payload: Dict[str, Any]) -> dict:
         """Process webhook events from Evolution API and update message status.
+
+        Returns dict with "updated" count of status-updated outbox rows.
 
         NOTE: This method may be redundant — whatsapp.py:whatsapp_webhook() handles
         the same webhook events via WEBHOOK_STATUS_MAP and dedicated _process_webhook_*
@@ -424,7 +426,7 @@ class WhatsAppDispatcher:
                     .execute()
                 updated += 1
 
-        return 0, updated
+        return {"updated": updated}
 
 
 whatsapp_dispatcher = WhatsAppDispatcher()
