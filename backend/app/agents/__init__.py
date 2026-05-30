@@ -12,14 +12,15 @@ from .prompts import (
     get_secretary_system_prompt,
     get_secretary_additional_instructions,
 )
-from .models import AgentRunResult, ToolCallResult
+from .models import AgentDelegationResult, AgentOrchestrationResult
 
 # Specialized agents
 from .specialized import (
     SchedulingAgent,
     PatientCareAgent,
     FinanceAgent,
-    ClinicalAgent,
+    # DORMANT: ClinicalAgent disabled (2026-05-30)
+    # ClinicalAgent,
 )
 
 __all__ = [
@@ -32,11 +33,12 @@ __all__ = [
     "get_secretary_system_prompt",
     "get_secretary_additional_instructions",
     # Models
-    "AgentRunResult",
-    "ToolCallResult",
+    "AgentDelegationResult",
+    "AgentOrchestrationResult",
     # Specialized agents
     "SchedulingAgent",
     "PatientCareAgent",
     "FinanceAgent",
-    "ClinicalAgent",
+    # DORMANT:
+    # "ClinicalAgent",
 ]

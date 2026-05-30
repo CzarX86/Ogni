@@ -4,49 +4,25 @@ type PerspectiveAccessMap = Record<Perspective, RegExp[]>
 
 const PERSPECTIVE_ROUTE_PATTERNS: PerspectiveAccessMap = {
   owner: [
-    /^\/dashboard$/,
-    /^\/admin\/overview$/,
-    /^\/admin\/operations$/,
-    /^\/admin\/integrations$/,
-    /^\/admin\/accounting$/,
-    /^\/admin\/onboarding$/,
-    /^\/admin\/ai$/,
-    /^\/admin\/billing-matrix$/,
-    /^\/admin\/approvals$/,
-    /^\/admin\/ai-logs$/,
     /^\/finance$/,
     /^\/settings$/,
-    /^\/supervision$/,
-    /^\/ai\/extrato$/,
-    /^\/curator$/,
-    /^\/admin\/orb$/,
-    /^\/onboarding$/,
+    /^\/agenda$/,
+    /^\/patients$/,
+    /^\/patients\/[^/]+$/,
+    /^\/records$/,
   ],
   psychologist: [
-    /^\/dashboard$/,
+    /^\/agenda$/,
     /^\/patients$/,
     /^\/patients\/[^/]+$/,
     /^\/finance$/,
     /^\/records$/,
     /^\/settings$/,
-    /^\/supervision$/,
-    /^\/subscription$/,
-    /^\/ai\/extrato$/,
-    /^\/financeiro\/extrato\/[^/]+$/,
-    /^\/onboarding$/,
   ],
-  patient: [
-    /^\/patient\/agenda$/,
-    /^\/patient\/contracts$/,
-    /^\/finance$/,
-    /^\/settings$/,
-    /^\/financeiro\/extrato\/[^/]+$/,
-  ],
-  accountant: [
-    /^\/finance$/,
-    /^\/accountant$/,
-    /^\/settings$/,
-  ],
+  // DORMANT: patient perspective disabled (2026-05-30)
+  patient: [],
+  // DORMANT: accountant perspective disabled (2026-05-30)
+  accountant: [],
 }
 
 const normalizePath = (rawPath: string): string => {
@@ -59,11 +35,10 @@ export const resolveDefaultPathByPerspective = (
   perspective: Perspective,
   options?: { isOwner?: boolean; isAccountantMode?: boolean }
 ): string => {
-  if (options?.isAccountantMode) return '/finance'
-  if (perspective === 'accountant') return '/finance'
-  if (perspective === 'patient') return '/patient/agenda'
-  if (perspective === 'owner') return options?.isOwner ? '/admin/overview' : '/dashboard'
-  return '/dashboard'
+  if (perspective === 'owner' && options?.isOwner) return '/agenda'
+  if (perspective === 'psychologist') return '/agenda'
+  // DORMANT: patient, accountant perspectives redirect to landing
+  return '/'
 }
 
 export const isRouteAllowedForPerspective = ({

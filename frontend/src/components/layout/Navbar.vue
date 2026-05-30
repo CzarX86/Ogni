@@ -171,32 +171,13 @@ const menuGroups = computed<MenuGroup[]>(() => {
         icon: ReceiptText,
         items: [
           { label: 'Financeiro', icon: Banknote, path: '/finance', activePrefixes: ['/finance'] },
-          { label: 'Portal do Contador', icon: ReceiptText, path: '/accountant' },
         ],
-      },
-      {
-        id: 'resources',
-        label: 'Recursos',
-        icon: Book,
-        items: [{ label: 'Documentação', icon: Book, path: '/docs', activePrefixes: ['/docs'] }],
       },
     ]
   }
 
-  if (perspective.value === 'patient') {
-    return [
-      {
-        id: 'patient',
-        label: 'Paciente',
-        icon: Users,
-        items: [
-          { label: 'Agenda', icon: LayoutDashboard, path: '/patient/agenda', activePrefixes: ['/patient/agenda'] },
-          { label: 'Contratos', icon: FileText, path: '/patient/contracts', activePrefixes: ['/patient/contracts'] },
-          { label: 'Financeiro', icon: Banknote, path: '/finance', activePrefixes: ['/finance'] },
-        ],
-      },
-    ]
-  }
+  // DORMANT: patient perspective disabled (2026-05-30)
+  // if (perspective.value === 'patient') { ... }
 
   if (perspective.value === 'owner') {
     return [
@@ -205,72 +186,30 @@ const menuGroups = computed<MenuGroup[]>(() => {
         label: 'Administração',
         icon: Shield,
         items: [
-          { label: 'Visão Geral', icon: LayoutDashboard, path: '/admin/overview', activePrefixes: ['/admin/overview'] },
-          { label: 'Operação & Suporte', icon: Users, path: '/admin/operations', activePrefixes: ['/admin/operations'] },
-          { label: 'Integrações', icon: Sparkles, path: '/admin/integrations', activePrefixes: ['/admin/integrations'] },
-          { label: 'Operação Contábil', icon: Banknote, path: '/admin/accounting', activePrefixes: ['/admin/accounting'] },
-          { label: 'Onboarding', icon: FileText, path: '/admin/onboarding', activePrefixes: ['/admin/onboarding'] },
-          { label: 'Aprovações HL', icon: Check, path: '/admin/approvals', activePrefixes: ['/admin/approvals'] },
-          { label: 'AI Ops', icon: Bot, path: '/admin/agent-ops', activePrefixes: ['/admin/agent-ops'] },
-          { label: 'Logs Tool Calling', icon: Sparkles, path: '/admin/ai-logs', activePrefixes: ['/admin/ai-logs'] },
-          { label: 'Matriz de Pacotes', icon: CreditCard, path: '/admin/billing-matrix', activePrefixes: ['/admin/billing-matrix'] },
-        ],
-      },
-      {
-        id: 'business',
-        label: 'Financeiro SaaS',
-        icon: Banknote,
-        items: [
-          { label: 'Painel Financeiro', icon: Banknote, path: '/finance', activePrefixes: ['/finance'] },
-          { label: 'Extrato IA', icon: Sparkles, path: '/ai/extrato', activePrefixes: ['/ai/extrato'] },
-        ],
-      },
-      {
-        id: 'resources',
-        label: 'Recursos',
-        icon: Sparkles,
-        items: [
-          { label: 'Inteligência IA', icon: Bot, path: '/admin/ai' },
-          { label: 'Curadoria IA', icon: BookOpen, path: '/curator', activePrefixes: ['/curator'] },
-          { label: 'Orb Studio', icon: Palette, path: '/admin/orb', activePrefixes: ['/admin/orb'] },
-          { label: 'Design System', icon: Palette, path: '/admin/design-system', activePrefixes: ['/admin/design-system'] },
-          { label: 'Galeria Orb', icon: Sparkles, path: '/orb-test', activePrefixes: ['/orb-test'] },
-          { label: 'Documentação', icon: Book, path: '/docs', activePrefixes: ['/docs'] },
+          { label: 'Financeiro', icon: Banknote, path: '/finance', activePrefixes: ['/finance'] },
         ],
       },
     ]
   }
 
-  const financeItems: MenuItem[] = [{ label: 'Financeiro', icon: Banknote, path: '/finance', activePrefixes: ['/finance'] }]
-  if (showSubscriptionMenuItem.value) {
-    financeItems.push({ label: 'Assinatura', icon: CreditCard, path: '/subscription' })
-  }
-
+  // Default: psychologist perspective
   return [
     {
       id: 'clinic',
       label: 'Clínica',
       icon: LayoutDashboard,
       items: [
-        { label: 'Agenda', icon: LayoutDashboard, path: '/dashboard' },
+        { label: 'Agenda', icon: LayoutDashboard, path: '/agenda' },
         { label: 'Pacientes', icon: Users, path: '/patients', activePrefixes: ['/patients'] },
         { label: 'Prontuário', icon: FileText, path: '/records' },
-        { label: 'Supervisão', icon: Sparkles, path: '/supervision', activePrefixes: ['/supervision'] },
       ],
     },
     {
       id: 'finance',
       label: 'Financeiro',
       icon: Banknote,
-      items: financeItems,
-    },
-    {
-      id: 'resources',
-      label: 'Recursos',
-      icon: Sparkles,
       items: [
-        { label: 'Extrato IA', icon: Sparkles, path: '/ai/extrato', activePrefixes: ['/ai/extrato'] },
-        { label: 'Documentação', icon: Book, path: '/docs', activePrefixes: ['/docs'] },
+        { label: 'Financeiro', icon: Banknote, path: '/finance', activePrefixes: ['/finance'] },
       ],
     },
   ]

@@ -12,44 +12,44 @@ from apscheduler.triggers.interval import IntervalTrigger
 # Load environment variables from .env file
 load_dotenv()
 
-from app.api.usage import router as usage_router
 from app.api.patients import router as patient_router
 from app.api.appointments import router as appointment_router
-from app.api.attendance import router as attendance_router
 from app.api.psychologists import router as psychologist_router
 from app.api.finance import router as finance_router
 from app.api.chat import router as chat_router
 from app.api.whatsapp import router as whatsapp_router
-from app.api.invitations import router as invitations_router
 from app.api.billing import router as billing_router
 from app.api.asaas_webhooks import router as asaas_webhooks_router
-from app.api.feedback import router as feedback_router
-from app.api.ai import router as ai_router
-from app.api.clinical_ai import router as clinical_ai_router
-# Admin sub-routers (13 total: 9 existing + 4 new)
-from app.api.admin.subscriptions import router as admin_subscriptions_router
-from app.api.admin.accountants import router as admin_accountants_router
-from app.api.admin.prompts import router as admin_prompts_router
-from app.api.admin.onboarding import router as admin_onboarding_router
-from app.api.admin.billing import router as admin_billing_router
-from app.api.admin.features import router as admin_features_router
-from app.api.admin.ai_pricing import router as admin_ai_pricing_router
-from app.api.admin.branding import router as admin_branding_router
-from app.api.admin.agentos import router as admin_agentos_router
-from app.api.admin.overview import router as admin_overview_router
-from app.api.admin.psychologists_support import router as admin_psychologists_support_router
-from app.api.admin.approvals import router as admin_approvals_router
-from app.api.admin.ai_tool_calls import router as admin_ai_tool_calls_router
-# Monolithic admin.py for remaining routes (whatsapp/auth-instance, orb-config)
-from app.api.admin import router as admin_router
 from app.api.auth_public import router as auth_public_router
-from app.api.accountants_public import router as accountants_public_router
+
+# === DORMANT API modules (disabled 2026-05-30 — see .planning/notes/system-module-inventory.md) ===
+# from app.api.usage import router as usage_router
+# from app.api.attendance import router as attendance_router
+# from app.api.invitations import router as invitations_router
+# from app.api.feedback import router as feedback_router
+# from app.api.ai import router as ai_router
+# from app.api.clinical_ai import router as clinical_ai_router
+# from app.api.admin.subscriptions import router as admin_subscriptions_router
+# from app.api.admin.accountants import router as admin_accountants_router
+# from app.api.admin.prompts import router as admin_prompts_router
+# from app.api.admin.onboarding import router as admin_onboarding_router
+# from app.api.admin.billing import router as admin_billing_router
+# from app.api.admin.features import router as admin_features_router
+# from app.api.admin.ai_pricing import router as admin_ai_pricing_router
+# from app.api.admin.branding import router as admin_branding_router
+# from app.api.admin.agentos import router as admin_agentos_router
+# from app.api.admin.overview import router as admin_overview_router
+# from app.api.admin.psychologists_support import router as admin_psychologists_support_router
+# from app.api.admin.approvals import router as admin_approvals_router
+# from app.api.admin.ai_tool_calls import router as admin_ai_tool_calls_router
+# from app.api.admin import router as admin_router
+# from app.api.accountants_public import router as accountants_public_router
 
 from app.services.health_check import get_health_check_service
 from app.services.supabase import get_supabase_client
 from app.services.whatsapp_dispatcher import whatsapp_dispatcher
 
-app = FastAPI(title="RorschApp API", version="0.1.0", redirect_slashes=False)
+app = FastAPI(title="RorschApp API", version="0.1.0")
 
 # Scheduler para tarefas automáticas
 scheduler = AsyncIOScheduler()
@@ -220,38 +220,38 @@ app.add_middleware(
 
 
 
-app.include_router(usage_router)
 app.include_router(patient_router)
 app.include_router(appointment_router)
-app.include_router(attendance_router)
 app.include_router(chat_router)
 app.include_router(whatsapp_router)
 app.include_router(psychologist_router)
 app.include_router(finance_router)
 app.include_router(billing_router)
 app.include_router(asaas_webhooks_router)
-app.include_router(invitations_router)
-app.include_router(ai_router)
-app.include_router(clinical_ai_router)
-app.include_router(feedback_router)
-# Mount admin sub-routers (Phase 2: 9 existing; Phase 4: 4 new)
-app.include_router(admin_subscriptions_router)
-app.include_router(admin_accountants_router)
-app.include_router(admin_prompts_router)
-app.include_router(admin_onboarding_router)
-app.include_router(admin_billing_router)
-app.include_router(admin_features_router)
-app.include_router(admin_ai_pricing_router)
-app.include_router(admin_branding_router)
-app.include_router(admin_agentos_router)
-app.include_router(admin_overview_router)
-app.include_router(admin_psychologists_support_router)
-app.include_router(admin_approvals_router)
-app.include_router(admin_ai_tool_calls_router)
-# Monolithic admin.py for remaining routes (whatsapp/auth-instance, orb-config)
-app.include_router(admin_router)
 app.include_router(auth_public_router)
-app.include_router(accountants_public_router)
+
+# === DORMANT routers (disabled 2026-05-30) ===
+# app.include_router(usage_router)
+# app.include_router(attendance_router)
+# app.include_router(invitations_router)
+# app.include_router(ai_router)
+# app.include_router(clinical_ai_router)
+# app.include_router(feedback_router)
+# app.include_router(admin_subscriptions_router)
+# app.include_router(admin_accountants_router)
+# app.include_router(admin_prompts_router)
+# app.include_router(admin_onboarding_router)
+# app.include_router(admin_billing_router)
+# app.include_router(admin_features_router)
+# app.include_router(admin_ai_pricing_router)
+# app.include_router(admin_branding_router)
+# app.include_router(admin_agentos_router)
+# app.include_router(admin_overview_router)
+# app.include_router(admin_psychologists_support_router)
+# app.include_router(admin_approvals_router)
+# app.include_router(admin_ai_tool_calls_router)
+# app.include_router(admin_router)
+# app.include_router(accountants_public_router)
 
 
 # Configurar jobs periódicos
