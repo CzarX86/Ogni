@@ -1,5 +1,6 @@
 import { ref, onUnmounted } from "vue";
 import { whatsappService, type ChatMessage } from "@/services/whatsapp";
+import { user } from "@/composables/useAuth";
 
 export function useChat(patientId: string) {
     const messages = ref<ChatMessage[]>([]);
@@ -32,23 +33,19 @@ export function useChat(patientId: string) {
     };
 
     const sendMessage = async (body: string) => {
-        try {
-            const result = await whatsappService.sendMessage(patientId, body);
-            // Optimistic insert
-            messages.value.push({
-                id: result.message_id || crypto.randomUUID(),
-                psychologist_id: "",
-                patient_id: patientId,
-                direction: "outbound",
-                body,
-                status: "sent",
-                whatsapp_message_id: null,
-                created_at: new Date().toISOString(),
-            });
-            return result;
-        } catch (e: any) {
-            throw e;
-        }
+        const result = await whatsappService.sendMessage(patientId, body);
+        // Optimistic insert
+        messages.value.push({
+            id: result.message_id || crypto.randomUUID(),
+            psychologist_id: user.value?.id || "",
+            patient_id: patientId,
+            direction: "outbound",
+            body,
+            status: "sent",
+            whatsapp_message_id: null,
+            created_at: new Date().toISOString(),
+        });
+        return result;
     };
 
     const refreshUnreadCount = async () => {
