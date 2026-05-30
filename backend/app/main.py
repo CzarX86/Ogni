@@ -117,7 +117,7 @@ async def check_whatsapp_reminders():
                 settings = psychologist.get("settings") or {}
                 whatsapp_settings = settings.get("whatsapp", {}) if isinstance(settings.get("whatsapp"), dict) else {}
 
-                reminder_key = f"reminders_{reminder['event_type']}_enabled"
+                reminder_key = f"reminders_{reminder['event_type'].split('_', 1)[1]}_enabled"
                 if not whatsapp_settings.get(reminder_key, True):
                     continue
 
