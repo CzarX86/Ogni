@@ -280,17 +280,6 @@ def _resolve_phone_fallback(user: Dict) -> Optional[str]:
     phone_from_token = user.get("phone_number")
     if isinstance(phone_from_token, str) and phone_from_token.strip():
         return phone_from_token.strip()
-
-    uid = user.get("uid")
-    if not uid:
-        return None
-
-    supabase = get_supabase_client()
-    result = supabase.table("auth_phone_identities").select("phone").eq("uid", uid).limit(1).execute()
-    if result.data:
-        phone = result.data[0].get("phone")
-        if isinstance(phone, str) and phone.strip():
-            return phone.strip()
     return None
 
 
@@ -403,7 +392,7 @@ async def get_me(user: Dict = Depends(get_current_user)):
             **avatar_fields,
             settings=_default_settings_payload()
         )
-        supabase.table("psychologists").insert(default_profile.model_dump()).execute()
+        supabase.table("psychologists").insert(default_profile.model_dump(mode="json")).execute()
         return default_profile
 
     avatar_fields = await build_psychologist_avatar_fields(
@@ -596,7 +585,8 @@ async def update_profile(
             allow_whatsapp_lookup=not defer_avatar_refresh,
         )
         payload = {**profile_data, **avatar_fields}
-        if not payload.get("email") and user.get("email"):
+        existing_email = (existing.email if existing else None) or payload.get("email")
+        if not existing_email and user.get("email"):
             payload["email"] = user.get("email")
 
         # This will merge the provided fields into the psychologist document
