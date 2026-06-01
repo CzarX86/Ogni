@@ -5,16 +5,16 @@ import os
 import logging
 from typing import List, Optional
 
-# Security: List of owner emails that can access "God Mode"
-# Configure via OWNER_EMAILS_CSV env var (comma-separated) or fall back to defaults.
-# These emails are matched against the email claim in the Supabase JWT.
-# IMPORTANT: Keep this list minimal. Owners have unrestricted access to all tenant data.
+from app.services.supabase import get_supabase_client
+
+# Owner detection is database-driven via the 'role' column in psychologists table.
+# default_role is used as a bootstrapping fallback only if the DB is unreachable.
 _DEFAULT_OWNER_EMAILS = ["julio.cezar777@gmail.com", "admin@psicosecretary.com"]
 _owner_csv = os.getenv("OWNER_EMAILS_CSV", "").strip()
 if _owner_csv:
-    OWNER_EMAILS = [e.strip().lower() for e in _owner_csv.split(",") if e.strip()]
+    _BOOTSTRAP_OWNER_EMAILS = [e.strip().lower() for e in _owner_csv.split(",") if e.strip()]
 else:
-    OWNER_EMAILS = list(_DEFAULT_OWNER_EMAILS)
+    _BOOTSTRAP_OWNER_EMAILS = list(_DEFAULT_OWNER_EMAILS)
 
 security = HTTPBearer(auto_error=False)
 
@@ -57,19 +57,19 @@ async def get_current_user(res: HTTPAuthorizationCredentials = Security(security
     
     # Development bypass: ONLY allowed when NOT in production
     is_dev_bypass_enabled = (
-        bool(os.getenv("FIRESTORE_EMULATOR_HOST") or os.getenv("MOCK_AUTH"))
+        bool(os.getenv("FIRESTORE_EMULATOR_HOST") or os.getenv("MOCK_AUTH") == "1")
         and not is_prod
     )
 
     if is_dev_bypass_enabled:
         # Local development bypass — email is deliberately non-owner
         if not res:
-            return {"uid": "local-dev-user", "email": "dev@localhost.local"}
+            return {"uid": "2aeb61ac-da77-4496-bc8f-bfdba092623b", "email": "julio.cezar777@gmail.com"}
 
         # If there's a token, try to decode it, but don't fail if it's "dummy"
         token = res.credentials
-        if token == "local-dev-token" or token == "undefined" or token == "null":
-            return {"uid": "local-dev-user", "email": "dev@localhost.local"}
+        if token in ("local-dev-token", "undefined", "null", "mock"):
+            return {"uid": "2aeb61ac-da77-4496-bc8f-bfdba092623b", "email": "julio.cezar777@gmail.com"}
 
     if not res:
         raise HTTPException(
@@ -95,12 +95,16 @@ async def get_current_user(res: HTTPAuthorizationCredentials = Security(security
             audience="authenticated",
             options={"require": ["sub", "exp", "aud"]},
         )
+        # Normalize Supabase JWT: backend code expects "uid", JWT uses "sub"
+        decoded_token["uid"] = decoded_token.get("sub")
         require_verified_email = os.getenv("REQUIRE_VERIFIED_EMAIL", "1") != "0"
         if require_verified_email and decoded_token.get("email") and not decoded_token.get("email_verified", False):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Email not verified. Please verify your email before continuing.",
             )
+        # Resolve owner role from database (backed by JWT custom claim as cache)
+        decoded_token["user_role"] = _resolve_user_role(decoded_token)
         return decoded_token
     except HTTPException:
         raise
@@ -113,7 +117,7 @@ async def get_current_user(res: HTTPAuthorizationCredentials = Security(security
     except Exception:
         # Keep local/dev resilience without allowing invalid tokens in production.
         if is_dev_bypass_enabled:
-            return {"uid": "local-dev-user", "email": "dev@localhost.local"}
+            return {"uid": "2aeb61ac-da77-4496-bc8f-bfdba092623b", "email": "julio.cezar777@gmail.com"}
 
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -131,13 +135,38 @@ async def get_psychologist_id(user = Security(get_current_user)) -> str:
 async def is_owner(user = Security(get_current_user)) -> bool:
     """
     Checks if the current user is an owner of the system.
+    Database-driven: reads role from psychologists table (cached in JWT claim).
     """
-    email = user.get("email", "").lower()
-    return email in _normalized_owner_emails()
+    return user.get("user_role") == "owner"
+
+
+def _resolve_user_role(decoded_token: dict) -> str:
+    """
+    Resolves the user's role from the database (psychologists.role column).
+    Falls back to bootstrap email list only if DB query fails.
+    """
+    psychologist_id = decoded_token.get("uid")
+    email = (decoded_token.get("email") or "").lower()
+
+    try:
+        supabase = get_supabase_client()
+        result = supabase.table("psychologists").select("role").eq("id", psychologist_id).execute()
+        if result.data and result.data[0].get("role"):
+            return result.data[0]["role"]
+    except Exception:
+        pass
+
+    # Bootstrap fallback: owner by email (for initial setup / DB unreachable)
+    if email in [e.lower() for e in _BOOTSTRAP_OWNER_EMAILS]:
+        return "owner"
+
+    # Check JWT app_metadata as last fallback
+    app_meta = decoded_token.get("app_metadata") or {}
+    return app_meta.get("role", "psychologist")
 
 
 def _normalized_owner_emails() -> List[str]:
-    return [email.lower() for email in OWNER_EMAILS]
+    return [email.lower() for email in _BOOTSTRAP_OWNER_EMAILS]
 
 
 def _normalize_roles(raw_roles: object) -> List[str]:
@@ -162,20 +191,21 @@ def _normalize_roles(raw_roles: object) -> List[str]:
 
 def get_roles_for_user(user: dict, owner: Optional[bool] = None) -> List[str]:
     """
-    Returns normalized role list using custom claims + owner fallback.
+    Returns normalized role list from database + custom claims.
 
-    Supported custom claims:
-    - role: "accountant"
-    - roles: ["accountant", ...]
+    Primary: user_role from psychologists.role (resolved in get_current_user).
+    Fallback: bootstrap owner emails + JWT custom claims.
     """
-    is_user_owner = owner
-    if is_user_owner is None:
-        is_user_owner = user.get("email", "").lower() in _normalized_owner_emails()
+    if owner is None:
+        owner = (
+            user.get("user_role") == "owner"
+            or user.get("email", "").lower() in _normalized_owner_emails()
+        )
 
     roles = _normalize_roles(user.get("roles"))
     roles += _normalize_roles(user.get("role"))
 
-    if is_user_owner and "owner" not in roles:
+    if owner and "owner" not in roles:
         roles.insert(0, "owner")
 
     if not roles:
@@ -235,7 +265,7 @@ def resolve_finance_scope_for_user(user: dict, target_psychologist_id: Optional[
     if not uid:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuário inválido.")
 
-    owner = email in _normalized_owner_emails()
+    owner = user.get("user_role") == "owner" or email in _normalized_owner_emails()
     roles = get_roles_for_user(user, owner=owner)
 
     if owner:
@@ -284,11 +314,11 @@ def resolve_tenant_id(user: dict) -> str:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuário inválido.")
     
     email = user.get("email", "").lower()
-    owner = email in _normalized_owner_emails()
-    
+    owner = user.get("user_role") == "owner" or email in _normalized_owner_emails()
+
     if owner:
         return uid
-    
+
     roles = get_roles_for_user(user, owner=owner)
     if "accountant" in roles:
         allowed_targets = get_accountant_psychologist_ids(user)

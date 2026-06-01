@@ -1,7 +1,7 @@
 import os
 from typing import Any, Dict, List, Optional
 
-from app.services.auth import OWNER_EMAILS
+from app.services.auth import _BOOTSTRAP_OWNER_EMAILS as _AUTH_BOOTSTRAP_OWNER_EMAILS
 
 
 def _normalized_csv_env(name: str) -> List[str]:
@@ -27,7 +27,7 @@ def _normalized_shared_uids() -> List[str]:
 
 def _normalized_owner_emails() -> List[str]:
     normalized: List[str] = []
-    for email in OWNER_EMAILS:
+    for email in _AUTH_BOOTSTRAP_OWNER_EMAILS:
         value = str(email or "").strip().lower()
         if value and value not in normalized:
             normalized.append(value)
