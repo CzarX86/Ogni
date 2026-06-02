@@ -395,12 +395,43 @@ async def get_me(user: Dict = Depends(get_current_user)):
 
     phone_fallback = _resolve_phone_fallback(user)
     if not psychologist:
+        # Fallback: lookup by email (handles MOCK_AUTH UID mismatch)
+        user_email = user.get("email")
+        if user_email:
+            email_result = supabase.table("psychologists") \
+                .select("*") \
+                .eq("email", user_email) \
+                .maybe_single() \
+                .execute()
+            if email_result.data:
+                psychologist = Psychologist(**_sanitize_psychologist_data(email_result.data[0]))
+                # Update avatar fields for the existing record
+                avatar_fields = await build_psychologist_avatar_fields(
+                    payload={},
+                    psychologist_id=psychologist.id,
+                    existing=psychologist.model_dump(),
+                    auth_user=user,
+                )
+                has_avatar_updates = any(getattr(psychologist, key, None) != value for key, value in avatar_fields.items())
+                if has_avatar_updates or phone_fallback:
+                    update_payload = {}
+                    if has_avatar_updates:
+                        update_payload.update(avatar_fields)
+                    if phone_fallback and not psychologist.phone:
+                        update_payload["phone"] = phone_fallback
+                    if update_payload:
+                        supabase.table("psychologists").update(update_payload).eq("id", psychologist.id).execute()
+                        refreshed = supabase.table("psychologists").select("*").eq("id", psychologist.id).execute()
+                        if refreshed.data:
+                            return Psychologist(**_sanitize_psychologist_data(refreshed.data[0]))
+                return psychologist
+
+        # No existing record found — create default psychologist profile
         avatar_fields = await build_psychologist_avatar_fields(
             payload={"email": user.get("email")},
             psychologist_id=psychologist_id,
             auth_user=user,
         )
-        # Create a default psychologist profile if not exists
         default_profile = Psychologist(
             id=psychologist_id,
             email=user.get("email"),

@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -488,11 +489,10 @@ async def verify_whatsapp_code(payload: WhatsAppCodeVerify):
     elif os.getenv("AUTH_LEGACY_WHATSAPP_SIGNUP") == "1":
         # Legacy fallback: create user + identity on verify-code (old behavior)
         try:
-            user_resp = supabase.auth.admin.create_user({
-                "phone": phone_e164,
-                "phone_confirm": True,
-                "user_metadata": {"provider": "whatsapp_otp"},
-            })
+            user_resp = await asyncio.to_thread(
+                supabase.auth.admin.create_user,
+                {"phone": phone_e164, "phone_confirm": True, "user_metadata": {"provider": "whatsapp_otp"}},
+            )
             uid = user_resp.user.id
             is_new_user = True
         except Exception as create_exc:
@@ -535,7 +535,7 @@ async def verify_whatsapp_code(payload: WhatsAppCodeVerify):
     # Look up email for the JWT (unified auth: single UID has both email and phone)
     user_email = ""
     try:
-        user_resp = supabase.auth.admin.get_user_by_id(uid)
+        user_resp = await asyncio.to_thread(supabase.auth.admin.get_user_by_id, uid)
         if user_resp and user_resp.user and user_resp.user.email:
             user_email = user_resp.user.email
     except Exception:
@@ -572,7 +572,7 @@ async def register_user(payload: RegisterRequest):
 
     # Check email availability
     try:
-        existing = supabase.auth.admin.list_users()
+        existing = await asyncio.to_thread(supabase.auth.admin.list_users)
         for u in existing:
             if u.email and u.email.lower() == email:
                 raise HTTPException(status_code=409, detail="Email ja cadastrado.")
@@ -601,13 +601,16 @@ async def register_user(payload: RegisterRequest):
     # Create user in Supabase Auth
     password = payload.password or secrets.token_urlsafe(32)
     try:
-        user_resp = supabase.auth.admin.create_user({
-            "email": email,
-            "password": password,
-            "email_confirm": True,
-            "user_metadata": {"name": name, "phone": phone_e164},
-            "app_metadata": {"role": "psychologist", "provider": "email", "providers": ["email"]},
-        })
+        user_resp = await asyncio.to_thread(
+            supabase.auth.admin.create_user,
+            {
+                "email": email,
+                "password": password,
+                "email_confirm": True,
+                "user_metadata": {"name": name, "phone": phone_e164},
+                "app_metadata": {"role": "psychologist", "provider": "email", "providers": ["email"]},
+            },
+        )
         uid = user_resp.user.id
     except Exception as exc:
         err_msg = str(exc).lower()
@@ -662,7 +665,7 @@ async def check_availability(email: str = "", phone: str = ""):
     if email:
         email_clean = email.strip().lower()
         try:
-            users = supabase.auth.admin.list_users()
+            users = await asyncio.to_thread(supabase.auth.admin.list_users)
             email_taken = any(
                 u.email and u.email.lower() == email_clean for u in users
             )
