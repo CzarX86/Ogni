@@ -1,8 +1,8 @@
--- Migration 00029: Consolidate phone identities for unified auth
+-- Migration 00030: Consolidate phone identities for unified auth
 -- Enforces unique phone constraint and adds lookup indexes for
 -- the unified email+WhatsApp single-UID auth system.
 --
--- Dependencies: 00028 (role column), auth_phone_identities table
+-- Dependencies: 00029 (role column), auth_phone_identities table
 
 -- 1. Remove duplicate phone identities (keep most recent by last_login_at)
 DELETE FROM public.auth_phone_identities a

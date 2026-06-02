@@ -1,4 +1,4 @@
--- Migration 00028: Add role column to psychologists table
+-- Migration 00029: Add role column to psychologists table
 -- Enables database-driven role resolution for the auth system.
 --
 -- Dependencies: 00002 (psychologists table), 00001 (handle_new_user function)
