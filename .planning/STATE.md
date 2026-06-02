@@ -2,14 +2,14 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: Phase 4 Complete
-last_updated: "2026-05-29T19:00:00.000Z"
+status: Phase 4 Complete + Auth Hardening
+last_updated: "2026-06-02T01:01:03.455Z"
 progress:
-  total_phases: 5
-  completed_phases: 4
+  total_phases: 4
+  completed_phases: 3
   total_plans: 24
-  completed_plans: 24
-  percent: 80
+  completed_plans: 23
+  percent: 75
 ---
 
 # State: PsicoSecretary
@@ -62,6 +62,9 @@ progress:
 3. LGPD consent infrastructure — needed before handling real patient data
 4. Evolution API webhook em localhost — precisa de ngrok ou tunnel para desenvolvimento
 5. Rate limiter ainda usa Firestore — postergado para fase futura
+6. `db reset` wipeia todos os usuários — usar `scripts/create_dev_user.py` para recriar owner
+7. Custom JWT (WhatsApp OTP) sem refresh token — 24h TTL fixo, sem revogação. Migrar para Supabase Auth nativo com refresh tokens no futuro
+8. `psychologists` table sem coluna `role` — role resolution depende exclusivamente de bootstrap emails + JWT app_metadata. Adicionar coluna `role` no futuro para sistema de permissões adequado
 
 ## Phase 4 Deliverables
 
@@ -81,5 +84,33 @@ progress:
 
 Fase 5: Multi-tenant SaaS. Próximo: `/gsd:discuss-phase 5` ou `/gsd:plan-phase 5`.
 
+## Auth Hardening (2026-06-01)
+
+Debug sessions resolvidos e fixes aplicados:
+
+| Debug | Root Cause | Fix |
+|-------|-----------|-----|
+| verify-code-500-create-user | Trigger handle_new_user() quebrava com email=NULL (WhatsApp). Fallback schema("auth") retornava 406. UUID aleatório quebrava JWT. | Migration 00025: email nullable, COALESCE, find_user_by_phone() RPC. auth_public.py: RPC fallback + logging. |
+| psychologist-email-empty | Pydantic EmailStr rejeita '' do banco. WhatsApp users sem email. | Migration 00026: nullif() no trigger. schemas.py: field_validator email. psychologists.py: _sanitize helper. |
+| ui-preferences-401 | Local Supabase assina JWT com ES256, backend só validava HS256. | auth.py: JWKS fetch + ES256/RS256 verification + kid cache. |
+| integrations-qrcode-not-loading | AUTH_WHATSAPP_INSTANCE_NAME não configurada no .env. | Variável adicionada ao .env. |
+| verify-code-authUser-undefined | Mesma causa raiz do 500. authUser undefined = JWT sub aleatório não batia com psychologists.id. | Resolvido pelo fix do 500. |
+
+Migrations novas:
+
+- `00025_fix_whatsapp_auth_trigger.sql` — nullable email + COALESCE + find_user_by_phone RPC
+- `00026_fix_handle_new_user_empty_email.sql` — nullif() para evitar '' no email
+
+Scripts novos:
+
+- `scripts/create_dev_user.py` — recria owner user após db reset
+
+Intel files:
+
+- `.planning/intel/auth-system.md` — arquitetura completa de auth
+- `.planning/intel/database-triggers.md` — triggers e fragilidades
+- `.planning/intel/failure-patterns.md` — padrões de falha conhecidos
+- `.planning/intel/architecture.md` — arquitetura full-stack
+
 ---
-*Last updated: 2026-05-29 after Phase 4 execution*
+*Last updated: 2026-06-02 after auth hardening*
