@@ -54,6 +54,7 @@ provide('globalLogout', handleGlobalLogout)
 </script>
 
 <template>
+  <Toaster position="top-right" richColors />
   <LogoutOverlay :active="isLoggingOut" :userName="logoutUserName" />
   <MagneticTooltip />
 
@@ -65,13 +66,12 @@ provide('globalLogout', handleGlobalLogout)
     </RouterView>
   </div>
 
-  <div v-else class="min-h-screen flex flex-col bg-slate-50/50 relative z-0">
-    <Toaster position="top-right" richColors />
+  <div v-else class="h-[100dvh] flex flex-col bg-slate-50/50 relative z-0 overflow-hidden">
     <!-- Top Navigation -->
     <Navbar v-if="user && !isOnboardingPage" />
 
     <!-- Main Content Area -->
-    <div :class="mainContentClass">
+    <div :class="[mainContentClass, 'overflow-y-auto']">
       <RouterView v-slot="{ Component }">
         <transition mode="out-in" name="fade">
           <component :is="Component" />

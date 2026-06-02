@@ -325,13 +325,13 @@ onMounted(async () => {
       </aside>
 
       <!-- Content Area -->
-      <main class="flex-1 w-full min-h-[500px] animate-fade-in-up delay-100">
+      <main class="flex-1 w-full min-h-0 animate-fade-in-up delay-100">
         <!-- PERFIL -->
         <div v-if="activeCategory === 'perfil'">
           <Card class="app-card-soft mb-6">
             <CardHeader class="border-b border-slate-200/20 pb-6 bg-paper-darker/50">
               <div class="flex items-center gap-4">
-                <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center">
+                <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center shadow-lg shadow-slate-900/20">
                   <User class="w-6 h-6" />
                 </div>
                 <div>
@@ -400,7 +400,7 @@ onMounted(async () => {
           <Card class="app-card-soft flex flex-col hover:shadow-md hover:scale-[1.01] transition-all duration-500">
             <CardHeader class="border-b border-slate-200/20 pb-6 bg-paper-darker/50">
               <div class="flex items-center gap-4">
-                <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center">
+                <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center shadow-lg shadow-slate-900/20">
                   <Calendar class="w-6 h-6" />
                 </div>
                 <div>
@@ -426,7 +426,7 @@ onMounted(async () => {
           <Card class="app-card-soft flex flex-col hover:shadow-md hover:scale-[1.01] transition-all duration-500 animate-fade-in-up delay-75">
             <CardHeader class="border-b border-slate-200/20 pb-6 bg-paper-darker/50">
               <div class="flex items-center gap-4">
-                <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center">
+                <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center shadow-lg shadow-slate-900/20">
                   <ShieldCheck class="w-6 h-6" />
                 </div>
                 <div>
@@ -458,7 +458,7 @@ onMounted(async () => {
           <Card class="app-card-soft flex flex-col hover:shadow-md hover:scale-[1.01] transition-all duration-500">
             <CardHeader class="border-b border-slate-200/20 pb-6 bg-paper-darker/50">
               <div class="flex items-center gap-4">
-                <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center">
+                <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center shadow-lg shadow-slate-900/20">
                   <Layout class="w-6 h-6" />
                 </div>
                 <div>
@@ -494,57 +494,110 @@ onMounted(async () => {
         </div>
 
         <!-- INTERFACE -->
-        <div v-if="activeCategory === 'interface'" class="grid grid-cols-1 gap-6">
-          <Card class="app-card-soft flex flex-col hover:shadow-md hover:scale-[1.01] transition-all duration-500">
+        <div v-if="activeCategory === 'interface'">
+          <Card class="app-card-soft flex flex-col hover:shadow-md transition-all duration-500">
             <CardHeader class="border-b border-slate-200/20 pb-6 bg-paper-darker/50">
-              <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center mb-4 shadow-lg shadow-slate-900/20">
-                <Bot class="w-6 h-6" />
+              <div class="flex items-center gap-4">
+                <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center shadow-lg shadow-slate-900/20">
+                  <Palette class="w-6 h-6" />
+                </div>
+                <div>
+                  <CardTitle class="text-xl font-bold text-slate-800">Aparência & Interface</CardTitle>
+                  <CardDescription class="text-slate-600">Personalize o estilo visual, comportamento e densidade do assistente Ogni.</CardDescription>
+                </div>
               </div>
-              <CardTitle class="text-xl font-bold text-slate-800">Assistente Visual</CardTitle>
-              <CardDescription class="text-slate-600">Aparência e posição da IA na interface.</CardDescription>
             </CardHeader>
-            <CardContent class="flex flex-col gap-6 pt-8">
-              <div class="grid gap-3">
-                <Label class="ml-1 text-slate-500 font-black uppercase tracking-widest text-[10px]">Estilo Estético</Label>
-                <Select v-model="orbStyle">
-                  <SelectTrigger class="rounded-[1.25rem] bg-white border-slate-100 h-14 shadow-sm focus:ring-slate-200">
-                    <SelectValue placeholder="Escolha o estilo" />
-                  </SelectTrigger>
-                  <SelectContent class="rounded-[1.25rem] border-slate-200 shadow-xl">
-                    <SelectItem value="liquid">Liquid Ink (Orgânico)</SelectItem>
-                    <SelectItem value="rorschach">Symmetric Rorschach (Simétrico)</SelectItem>
-                  </SelectContent>
-                </Select>
+            <CardContent class="p-8 space-y-8">
+              <!-- Estilo Estético -->
+              <div class="space-y-4">
+                <Label class="ml-1 text-slate-500 font-black uppercase tracking-widest text-[10px]">Estilo Estético da Orbe</Label>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <button 
+                    v-for="style in [
+                      { id: 'liquid', name: 'Liquid Ink (Orgânico)', desc: 'Forma fluida, orgânica e reativa que se deforma suavemente.', icon: Wand2 },
+                      { id: 'rorschach', name: 'Rorschach Simétrico', desc: 'Estética clássica inspirada no teste de Rorschach.', icon: Palette }
+                    ]"
+                    :key="style.id"
+                    @click="orbStyle = style.id"
+                    :class="[
+                      'flex items-start gap-4 p-5 rounded-[1.5rem] text-left border transition-all duration-300 cursor-pointer hover:scale-[1.02] active:scale-95',
+                      orbStyle === style.id
+                        ? 'bg-slate-900 border-slate-900 text-white shadow-md shadow-slate-900/10'
+                        : 'bg-white/60 border-slate-100 hover:border-slate-300 hover:bg-white text-slate-800 shadow-sm'
+                    ]"
+                  >
+                    <div :class="['w-10 h-10 rounded-xl flex items-center justify-center shrink-0', orbStyle === style.id ? 'bg-white/10 text-white' : 'bg-slate-100 text-slate-500']">
+                      <component :is="style.icon" class="w-5 h-5" />
+                    </div>
+                    <div>
+                      <p :class="['font-bold text-sm', orbStyle === style.id ? 'text-white' : 'text-slate-800']">{{ style.name }}</p>
+                      <p :class="['text-xs mt-0.5 leading-relaxed', orbStyle === style.id ? 'text-slate-400' : 'text-slate-500']">{{ style.desc }}</p>
+                    </div>
+                  </button>
+                </div>
               </div>
 
-              <div class="grid gap-3">
+              <Separator class="opacity-30" />
+
+              <!-- Posição -->
+              <div class="space-y-4">
                 <Label class="ml-1 text-slate-500 font-black uppercase tracking-widest text-[10px]">Posição na Interface</Label>
-                <Select v-model="orbPosition">
-                  <SelectTrigger class="rounded-[1.25rem] bg-white border-slate-100 h-14 shadow-sm focus:ring-slate-200">
-                    <SelectValue placeholder="Escolha a posição" />
-                  </SelectTrigger>
-                  <SelectContent class="rounded-[1.25rem] border-slate-200 shadow-xl">
-                    <SelectItem value="navbar">Barra de Navegação (Topo)</SelectItem>
-                    <SelectItem value="bottom-right">Canto Inferior Direito</SelectItem>
-                  </SelectContent>
-                </Select>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <button 
+                    v-for="pos in [
+                      { id: 'navbar', name: 'Barra de Navegação', desc: 'Integrado perfeitamente na barra superior de navegação.', icon: Layout },
+                      { id: 'bottom-right', name: 'Canto Inferior Direito', desc: 'Orbe flutuante clássico que acompanha a rolagem da tela.', icon: Bot }
+                    ]"
+                    :key="pos.id"
+                    @click="orbPosition = pos.id"
+                    :class="[
+                      'flex items-start gap-4 p-5 rounded-[1.5rem] text-left border transition-all duration-300 cursor-pointer hover:scale-[1.02] active:scale-95',
+                      orbPosition === pos.id
+                        ? 'bg-slate-900 border-slate-900 text-white shadow-md shadow-slate-900/10'
+                        : 'bg-white/60 border-slate-100 hover:border-slate-300 hover:bg-white text-slate-800 shadow-sm'
+                    ]"
+                  >
+                    <div :class="['w-10 h-10 rounded-xl flex items-center justify-center shrink-0', orbPosition === pos.id ? 'bg-white/10 text-white' : 'bg-slate-100 text-slate-500']">
+                      <component :is="pos.icon" class="w-5 h-5" />
+                    </div>
+                    <div>
+                      <p :class="['font-bold text-sm', orbPosition === pos.id ? 'text-white' : 'text-slate-800']">{{ pos.name }}</p>
+                      <p :class="['text-xs mt-0.5 leading-relaxed', orbPosition === pos.id ? 'text-slate-400' : 'text-slate-500']">{{ pos.desc }}</p>
+                    </div>
+                  </button>
+                </div>
               </div>
 
-              <div class="grid gap-3">
+              <Separator class="opacity-30" />
+
+              <!-- Densidade -->
+              <div class="space-y-4">
                 <Label class="ml-1 text-slate-500 font-black uppercase tracking-widest text-[10px]">Densidade da Interface</Label>
-                <Select v-model="uiDensity">
-                  <SelectTrigger class="rounded-[1.25rem] bg-white border-slate-100 h-14 shadow-sm focus:ring-slate-200">
-                    <SelectValue placeholder="Escolha o nível de respiro" />
-                  </SelectTrigger>
-                  <SelectContent class="rounded-[1.25rem] border-slate-200 shadow-xl">
-                    <SelectItem value="compact">Compacto (mais informação)</SelectItem>
-                    <SelectItem value="comfortable">Confortável (equilibrado)</SelectItem>
-                    <SelectItem value="spacious">Arejado (mais respiro)</SelectItem>
-                  </SelectContent>
-                </Select>
-                <p class="text-xs text-slate-500 leading-relaxed">
-                  Ajusta globalmente o espaçamento entre elementos, altura dos controles e ritmo visual das telas.
-                </p>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <button 
+                    v-for="density in [
+                      { id: 'compact', name: 'Compacto', desc: 'Espaçamentos curtos com foco em densidade de informações.', icon: Zap },
+                      { id: 'comfortable', name: 'Confortável', desc: 'Equilíbrio ideal entre respiro visual e ritmo de leitura.', icon: Sparkles },
+                      { id: 'spacious', name: 'Arejado', desc: 'Espaçamentos generosos para máxima clareza e leveza.', icon: Layout }
+                    ]"
+                    :key="density.id"
+                    @click="uiDensity = density.id"
+                    :class="[
+                      'flex flex-col items-start gap-4 p-5 rounded-[1.5rem] text-left border transition-all duration-300 cursor-pointer hover:scale-[1.02] active:scale-95',
+                      uiDensity === density.id
+                        ? 'bg-slate-900 border-slate-900 text-white shadow-md shadow-slate-900/10'
+                        : 'bg-white/60 border-slate-100 hover:border-slate-300 hover:bg-white text-slate-800 shadow-sm'
+                    ]"
+                  >
+                    <div :class="['w-10 h-10 rounded-xl flex items-center justify-center shrink-0', uiDensity === density.id ? 'bg-white/10 text-white' : 'bg-slate-100 text-slate-500']">
+                      <component :is="density.icon" class="w-5 h-5" />
+                    </div>
+                    <div>
+                      <p :class="['font-bold text-sm', uiDensity === density.id ? 'text-white' : 'text-slate-800']">{{ density.name }}</p>
+                      <p :class="['text-xs mt-1 leading-relaxed', uiDensity === density.id ? 'text-slate-400' : 'text-slate-500']">{{ density.desc }}</p>
+                    </div>
+                  </button>
+                </div>
               </div>
             </CardContent>
           </Card>
@@ -553,17 +606,21 @@ onMounted(async () => {
         <!-- IA -->
         <div v-if="activeCategory === 'ia'">
           <Card class="app-card-soft flex flex-col hover:shadow-md transition-all duration-500 max-w-2xl">
-            <CardHeader class="border-b border-slate-200/20 pb-8 bg-slate-50/30">
-              <div class="w-14 h-14 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center mb-6">
-                <Wand2 class="w-8 h-8" />
+            <CardHeader class="border-b border-slate-200/20 pb-6 bg-paper-darker/50">
+              <div class="flex items-center gap-4">
+                <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center shadow-lg shadow-slate-900/20">
+                  <Bot class="w-6 h-6" />
+                </div>
+                <div>
+                  <CardTitle class="text-xl font-bold text-slate-800">Motor de Inteligência</CardTitle>
+                  <CardDescription class="text-slate-600">Selecione o cérebro que processa suas solicitações.</CardDescription>
+                </div>
               </div>
-              <CardTitle class="text-2xl font-bold text-slate-800">Motor de Inteligência</CardTitle>
-              <CardDescription class="text-slate-500 text-base">Selecione o cérebro que processa suas solicitações.</CardDescription>
             </CardHeader>
             <CardContent class="p-8 space-y-8">
               <div class="grid gap-4">
                 <Label for="model" class="ml-1 text-slate-500 font-black uppercase tracking-widest text-[10px]">Modelo de Linguagem (LLM)</Label>
-                <div class="grid grid-cols-1 gap-3">
+                <div class="grid grid-cols-1 gap-4">
                   <button 
                     v-for="model in [
                       { id: 'gpt-4o-mini', name: 'OpenAI GPT-4o Mini', desc: 'Rápido e eficiente para tarefas simples.', icon: Zap },
@@ -573,21 +630,21 @@ onMounted(async () => {
                     :key="model.id"
                     @click="settings.ai_model = model.id"
                     :class="[
-                      'flex items-start gap-4 p-5 rounded-[1.25rem] text-left border transition-all duration-300',
+                      'flex items-start gap-4 p-5 rounded-[1.5rem] text-left border transition-all duration-300 cursor-pointer hover:scale-[1.02] active:scale-95',
                       settings.ai_model === model.id
-                        ? 'bg-slate-800 border-slate-700 shadow-md shadow-slate-800/10'
-                        : 'bg-white/60 border-slate-100 hover:border-slate-300 hover:bg-white'
+                        ? 'bg-slate-900 border-slate-900 text-white shadow-md shadow-slate-900/10'
+                        : 'bg-white/60 border-slate-100 hover:border-slate-300 hover:bg-white text-slate-800 shadow-sm'
                     ]"
                   >
-                    <div :class="['w-10 h-10 rounded-xl flex items-center justify-center shrink-0', settings.ai_model === model.id ? 'bg-white/10 text-white' : 'bg-slate-100 text-slate-400']">
+                    <div :class="['w-10 h-10 rounded-xl flex items-center justify-center shrink-0', settings.ai_model === model.id ? 'bg-white/10 text-white' : 'bg-slate-100 text-slate-500']">
                       <component :is="model.icon" class="w-5 h-5" />
                     </div>
                     <div>
                       <p :class="['font-bold text-sm', settings.ai_model === model.id ? 'text-white' : 'text-slate-800']">{{ model.name }}</p>
-                      <p :class="['text-xs mt-0.5', settings.ai_model === model.id ? 'text-slate-400' : 'text-slate-500']">{{ model.desc }}</p>
+                      <p :class="['text-xs mt-0.5 leading-relaxed', settings.ai_model === model.id ? 'text-slate-400' : 'text-slate-500']">{{ model.desc }}</p>
                     </div>
                     <div v-if="settings.ai_model === model.id" class="ml-auto">
-                      <div class="w-5 h-5 rounded-full bg-emerald-500 flex items-center justify-center">
+                      <div class="w-5 h-5 rounded-full bg-emerald-500 flex items-center justify-center shadow-sm">
                         <ChevronRight class="w-3 h-3 text-white" />
                       </div>
                     </div>
@@ -599,48 +656,59 @@ onMounted(async () => {
         </div>
 
         <!-- CONTRATOS -->
-        <div v-if="activeCategory === 'contratos'" class="space-y-6">
-          <header class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 px-2">
-            <div>
-              <h3 class="text-xl font-bold text-slate-800">Modelo de Contrato Terapêutico</h3>
-              <p class="text-sm text-slate-500">Estas cláusulas serão apresentadas para aceite digital do paciente.</p>
-            </div>
-            <Button variant="outline" size="sm" class="rounded-full gap-2 bg-white border-slate-200 shadow-sm h-11 px-6 hover:scale-105 active:scale-95 transition-all text-indigo-600 font-bold border-2" @click="generateDraft" :disabled="isDrafting">
-              <Sparkles class="w-4 h-4 shrink-0" />
-              <span>{{ isDrafting ? 'Gerando...' : 'Pedir Draft à IA' }}</span>
-            </Button>
-          </header>
-
-          <div class="grid grid-cols-1 gap-6">
-            <div v-for="(section, idx) in settings.base_contract" :key="idx" class="group relative animate-fade-in-up" :style="{ animationDelay: `${idx * 50}ms` }">
-               <Card class="app-card-soft hover:shadow-md transition-all duration-300">
-                 <CardHeader class="pb-2 flex flex-row items-center justify-between">
-                    <Input v-model="section.title" class="bg-transparent border-none p-0 h-auto font-bold text-lg text-slate-800 focus-visible:ring-0 w-full" placeholder="Título da Seção..." />
-                    <Button variant="ghost" size="icon" class="h-10 w-10 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-full shrink-0" @click="removeSection(idx)">
-                       <Trash2 class="w-5 h-5" />
-                    </Button>
-                 </CardHeader>
-                 <CardContent class="pb-6">
-                   <Textarea v-model="section.content" class="min-h-[160px] bg-white/50 border border-slate-100 rounded-[1.25rem] resize-none text-slate-600 text-sm leading-relaxed p-6 focus:ring-slate-300 transition-all" placeholder="Escreva o conteúdo da cláusula aqui..." />
-                 </CardContent>
-               </Card>
-            </div>
-            
-            <button @click="addSection" class="w-full min-h-[120px] rounded-[2rem] border-2 border-dashed border-slate-200 hover:border-slate-400 hover:bg-white/60 flex flex-col items-center justify-center gap-3 text-slate-400 transition-all group">
-              <div class="w-12 h-12 rounded-full border-2 border-dashed border-slate-200 flex items-center justify-center group-hover:bg-slate-100 group-hover:border-slate-400 transition-all">
-                <Plus class="w-6 h-6 " />
+        <div v-if="activeCategory === 'contratos'">
+          <Card class="app-card-soft">
+            <CardHeader class="border-b border-slate-200/20 pb-6 bg-paper-darker/50">
+              <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 w-full">
+                <div class="flex items-center gap-4">
+                  <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center shadow-lg shadow-slate-900/20">
+                    <FileText class="w-6 h-6" />
+                  </div>
+                  <div>
+                    <CardTitle class="text-xl font-bold text-slate-800">Modelo de Contrato Terapêutico</CardTitle>
+                    <CardDescription class="text-slate-600">Estas cláusulas serão apresentadas para aceite digital do paciente.</CardDescription>
+                  </div>
+                </div>
+                <Button variant="neu" size="sm" class="rounded-full font-bold px-6 text-slate-800 hover:text-indigo-600 shadow-sm shrink-0" @click="generateDraft" :disabled="isDrafting">
+                  <Sparkles class="w-4 h-4 text-indigo-500 mr-2" />
+                  <span>{{ isDrafting ? 'Gerando...' : 'Pedir Draft à IA' }}</span>
+                </Button>
               </div>
-              <span class="font-bold text-xs uppercase tracking-widest group-hover:text-slate-600">Adicionar Nova Seção</span>
-            </button>
-          </div>
+            </CardHeader>
+            <CardContent class="p-8 space-y-6">
+              <div class="grid grid-cols-1 gap-6">
+                <div v-for="(section, idx) in settings.base_contract" :key="idx" class="group relative animate-fade-in-up" :style="{ animationDelay: `${idx * 50}ms` }">
+                  <div class="border border-slate-200/40 rounded-[1.5rem] bg-white/40 overflow-hidden hover:shadow-md transition-all duration-300">
+                    <div class="pb-3 flex flex-row items-center justify-between border-b border-slate-200/20 bg-paper-darker/30 px-6 py-4">
+                      <div class="flex items-center gap-3 flex-1">
+                        <FileText class="w-5 h-5 text-slate-400 shrink-0" />
+                        <Input v-model="section.title" class="bg-transparent border-none p-0 h-auto font-bold text-base text-slate-800 focus-visible:ring-0 w-full" placeholder="Título da Seção (ex: Cláusula de Faltas)..." />
+                      </div>
+                      <Button variant="ghost" size="icon" class="h-9 w-9 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-full shrink-0 transition-colors ml-2" @click="removeSection(idx)">
+                        <Trash2 class="w-4.5 h-4.5" />
+                      </Button>
+                    </div>
+                    <div class="p-6">
+                      <Textarea v-model="section.content" class="min-h-[160px] w-full bg-paper-darker/40 border border-slate-100 rounded-[1.25rem] resize-none text-slate-600 text-sm leading-relaxed p-5 focus:bg-white focus:ring-slate-300 transition-all focus:border-slate-200" placeholder="Escreva o conteúdo da cláusula aqui..." />
+                    </div>
+                  </div>
+                </div>
+                
+                <button @click="addSection" class="w-full min-h-[120px] rounded-[2rem] border-2 border-dashed border-slate-200/80 hover:border-indigo-300 hover:bg-indigo-50/20 flex flex-col items-center justify-center gap-3 text-slate-400 hover:text-indigo-600 transition-all group cursor-pointer bg-white/10">
+                  <div class="w-10 h-10 rounded-full bg-slate-900 text-white flex items-center justify-center shadow-md shadow-slate-900/10 group-hover:scale-110 transition-transform">
+                    <Plus class="w-5 h-5" />
+                  </div>
+                  <span class="font-black text-[10px] uppercase tracking-widest text-slate-500 group-hover:text-indigo-600">Adicionar Nova Cláusula</span>
+                </button>
+              </div>
+            </CardContent>
+          </Card>
         </div>
 
         <!-- WHATSAPP -->
-        <div v-if="activeCategory === 'whatsapp'" class="space-y-6">
+        <div v-if="activeCategory === 'whatsapp'" class="space-y-8">
           <WhatsappSettings />
-          <Separator class="my-8" />
           <WhatsAppNotificationToggles />
-          <Separator class="my-8" />
           <MessageTemplateEditor />
         </div>
 

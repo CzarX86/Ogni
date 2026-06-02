@@ -107,38 +107,40 @@ const isConnected = computed(() => status.value?.instance?.state === 'open')
 <template>
   <div class="space-y-6 animate-fade-in-up">
     <Card class="app-card-soft flex flex-col hover:shadow-md transition-all duration-500">
-      <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-50/30">
+      <CardHeader class="border-b border-slate-200/20 pb-6 bg-paper-darker/50">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-4">
-            <div class="w-12 h-12 rounded-2xl bg-green-100 text-green-600 flex items-center justify-center">
+            <div class="w-12 h-12 rounded-[1.25rem] bg-emerald-500 text-white flex items-center justify-center shadow-lg shadow-emerald-500/20">
               <MessageSquare class="w-6 h-6" />
             </div>
             <div>
               <CardTitle class="text-xl font-bold text-slate-800">WhatsApp Evolution</CardTitle>
-              <CardDescription class="text-slate-500">Conecte sua conta para permitir que a IA envie mensagens.</CardDescription>
+              <CardDescription class="text-slate-500 text-xs">Conecte sua conta para permitir que a IA envie mensagens.</CardDescription>
             </div>
           </div>
           <div :class="[
-            'rounded-full px-4 py-1 text-[10px] font-bold uppercase tracking-widest border transition-all duration-300',
+            'rounded-full px-4 py-1.5 text-[9px] font-black uppercase tracking-widest border transition-all duration-300 shadow-sm',
             isConnected 
-              ? 'bg-green-50 text-green-600 border-green-100' 
-              : 'bg-slate-50 text-slate-400 border-slate-100'
+              ? 'bg-emerald-500/10 text-emerald-600 border-emerald-200/50' 
+              : 'bg-slate-100 text-slate-400 border-slate-200/50'
           ]">
             {{ isConnected ? 'Conectado' : 'Desconectado' }}
           </div>
         </div>
       </CardHeader>
       
-      <CardContent class="app-card-body">
+      <CardContent class="p-8">
         <div class="flex flex-col md:flex-row gap-8 items-center">
           <!-- QR Code Section -->
-          <div v-if="!isConnected" class="app-square-panel bg-slate-100 flex items-center justify-center border-dashed border-slate-200 group">
+          <div v-if="!isConnected" class="app-square-panel bg-paper-darker/60 flex items-center justify-center border-2 border-dashed border-slate-200/80 rounded-[1.5rem] relative overflow-hidden shadow-inner shrink-0">
             <div v-if="qrCode" class="w-full h-full p-4 bg-white flex items-center justify-center">
-              <img :src="qrCode" alt="WhatsApp QR Code" class="max-w-full max-h-full" />
+              <img :src="qrCode" alt="WhatsApp QR Code" class="max-w-full max-h-full rounded-lg" />
             </div>
             <div v-else class="flex flex-col items-center gap-3 text-slate-400">
-              <QrCode class="w-12 h-12" />
-              <p class="text-[10px] font-bold uppercase tracking-widest text-center px-4">Aguardando Conexão</p>
+              <div class="w-12 h-12 rounded-full bg-slate-100/50 flex items-center justify-center border border-slate-200/30">
+                <QrCode class="w-6 h-6 text-slate-400" />
+              </div>
+              <p class="text-[9px] font-black uppercase tracking-widest text-center px-4">Aguardando Conexão</p>
             </div>
 
             <div v-if="isConnecting" class="absolute inset-0 bg-white/80 backdrop-blur-sm flex items-center justify-center">
@@ -147,16 +149,18 @@ const isConnected = computed(() => status.value?.instance?.state === 'open')
           </div>
 
           <!-- Connected State -->
-          <div v-else class="app-square-panel bg-green-50 flex flex-col items-center justify-center border-green-100 text-green-600">
-            <CheckCircle2 class="w-16 h-16 mb-4" />
-            <p class="font-bold">Pronto para uso</p>
-            <p class="text-[10px] uppercase tracking-widest opacity-60 mt-1">Sincronizado</p>
+          <div v-else class="app-square-panel bg-slate-900 text-white flex flex-col items-center justify-center border-slate-900 shadow-lg shadow-slate-900/10 rounded-[1.5rem] shrink-0">
+            <div class="w-16 h-16 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mb-3 animate-pulse">
+              <CheckCircle2 class="w-8 h-8" />
+            </div>
+            <p class="font-bold text-sm">Pronto para Uso</p>
+            <p class="text-[9px] uppercase tracking-widest text-emerald-400 font-black mt-1">Sincronizado</p>
           </div>
 
           <!-- Actions & Info -->
           <div class="flex-1 space-y-4 w-full">
-            <div class="app-panel-box space-y-3">
-              <h4 class="text-sm font-bold text-slate-700 flex items-center gap-2">
+            <div class="bg-paper-darker/50 border border-slate-200/20 p-5 rounded-[1.25rem] space-y-3">
+              <h4 class="text-xs font-black uppercase tracking-widest text-slate-700 flex items-center gap-2 font-ios">
                 <HelpCircle 
                   class="w-4 h-4 text-slate-400 cursor-help" 
                   @mouseenter="handleMouseEnter('A Evolution API permite que sua IA se comunique nativamente como se fosse você.')"
@@ -164,11 +168,11 @@ const isConnected = computed(() => status.value?.instance?.state === 'open')
                 />
                 Como funciona?
               </h4>
-              <ul class="text-xs text-slate-500 space-y-2 list-disc list-inside">
+              <ul class="text-xs text-slate-500 space-y-2 list-disc list-inside leading-relaxed">
                 <li>Abra o WhatsApp no seu celular</li>
-                <li>Toque em Dispositivos Conectados</li>
+                <li>Toque em <span class="font-bold">Dispositivos Conectados</span></li>
                 <li>Escaneie o QR Code ao lado</li>
-                <li>A IA agora pode confirmar agendamentos</li>
+                <li>A IA agora poderá enviar confirmações automáticas</li>
               </ul>
             </div>
 
@@ -177,11 +181,12 @@ const isConnected = computed(() => status.value?.instance?.state === 'open')
                 v-if="!isConnected" 
                 @click="startConnection" 
                 :disabled="isConnecting"
-                class="flex-1 rounded-2xl h-12 bg-slate-900 text-white font-bold hover:shadow-lg transition-all"
+                variant="neu"
+                class="flex-1 rounded-full h-12 text-slate-800 hover:text-indigo-600 font-bold shadow-sm"
                 @mouseenter="handleMouseEnter('Gerar um novo QR Code para pareamento.')"
                 @mouseleave="handleMouseLeave"
               >
-                <QrCode v-if="!isConnecting" class="w-4 h-4 mr-2" />
+                <QrCode v-if="!isConnecting" class="w-4 h-4 mr-2 text-indigo-500" />
                 {{ qrCode ? 'Recarregar QR' : 'Conectar WhatsApp' }}
               </Button>
               
@@ -190,7 +195,7 @@ const isConnected = computed(() => status.value?.instance?.state === 'open')
                 @click="disconnect" 
                 :disabled="isLoading"
                 variant="outline"
-                class="flex-1 rounded-2xl h-12 border-red-100 text-red-600 hover:bg-red-50 transition-all font-bold"
+                class="flex-1 rounded-full h-12 border-rose-200 text-rose-600 hover:bg-rose-50 transition-all font-bold"
                 @mouseenter="handleMouseEnter('Encerrar a sessão do WhatsApp no Ogni.')"
                 @mouseleave="handleMouseLeave"
               >
@@ -200,8 +205,8 @@ const isConnected = computed(() => status.value?.instance?.state === 'open')
 
               <Button 
                 @click="checkStatus" 
-                variant="ghost" 
-                class="w-12 h-12 rounded-2xl border border-slate-100"
+                variant="neu" 
+                class="w-12 h-12 rounded-full flex items-center justify-center text-slate-500 hover:text-indigo-600 shrink-0"
                 @mouseenter="handleMouseEnter('Atualizar status manualmente.')"
                 @mouseleave="handleMouseLeave"
               >
