@@ -26,7 +26,8 @@ import {
   Lock, 
   Unlock, 
   Zap, 
-  X 
+  X,
+  Archive
 } from 'lucide-vue-next'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
@@ -49,8 +50,20 @@ const patients = ref<any[]>([])
 const isLoading = ref(true)
 const isCreating = ref(false)
 const searchQuery = ref('')
+const currentFilter = ref<'active' | 'archived'>('active')
 
 const viewMode = ref<'list' | 'grid'>('grid')
+
+const filteredPatients = computed(() => {
+  if (!searchQuery.value) return patients.value
+  const q = searchQuery.value.toLowerCase().trim()
+  return patients.value.filter(p => {
+    const nameMatch = p.name?.toLowerCase().includes(q)
+    const phoneMatch = p.phone?.replace(/\D/g, '').includes(q.replace(/\D/g, ''))
+    const cpfMatch = p.cpf?.replace(/\D/g, '').includes(q.replace(/\D/g, ''))
+    return nameMatch || phoneMatch || cpfMatch
+  })
+})
 
 const newPatient = ref({
   name: '', phone: '', email: '', birth_date: '', cpf: '',
@@ -70,13 +83,18 @@ const selectedTime = ref('')
 const fetchPatients = async () => {
   try {
     isLoading.value = true
-    patients.value = await api.get('/patients/')
+    const activeParam = currentFilter.value === 'active' ? 'true' : 'false'
+    patients.value = await api.get(`/patients/?active=${activeParam}`)
   } catch (error) {
     console.error('Failed to fetch patients:', error)
   } finally {
     isLoading.value = false
   }
 }
+
+watch(currentFilter, async () => {
+  await fetchPatients()
+})
 
 const patientAvatar = (patient: any) => resolveAvatarUrl(patient)
 const patientInitials = (patient: any) => avatarInitials(patient?.name)
@@ -216,9 +234,9 @@ const handleCreatePatient = async () => {
     selectedDayOfWeek.value = ''
     selectedTime.value = ''
     await fetchPatients()
-  } catch (error) {
+  } catch (error: any) {
     console.error('Failed to create patient:', error)
-    toast.error('Erro ao cadastrar paciente.')
+    toast.error(error.message || 'Erro ao cadastrar paciente.')
   } finally {
     isCreating.value = false
   }
@@ -299,7 +317,7 @@ const getSlotClasses = (dayIdx: number, hourStr: string) => {
   if (slot.status === 'free') baseColor = 'bg-gradient-to-br from-emerald-400 to-emerald-600 text-white shadow-sm'
   if (slot.status === 'flexible') baseColor = 'bg-gradient-to-br from-amber-400 to-amber-600 text-white shadow-sm'
   if (slot.status === 'blocked') baseColor = 'bg-gradient-to-br from-slate-400 to-slate-600 text-white shadow-sm'
-  if (slot.status === 'occupied') baseColor = 'bg-gradient-to-br from-indigo-400 to-indigo-600 text-white shadow-sm'
+  if (slot.status === 'occupied') baseColor = 'bg-gradient-to-br from-slate-500 to-slate-700 text-white shadow-sm'
 
   const interactiveClasses = (slot.status === 'free' || slot.status === 'flexible') 
     ? 'cursor-pointer hover:scale-[1.1] hover:z-10' 
@@ -337,10 +355,19 @@ onMounted(async () => {
 <template>
   <div class="app-page">
     <header class="app-header">
-      <div>
-        <h2 class="app-title">Pacientes</h2>
+    <div>
+      <h2 class="app-title">Pacientes</h2>
+      <div class="flex items-center gap-3 mt-1.5">
         <p class="app-subtitle">Gerencie seu banco de dados de pacientes.</p>
+        <span
+          v-if="!isLoading"
+          :class="['px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest flex items-center gap-1.5 transition-all', currentFilter === 'active' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60' : 'bg-slate-100 text-slate-600']"
+        >
+          <span class="w-1.5 h-1.5 rounded-full" :class="currentFilter === 'active' ? 'bg-emerald-500' : 'bg-slate-400'"></span>
+          {{ patients.length }} {{ currentFilter === 'active' ? 'ativos' : 'arquivados' }}
+        </span>
       </div>
+    </div>
 
       <div class="flex w-full sm:w-auto gap-3 flex-wrap sm:flex-nowrap">
         <Dialog v-model:open="showInviteDialog">
@@ -384,7 +411,10 @@ onMounted(async () => {
 
         <Dialog>
           <DialogTrigger asChild>
-            <Button class="rounded-full px-6 bg-slate-800 text-white hover:bg-slate-700 hover:shadow-lg hover:-translate-y-px hover:scale-105 active:scale-95 transition-all duration-300 shadow-md font-bold">Novo Paciente</Button>
+            <Button class="rounded-full px-6 bg-slate-800 text-white hover:bg-slate-700 hover:shadow-lg hover:-translate-y-px hover:scale-105 active:scale-95 transition-all duration-300 shadow-md font-bold gap-2">
+              <span class="text-base leading-none font-black">+</span>
+              Novo Paciente
+            </Button>
           </DialogTrigger>
         <DialogContent class="sm:max-w-[600px] app-dialog">
           <DialogHeader>
@@ -446,7 +476,7 @@ onMounted(async () => {
                           <span class="w-2 h-2 rounded bg-gradient-to-br from-amber-400 to-amber-600"></span> Flexível
                         </div>
                         <div class="flex items-center gap-1 whitespace-nowrap">
-                          <span class="w-2 h-2 rounded bg-gradient-to-br from-indigo-400 to-indigo-600"></span> Ocupado
+                          <span class="w-2 h-2 rounded bg-gradient-to-br from-slate-500 to-slate-700"></span> Ocupado
                         </div>
                         <div class="flex items-center gap-1 whitespace-nowrap">
                           <span class="w-2 h-2 rounded bg-slate-900"></span> Selecionado
@@ -543,34 +573,72 @@ onMounted(async () => {
     </div>
   </header>
 
-    <Card class="app-card animate-fade-in-up delay-75">
-      <CardHeader class="app-card-header flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div class="relative flex-1">
+  <Card class="app-card animate-fade-in-up delay-75">
+      <CardHeader class="app-card-header flex flex-col gap-4">
+        <!-- Icon + title + controls row -->
+        <div class="flex flex-col sm:flex-row sm:items-center gap-4">
+          <div class="flex items-center gap-4 flex-1 min-w-0">
+            <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center shadow-lg shadow-slate-900/20 flex-shrink-0">
+              <Users class="w-6 h-6" />
+            </div>
+            <div class="min-w-0">
+              <p class="text-sm font-bold text-slate-800 leading-tight">{{ currentFilter === 'active' ? 'Pacientes Ativos' : 'Pacientes Arquivados' }}</p>
+              <p class="text-[10px] font-black uppercase tracking-widest text-slate-400 mt-0.5">
+                {{ isLoading ? '—' : `${patients.length} paciente${patients.length !== 1 ? 's' : ''}` }}
+              </p>
+            </div>
+          </div>
+          <!-- Controls -->
+          <div class="flex items-center gap-3 flex-wrap sm:flex-nowrap justify-start sm:justify-end">
+            <div class="flex items-center gap-1 bg-paper neu-input p-1 rounded-full border-none">
+              <button
+                type="button"
+                @click="currentFilter = 'active'"
+                :class="['px-4 py-2 rounded-full text-xs font-bold transition-all duration-300 flex items-center gap-1.5 cursor-pointer', currentFilter === 'active' ? 'bg-slate-900 text-white shadow-md scale-105' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-100/50']"
+              >
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                Ativos
+              </button>
+              <button
+                type="button"
+                @click="currentFilter = 'archived'"
+                :class="['px-4 py-2 rounded-full text-xs font-bold transition-all duration-300 flex items-center gap-1.5 cursor-pointer', currentFilter === 'archived' ? 'bg-slate-900 text-white shadow-md scale-105' : 'text-slate-500 hover:text-slate-700 hover:bg-slate-100/50']"
+              >
+                <Archive class="w-3.5 h-3.5" />
+                Arquivados
+              </button>
+            </div>
+            <div class="flex items-center gap-2 bg-paper neu-input p-1.5 rounded-full border-none">
+              <div :class="['p-2 rounded-full transition-all', viewMode === 'list' ? 'bg-slate-900 text-white shadow-md' : 'text-slate-400 hover:text-slate-600 cursor-pointer']" @click="viewMode = 'list'">
+                <LayoutList class="w-4 h-4" />
+              </div>
+              <Switch :checked="viewMode === 'grid'" @update:checked="(v: boolean) => viewMode = v ? 'grid' : 'list'" class="data-[state=checked]:bg-slate-900" />
+              <div :class="['p-2 rounded-full transition-all', viewMode === 'grid' ? 'bg-slate-900 text-white shadow-md' : 'text-slate-400 hover:text-slate-600 cursor-pointer']" @click="viewMode = 'grid'">
+                <LayoutGrid class="w-4 h-4" />
+              </div>
+            </div>
+          </div>
+        </div>
+        <!-- Search row -->
+        <div class="relative">
           <span class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-lg">🔍</span>
           <Input v-model="searchQuery" class="pl-12 rounded-2xl border-none neu-input focus-visible:bg-paper transition-all h-12" placeholder="Buscar por nome ou CPF..." />
-        </div>
-        <div class="flex items-center gap-2 bg-paper neu-input p-1.5 rounded-full border-none w-full sm:w-auto justify-center">
-          <div :class="['p-2 rounded-full transition-all', viewMode === 'list' ? 'bg-slate-900 text-white shadow-md' : 'text-slate-400 hover:text-slate-600 cursor-pointer']" @click="viewMode = 'list'">
-             <LayoutList class="w-4 h-4" />
-          </div>
-          <Switch :checked="viewMode === 'grid'" @update:checked="(v: boolean) => viewMode = v ? 'grid' : 'list'" class="data-[state=checked]:bg-slate-900" />
-          <div :class="['p-2 rounded-full transition-all', viewMode === 'grid' ? 'bg-slate-900 text-white shadow-md' : 'text-slate-400 hover:text-slate-600 cursor-pointer']" @click="viewMode = 'grid'">
-             <LayoutGrid class="w-4 h-4" />
-          </div>
         </div>
       </CardHeader>
       <CardContent class="pt-6">
         <div v-if="isLoading" class="flex justify-center py-12"><Spinner class="w-8 h-8 text-slate-900" /></div>
-        <div v-else-if="patients.length === 0" class="text-center py-10">
+        <div v-else-if="filteredPatients.length === 0" class="text-center py-10">
            <div class="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4">
               <Users class="w-8 h-8 text-slate-300" />
             </div>
-            <p class="text-slate-400 font-medium text-sm">Nenhum paciente cadastrado.</p>
+            <p class="text-slate-400 font-medium text-sm">
+              {{ searchQuery ? 'Nenhum paciente encontrado para a busca.' : (currentFilter === 'active' ? 'Nenhum paciente cadastrado.' : 'Nenhum paciente arquivado.') }}
+            </p>
         </div>
         <div v-else class="min-h-[300px]">
           <!-- List Mode -->
           <div v-if="viewMode === 'list'" class="flex flex-col gap-3">
-             <div v-for="(patient, idx) in patients" :key="patient.id" 
+             <div v-for="(patient, idx) in filteredPatients" :key="patient.id" 
                @click="router.push(`/patients/${patient.id}`)" 
                class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between p-4 rounded-3xl bg-paper neu-card-sm border-none hover:bg-white/80 transition-all cursor-pointer group hover:scale-[1.01] active:scale-[0.99] animate-fade-in-up"
                :style="{ animationDelay: `${idx * 50}ms` }"
@@ -583,15 +651,32 @@ onMounted(async () => {
                    </AvatarFallback>
                  </Avatar>
                  <div>
-                   <p class="text-md font-bold text-slate-800 tracking-tight">{{ patient.name }}</p>
-                   <div class="flex items-center gap-2 mt-0.5">
-                     <span class="text-[10px] text-slate-500 uppercase font-black tracking-widest">{{ patient.phone }}</span>
-                     <span v-if="patient.cpf" class="w-1 h-1 rounded-full bg-slate-300"></span>
-                     <span v-if="patient.cpf" class="text-[10px] text-slate-400 font-medium">{{ patient.cpf }}</span>
-                   </div>
-                 </div>
+                    <p class="text-md font-bold text-slate-800 tracking-tight flex items-center gap-2 flex-wrap">
+                      {{ patient.name }}
+                      <span v-if="!patient.default_appointment && patient.active" class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-600 border border-amber-200/50 text-[8px] font-black uppercase tracking-widest flex items-center gap-1 animate-pulse">
+                        ⚠️ Sem Agenda Fixa
+                      </span>
+                    </p>
+                     <div class="flex items-center gap-2 mt-0.5 flex-wrap">
+                       <span class="text-[10px] text-slate-500 uppercase font-black tracking-widest">{{ patient.phone }}</span>
+                       <template v-if="patient.default_appointment">
+                         <span class="w-1 h-1 rounded-full bg-slate-300"></span>
+                         <span class="text-[10px] text-emerald-600 font-black uppercase tracking-widest">
+                           {{ ['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'][patient.default_appointment.day_of_week] }} {{ patient.default_appointment.time }}
+                         </span>
+                       </template>
+                       <span v-if="patient.cpf" class="w-1 h-1 rounded-full bg-slate-300"></span>
+                       <span v-if="patient.cpf" class="text-[10px] text-slate-400 font-medium">{{ patient.cpf }}</span>
+                     </div>
+                  </div>
                </div>
-	               <div class="w-full sm:w-auto flex gap-2 justify-end opacity-100 translate-x-0 md:opacity-0 md:group-hover:opacity-100 md:translate-x-4 md:group-hover:translate-x-0 transition-all">
+               <div class="w-full sm:w-auto flex items-center gap-2 justify-end opacity-100 translate-x-0 md:opacity-0 md:group-hover:opacity-100 md:translate-x-4 md:group-hover:translate-x-0 transition-all">
+                  <span
+                    v-if="patient.contract_status"
+                    :class="['px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-widest hidden sm:flex items-center gap-1', patient.contract_status === 'Assinado' ? 'bg-emerald-50 text-emerald-600 border border-emerald-200/50' : 'bg-amber-50 text-amber-600 border border-amber-200/50']"
+                  >
+                    {{ patient.contract_status === 'Assinado' ? '✓' : '○' }} {{ patient.contract_status }}
+                  </span>
                   <Button variant="outline" size="sm" class="h-9 px-4 rounded-full border-slate-200 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:bg-slate-50 transition-all gap-2" @click.stop="generateInviteLink(patient.id, patient.name)">
                     <Link class="w-3 h-3" />
                     Convidar
@@ -603,12 +688,12 @@ onMounted(async () => {
 
           <!-- Grid Mode (Social Style) -->
           <div v-else class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 p-2">
-            <HoverCard v-for="(patient, idx) in patients" :key="patient.id" :open-delay="200">
+            <HoverCard v-for="(patient, idx) in filteredPatients" :key="patient.id" :open-delay="200">
                <HoverCardTrigger asChild>
                  <div 
-                   class="flex flex-col items-center p-6 rounded-[2.5rem] bg-paper neu-card border-none hover:bg-white/80 transition-all cursor-pointer group hover:scale-105 active:scale-95 shadow-none hover:shadow-none animate-fade-in-up"
-                   :style="{ animationDelay: `${idx * 50}ms` }"
-                   @click="router.push(`/patients/${patient.id}`)"
+                    class="flex flex-col items-center p-6 rounded-[2.5rem] bg-paper neu-card border-none hover:bg-white/90 transition-all duration-500 cursor-pointer group hover:scale-[1.04] active:scale-95 hover:shadow-xl hover:shadow-slate-900/6 animate-fade-in-up"
+                    :style="{ animationDelay: `${idx * 50}ms` }"
+                    @click="router.push(`/patients/${patient.id}`)"  
                  >
                     <Avatar class="w-20 h-20 rounded-[1.5rem] shadow-lg mb-4 group-hover:rotate-3 transition-transform duration-500">
                       <AvatarImage :src="patientAvatar(patient)" />
@@ -616,13 +701,23 @@ onMounted(async () => {
                         {{ patientInitials(patient) }}
                       </AvatarFallback>
                     </Avatar>
-                    <p class="text-lg font-bold text-slate-800 text-center tracking-tight leading-tight">{{ patient.name.split(' ')[0] }}</p>
+                     <p class="text-lg font-bold text-slate-800 text-center tracking-tight leading-tight flex items-center justify-center gap-1.5 w-full">
+                       {{ patient.name.split(' ')[0] }}
+                       <span v-if="!patient.default_appointment && patient.active" title="Sem horário fixo na agenda" class="w-2.5 h-2.5 rounded-full bg-amber-400 border border-white shadow-sm flex-shrink-0 animate-pulse"></span>
+                     </p>
                     <p class="text-xs text-slate-500 font-medium text-center mt-1">{{ patient.name.split(' ').slice(1).join(' ') }}</p>
-                    <div class="mt-4 flex gap-2 opacity-50 group-hover:opacity-100 transition-opacity">
-                      <div class="w-1.5 h-1.5 rounded-full bg-slate-300"></div>
-                      <div class="w-1.5 h-1.5 rounded-full bg-slate-300"></div>
-                      <div class="w-1.5 h-1.5 rounded-full bg-slate-300"></div>
-                    </div>
+                     <div class="mt-3 w-full px-1">
+                       <span v-if="patient.default_appointment" class="flex items-center justify-center gap-1.5 text-[9px] font-black uppercase tracking-widest text-emerald-600 bg-emerald-50 rounded-full px-3 py-1.5 border border-emerald-100/70 w-full">
+                         <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 flex-shrink-0"></span>
+                         {{ ['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'][patient.default_appointment.day_of_week] }} · {{ patient.default_appointment.time }}
+                       </span>
+                       <span v-else-if="patient.active" class="flex items-center justify-center gap-1 text-[9px] font-black uppercase tracking-widest text-amber-600 bg-amber-50 rounded-full px-3 py-1.5 border border-amber-100/70 w-full animate-pulse">
+                         ⚠️ Sem Agenda
+                       </span>
+                       <span v-else class="flex items-center justify-center gap-1 text-[9px] font-black uppercase tracking-widest text-slate-500 bg-slate-50 rounded-full px-3 py-1.5 border border-slate-100 w-full">
+                         📁 Arquivado
+                       </span>
+                     </div>
                  </div>
                </HoverCardTrigger>
                <HoverCardContent class="w-80 rounded-[2.5rem] neu-card border-none bg-paper p-0 overflow-hidden shadow-2xl">

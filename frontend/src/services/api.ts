@@ -25,7 +25,11 @@ if (isInsecureApiOnSecurePage) {
 }
 
 const buildApiUrl = (endpoint: string) => {
-    const normalizedEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+    let cleanEndpoint = endpoint.trim();
+    if (cleanEndpoint.length > 1 && cleanEndpoint.endsWith("/")) {
+        cleanEndpoint = cleanEndpoint.slice(0, -1);
+    }
+    const normalizedEndpoint = cleanEndpoint.startsWith("/") ? cleanEndpoint : `/${cleanEndpoint}`;
     return BASE_URL ? `${BASE_URL}${normalizedEndpoint}` : normalizedEndpoint;
 };
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, watch, computed } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { api } from '../services/api'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -11,7 +11,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/h
 import { Spinner } from '@/components/ui/spinner'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { Checkbox } from '@/components/ui/checkbox'
-import { CheckCircle2, Sparkles, Undo2, ChevronLeft, ChevronRight, Calendar as CalendarIcon, Check, X, ShieldAlert } from 'lucide-vue-next'
+import { CheckCircle2, Sparkles, Undo2, ChevronLeft, ChevronRight, Calendar as CalendarIcon, Check, X, ShieldAlert, Zap, Lock, Unlock, Users, Calendar, Trash2, FileText, Banknote } from 'lucide-vue-next'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { toast } from '@/components/ui/sonner'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -53,6 +53,90 @@ watch(patient, (newPatientVal) => {
     selectedTime.value = String(newPatientVal.default_appointment.time || '')
   }
 }, { immediate: true })
+
+// ── Premium Weekly Availability Picker ────────────────────────────────────────
+const showAvailabilityPicker = ref(false)
+const availabilitySettings = ref<any>({})
+const workingHoursSettings = ref<{start: string, end: string}>({ start: '07:00', end: '20:00' })
+
+const fetchPsychologistAvailability = async () => {
+  try {
+    const res = await api.get('/psychologists/settings')
+    availabilitySettings.value = res?.availability || {}
+    if (res?.working_hours) {
+      workingHoursSettings.value = res.working_hours
+    }
+  } catch (e) {
+    console.error('Failed to fetch psychologist availability', e)
+  }
+}
+
+const workingDays = [
+  { value: 0, label: 'Seg' },
+  { value: 1, label: 'Ter' },
+  { value: 2, label: 'Qua' },
+  { value: 3, label: 'Qui' },
+  { value: 4, label: 'Sex' },
+  { value: 5, label: 'Sáb' },
+  { value: 6, label: 'Dom' }
+]
+
+const workingHoursList = computed(() => {
+  const start = parseInt(workingHoursSettings.value.start.split(':')[0] || '7')
+  const end = parseInt(workingHoursSettings.value.end.split(':')[0] || '20')
+  const hours = []
+  for (let h = start; h <= end; h++) {
+    hours.push(`${h.toString().padStart(2, '0')}:00`)
+  }
+  return hours
+})
+
+const getWeeklySlotStatus = (dayIdx: number, hourStr: string) => {
+  const dKey = dayIdx.toString()
+  const hKey = parseInt(hourStr.split(':')[0]).toString()
+  const state = availabilitySettings.value[dKey]?.[hKey]
+  if (state === 'free') return { status: 'free', label: 'Livre' }
+  if (state === 'flexible') return { status: 'flexible', label: 'Flexível' }
+  if (state === 'blocked') return { status: 'blocked', label: 'Bloqueado' }
+  return { status: 'inactive', label: 'Sem turno' }
+}
+
+const getSlotClasses = (dayIdx: number, hourStr: string) => {
+  const slot = getWeeklySlotStatus(dayIdx, hourStr)
+  const isSelected = selectedDayOfWeek.value === dayIdx.toString() && selectedTime.value === hourStr
+  if (isSelected) {
+    return 'h-8 w-full rounded-lg transition-all duration-300 flex items-center justify-center relative overflow-hidden bg-slate-900 text-white shadow-xl scale-[1.05] z-30 ring-2 ring-slate-900 ring-offset-1 cursor-pointer'
+  }
+  let baseColor = 'bg-white/5 border-slate-200/30 border border-dashed text-slate-400'
+  if (slot.status === 'free') baseColor = 'bg-gradient-to-br from-emerald-400 to-emerald-600 text-white shadow-sm'
+  if (slot.status === 'flexible') baseColor = 'bg-gradient-to-br from-amber-400 to-amber-600 text-white shadow-sm'
+  if (slot.status === 'blocked') baseColor = 'bg-gradient-to-br from-slate-400 to-slate-600 text-white shadow-sm'
+  const interactiveClasses = (slot.status === 'free' || slot.status === 'flexible')
+    ? 'cursor-pointer hover:scale-[1.1] hover:z-10'
+    : 'cursor-not-allowed opacity-80'
+  return `h-8 w-full rounded-lg transition-all duration-300 flex items-center justify-center relative overflow-hidden ${baseColor} ${interactiveClasses}`
+}
+
+const selectedSlotLabel = computed(() => {
+  if (!selectedDayOfWeek.value || !selectedTime.value) return null
+  const dayNames = ['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado', 'Domingo']
+  return `${dayNames[Number(selectedDayOfWeek.value)]}, ${selectedTime.value}`
+})
+
+function selectWeeklySlot(dayIdx: number, hourStr: string) {
+  const status = getWeeklySlotStatus(dayIdx, hourStr).status
+  if (status === 'free' || status === 'flexible') {
+    selectedDayOfWeek.value = dayIdx.toString()
+    selectedTime.value = hourStr
+    showAvailabilityPicker.value = false
+  }
+}
+
+watch(showAvailabilityPicker, async (isOpen) => {
+  if (isOpen && Object.keys(availabilitySettings.value).length === 0) {
+    await fetchPsychologistAvailability()
+  }
+})
 const isGeneratingTrackers = ref(false)
 const newTracker = ref({
   title: '',
@@ -398,24 +482,151 @@ const openEvolutionPromptManager = () => {
 const updatePatient = async () => {
   try {
     isUpdating.value = true
-    
-    if (selectedDayOfWeek.value && selectedTime.value) {
-      patient.value.default_appointment = {
-        day_of_week: Number(selectedDayOfWeek.value),
-        time: selectedTime.value
-      }
-    } else {
-      patient.value.default_appointment = null
+
+    const defaultAppointment = (selectedDayOfWeek.value && selectedTime.value)
+      ? { day_of_week: Number(selectedDayOfWeek.value), time: selectedTime.value }
+      : null
+
+    // Send only fields that exist in the PatientUpdate schema — avoids PGRST204 errors
+    // from virtual/computed fields that are not columns in the `patients` table.
+    const payload: Record<string, any> = {
+      name: patient.value.name,
+      email: patient.value.email,
+      phone: patient.value.phone,
+      birth_date: patient.value.birth_date,
+      cpf: patient.value.cpf,
+      address: patient.value.address,
+      occupation: patient.value.occupation,
+      emergency_contact_name: patient.value.emergency_contact_name,
+      emergency_contact_phone: patient.value.emergency_contact_phone,
+      notes: patient.value.notes,
+      lgpd_consent: patient.value.lgpd_consent,
+      lgpd_consent_at: patient.value.lgpd_consent_at,
+      lgpd_consent_version: patient.value.lgpd_consent_version,
+      avatar_custom_url: patient.value.avatar_custom_url,
+      modality: patient.value.modality,
+      contract_status: patient.value.contract_status,
+      value_per_session: patient.value.value_per_session,
+      value_per_month: patient.value.value_per_month,
+      recurrence: patient.value.recurrence,
+      discharge_date: patient.value.discharge_date,
+      payment_modality: patient.value.payment_modality,
+      payment_timing: patient.value.payment_timing,
+      session_discount_value: patient.value.session_discount_value,
+      active: patient.value.active,
+      default_appointment: defaultAppointment,
     }
 
-    await api.put(`/patients/${patientId}`, patient.value)
+    await api.put(`/patients/${patientId}`, payload)
+    // Reflect the saved default_appointment back into the local state
+    patient.value.default_appointment = defaultAppointment
     toast.success('Paciente atualizado com sucesso!')
-  } catch (error) {
+    
+    if (patient.value.active && !defaultAppointment) {
+      alert(
+        "Lembrete importante:\n\n" +
+        "Este paciente está ATIVO, mas ainda não possui um horário fixo de agendamento configurado.\n\n" +
+        "As próximas consultas dele não serão geradas na agenda automaticamente até que você selecione um horário padrão na seção correspondente."
+      )
+    }
+  } catch (error: any) {
     console.error('Failed to update patient:', error)
+    toast.error(error.message || 'Erro ao salvar alterações.')
   } finally {
     isUpdating.value = false
   }
 }
+
+const archivePatient = async () => {
+  const options = [
+    "Desistência do paciente (não quer mais continuar)",
+    "Inadimplência / Motivos financeiros",
+    "Alta clínica / Tratamento concluído",
+    "Óbito do paciente",
+    "Outro motivo"
+  ]
+  
+  const msg = "Para arquivar o paciente, selecione o motivo informando o número correspondente:\n\n" + 
+              options.map((opt, i) => `${i + 1}. ${opt}`).join("\n")
+              
+  const choice = window.prompt(msg, "1")
+  if (choice === null) return // Canceled
+  
+  const choiceIdx = parseInt(choice.trim()) - 1
+  let reason = ""
+  
+  if (choiceIdx >= 0 && choiceIdx < options.length) {
+    reason = options[choiceIdx]
+    if (choiceIdx === 4) { // Outro
+      const customReason = window.prompt("Por favor, digite o motivo do arquivamento:")
+      if (!customReason) return // Canceled
+      reason = customReason
+    }
+  } else {
+    toast.error("Opção inválida. Arquivamento cancelado.")
+    return
+  }
+  
+  try {
+    isUpdating.value = true
+    await api.delete(`/patients/${patientId}?reason=${encodeURIComponent(reason)}`)
+    toast.success('Paciente arquivado com sucesso!')
+    router.push('/patients')
+  } catch (error: any) {
+    console.error('Failed to archive patient:', error)
+    toast.error(error.message || 'Erro ao arquivar paciente.')
+  } finally {
+    isUpdating.value = false
+  }
+}
+
+const reactivatePatient = async () => {
+  try {
+    isUpdating.value = true
+    await api.post(`/patients/${patientId}/reactivate`)
+    if (patient.value) {
+      patient.value.active = true
+      patient.value.default_appointment = null
+    }
+    toast.success('Paciente reativado com sucesso!')
+  } catch (error: any) {
+    console.error('Failed to reactivate patient:', error)
+    toast.error(error.message || 'Erro ao reativar paciente.')
+  } finally {
+    isUpdating.value = false
+  }
+}
+
+const isSlotEmpty = computed(() => {
+  return patient.value?.active && !selectedDayOfWeek.value && !selectedTime.value
+})
+
+const goBack = () => {
+  if (isSlotEmpty.value) {
+    const confirmExit = confirm(
+      "Atenção: Este paciente está ativo, mas não possui um horário de agendamento fixo configurado na agenda ainda.\n\n" +
+      "Deseja sair mesmo assim ou prefere definir um horário agora?"
+    )
+    if (!confirmExit) return
+  }
+  router.back()
+}
+
+onBeforeRouteLeave((to, from, next) => {
+  if (isSlotEmpty.value) {
+    const confirmExit = confirm(
+      "Atenção: Este paciente está ativo, mas não possui um horário de agendamento fixo configurado na agenda ainda.\n\n" +
+      "Deseja sair mesmo assim ou prefere definir um horário agora?"
+    )
+    if (!confirmExit) {
+      next(false)
+      return
+    }
+  }
+  next()
+})
+
+
 
 // Lógica de Faturamento Dinâmico de Pacote Mensal
 const WEEKDAYS_PT = ["", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado", "Domingo"]
@@ -696,7 +907,7 @@ watch(
   <div v-else-if="patient" class="app-page">
     <header class="app-header sm:items-center">
       <div class="flex items-center gap-3 sm:gap-4 w-full sm:w-auto">
-        <Button variant="outline" size="sm" @click="router.back()" class="rounded-full bg-white/50 border-none shadow-sm h-10 px-6 hover:scale-105 active:scale-95 transition-all">← Voltar</Button>
+        <Button variant="outline" size="sm" @click="goBack" class="rounded-full bg-white/50 border-none shadow-sm h-10 px-6 hover:scale-105 active:scale-95 transition-all">← Voltar</Button>
         <Avatar class="w-14 h-14 rounded-2xl shadow-md">
           <AvatarImage :src="patientAvatar()" />
           <AvatarFallback class="bg-slate-900 text-white font-bold">
@@ -717,6 +928,35 @@ watch(
       </div>
     </header>
 
+    <!-- Banner de Alerta de Paciente Arquivado -->
+    <div 
+      v-if="!patient.active" 
+      class="mb-6 p-5 rounded-3xl bg-amber-50/70 border border-amber-200/50 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm animate-fade-in-up"
+    >
+      <div class="flex items-center gap-3">
+        <span class="text-xl">📁</span>
+        <div>
+          <p class="text-xs font-bold text-amber-800">Paciente Arquivado</p>
+          <p class="text-[11px] text-amber-700/90 mt-0.5">
+            Este prontuário está arquivado. Para realizar novos agendamentos, registrar evoluções ou transações financeiras, reative o paciente.
+          </p>
+          <p v-if="patient.archive_reason" class="text-[10px] text-amber-600/80 font-bold uppercase tracking-wider mt-1.5 flex items-center gap-1.5 flex-wrap">
+            <span>Motivo: <strong>{{ patient.archive_reason }}</strong></span>
+            <span v-if="patient.archived_at" class="opacity-60">•</span>
+            <span v-if="patient.archived_at" class="opacity-80">Arquivado em: {{ new Date(patient.archived_at).toLocaleDateString('pt-BR') }} às {{ new Date(patient.archived_at).toLocaleTimeString('pt-BR', {hour: '2-digit', minute:'2-digit'}) }}</span>
+          </p>
+        </div>
+      </div>
+      <Button 
+        @click="reactivatePatient" 
+        size="sm"
+        class="h-9 px-4 rounded-full bg-amber-600 hover:bg-amber-700 text-white border-none transition-all duration-300 flex items-center gap-1.5 self-end sm:self-auto text-[10px] font-black uppercase tracking-widest cursor-pointer"
+      >
+        <Undo2 class="w-3.5 h-3.5" />
+        Reativar Paciente
+      </Button>
+    </div>
+
     <div class="app-tabs-bar animate-fade-in-up delay-75">
       <button v-for="tab in tabs" :key="tab.id" @click="activeTab = tab.id" :class="['px-6 py-2.5 rounded-xl text-sm font-bold transition-all whitespace-nowrap', activeTab === tab.id ? 'bg-slate-900 text-white shadow-xl scale-105' : 'text-slate-500 hover:text-slate-800 hover:bg-white/40']">
         <span class="mr-2">{{ tab.icon }}</span>{{ tab.label }}
@@ -725,7 +965,12 @@ watch(
 
     <div class="mt-2 animate-fade-in-up delay-150">
       <Card v-if="activeTab === 'info'" class="app-card-soft">
-        <CardHeader class="border-b border-slate-200/20 pb-6"><CardTitle class="text-2xl font-bold text-slate-800">Dados Gerais</CardTitle></CardHeader>
+        <CardHeader class="border-b border-slate-200/20 pb-6 flex items-center gap-4">
+          <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center shadow-lg shadow-slate-900/20 flex-shrink-0">
+            <Users class="w-6 h-6" />
+          </div>
+          <CardTitle class="text-2xl font-bold text-slate-800">Dados Gerais</CardTitle>
+        </CardHeader>
         <CardContent class="grid gap-10 pt-8">
           <div class="p-6 rounded-[2rem] bg-slate-50/60 border border-slate-200/40">
             <div class="flex flex-col md:flex-row md:items-center gap-6">
@@ -770,46 +1015,106 @@ watch(
             </div>
           </div>
           <div class="grid md:grid-cols-2 gap-8">
-            <div class="space-y-2"><Label class="ml-1 text-slate-500">Nome Completo</Label><Input v-model="patient.name" /></div>
-            <div class="space-y-2"><Label class="ml-1 text-slate-500">CPF/CNPJ</Label><Input v-model="patient.cpf" /></div>
-            <div class="space-y-2"><Label class="ml-1 text-slate-500">Telefone</Label><Input v-model="patient.phone" /></div>
-            <div class="space-y-2"><Label class="ml-1 text-slate-500">E-mail</Label><Input v-model="patient.email" /></div>
+            <div class="space-y-2"><Label class="ml-1 text-slate-500">Nome Completo</Label><Input v-model="patient.name" class="neu-input border-none" /></div>
+            <div class="space-y-2"><Label class="ml-1 text-slate-500">CPF/CNPJ</Label><Input v-model="patient.cpf" class="neu-input border-none" /></div>
+            <div class="space-y-2"><Label class="ml-1 text-slate-500">Telefone</Label><Input v-model="patient.phone" class="neu-input border-none" /></div>
+            <div class="space-y-2"><Label class="ml-1 text-slate-500">E-mail</Label><Input v-model="patient.email" class="neu-input border-none" /></div>
           </div>
           <Separator class="opacity-30" />
           <div class="grid md:grid-cols-2 gap-8">
-            <div class="space-y-2"><Label class="ml-1 text-slate-500">Modalidade</Label><Select v-model="patient.modality"><SelectTrigger class="bg-white/40 border-none"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Particular">Particular</SelectItem><SelectItem value="Convênio">Convênio</SelectItem><SelectItem value="Social">Social</SelectItem></SelectContent></Select></div>
-            <div class="space-y-2"><Label class="ml-1 text-slate-500">Recorrência</Label><Select v-model="patient.recurrence"><SelectTrigger class="bg-white/40 border-none"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Semanal">Semanal</SelectItem><SelectItem value="Quinzenal">Quinzenal</SelectItem><SelectItem value="Mensal">Mensal</SelectItem></SelectContent></Select></div>
+            <div class="space-y-2"><Label class="ml-1 text-slate-500">Modalidade</Label><Select v-model="patient.modality"><SelectTrigger class="neu-input border-none h-12"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Particular">Particular</SelectItem><SelectItem value="Convênio">Convênio</SelectItem><SelectItem value="Social">Social</SelectItem></SelectContent></Select></div>
+            <div class="space-y-2"><Label class="ml-1 text-slate-500">Recorrência</Label><Select v-model="patient.recurrence"><SelectTrigger class="neu-input border-none h-12"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Semanal">Semanal</SelectItem><SelectItem value="Quinzenal">Quinzenal</SelectItem><SelectItem value="Mensal">Mensal</SelectItem></SelectContent></Select></div>
           </div>
           
-          <!-- Horário Padrão da Consulta -->
-          <div class="space-y-4 mt-2">
-            <Label class="text-sm font-bold text-slate-700">Horário Padrão da Consulta (Recorrente)</Label>
-            <div class="grid md:grid-cols-2 gap-6 p-6 rounded-[2rem] bg-slate-50/50 border border-slate-200/20">
-              <div class="space-y-2">
-                <Label class="text-xs text-slate-500">Dia da Semana</Label>
-                <Select v-model="selectedDayOfWeek">
-                  <SelectTrigger class="bg-white border-none shadow-sm h-11">
-                    <SelectValue placeholder="Selecione o dia" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="1">Segunda-feira</SelectItem>
-                    <SelectItem value="2">Terça-feira</SelectItem>
-                    <SelectItem value="3">Quarta-feira</SelectItem>
-                    <SelectItem value="4">Quinta-feira</SelectItem>
-                    <SelectItem value="5">Sexta-feira</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div class="space-y-2">
-                <Label class="text-xs text-slate-500">Horário da Consulta</Label>
-                <Select v-model="selectedTime">
-                  <SelectTrigger class="bg-white border-none shadow-sm h-11">
-                    <SelectValue placeholder="Selecione a hora" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem v-for="h in ['08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00']" :key="h" :value="h">{{ h }}</SelectItem>
-                  </SelectContent>
-                </Select>
+          <!-- Horário Padrão da Consulta – Seletor Premium de Grade Semanal -->
+          <div class="space-y-3 mt-2 p-4 rounded-2xl bg-slate-50/50 border border-slate-200/20">
+            <div class="flex items-center justify-between">
+              <Label class="text-sm font-bold text-slate-700">Horário Padrão da Consulta (Recorrente)</Label>
+              <button
+                v-if="selectedSlotLabel"
+                type="button"
+                @click="selectedDayOfWeek = ''; selectedTime = ''"
+                class="text-[10px] font-black uppercase tracking-widest text-rose-500 hover:text-rose-700 transition-colors"
+              >Limpar</button>
+            </div>
+
+            <div class="relative">
+              <!-- Trigger -->
+              <button
+                type="button"
+                @click="showAvailabilityPicker = !showAvailabilityPicker"
+                :class="[
+                  'w-full py-2.5 px-3 rounded-2xl transition-all text-left flex items-center justify-between text-xs font-bold text-slate-800 shadow-sm cursor-pointer group',
+                  (!selectedSlotLabel && patient.active) 
+                    ? 'bg-amber-50/50 border-2 border-amber-400 ring-4 ring-amber-400/20 animate-pulse' 
+                    : 'bg-white border border-slate-200/50 hover:bg-slate-50/80'
+                ]"
+              >
+                <span class="flex items-center gap-3">
+                  <div :class="['w-10 h-10 rounded-xl flex items-center justify-center transition-all', selectedSlotLabel ? 'bg-emerald-500 text-white shadow-md shadow-emerald-500/20' : 'bg-slate-100 text-slate-400 group-hover:bg-slate-200']">
+                    <CheckCircle2 v-if="selectedSlotLabel" class="w-5 h-5" />
+                    <Calendar v-else class="w-5 h-5" />
+                  </div>
+                  <span class="flex flex-col gap-0.5">
+                    <span v-if="selectedSlotLabel" class="text-slate-900 text-sm">{{ selectedSlotLabel }}</span>
+                    <span v-else class="text-sm text-slate-600">Visualizar grade de horários livres</span>
+                    <span v-if="selectedSlotLabel" class="text-[9px] font-black uppercase tracking-widest text-emerald-500">Horário Selecionado • Clique para alterar</span>
+                    <span v-else class="text-[9px] font-black uppercase tracking-widest text-slate-400">Ver vagas na agenda do psicólogo</span>
+                  </span>
+                </span>
+              </button>
+
+              <!-- Floating Weekly Grid Popover -->
+              <div
+                v-if="showAvailabilityPicker"
+                class="absolute left-0 top-full mt-2 z-50 bg-white border border-slate-200 shadow-2xl rounded-[2rem] p-4 w-[340px] sm:w-[460px] md:w-[500px] flex flex-col gap-3"
+              >
+                <!-- Header & Legend -->
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5">
+                  <span class="text-[11px] font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                    <Calendar class="w-4 h-4 text-emerald-500" />
+                    Grade de Disponibilidade
+                  </span>
+                  <div class="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar text-[9px] font-bold uppercase tracking-wider text-slate-500 select-none">
+                    <div class="flex items-center gap-1 whitespace-nowrap"><span class="w-2 h-2 rounded bg-gradient-to-br from-emerald-400 to-emerald-600"></span> Livre</div>
+                    <div class="flex items-center gap-1 whitespace-nowrap"><span class="w-2 h-2 rounded bg-gradient-to-br from-amber-400 to-amber-600"></span> Flexível</div>
+                    <div class="flex items-center gap-1 whitespace-nowrap"><span class="w-2 h-2 rounded bg-slate-900"></span> Selecionado</div>
+                  </div>
+                </div>
+
+                <!-- Weekly Time Grid -->
+                <div class="bg-slate-50/50 rounded-[1.5rem] p-3 border border-slate-100 overflow-hidden">
+                  <div class="overflow-x-auto overflow-y-auto no-scrollbar max-h-[280px] pr-1 pb-1">
+                    <div class="grid grid-cols-[45px_repeat(7,1fr)] gap-1.5 text-center min-w-[340px]">
+                      <!-- Column Headers -->
+                      <div class="flex items-center justify-center sticky left-0 bg-slate-50/90 z-10"></div>
+                      <div
+                        v-for="day in workingDays"
+                        :key="day.value"
+                        class="py-1.5 rounded-xl bg-white border border-slate-100 text-[9px] font-black text-slate-600 uppercase tracking-widest sticky top-0 z-10 shadow-sm"
+                      >{{ day.label }}</div>
+
+                      <!-- Rows (Hours) -->
+                      <template v-for="hour in workingHoursList" :key="hour">
+                        <div class="flex items-center justify-end pr-2 text-[10px] font-black text-slate-400 sticky left-0 bg-slate-50/90 z-10">{{ hour }}</div>
+                        <div v-for="day in workingDays" :key="day.value + '-' + hour" class="relative group">
+                          <div
+                            :class="getSlotClasses(day.value, hour)"
+                            @click.stop="selectWeeklySlot(day.value, hour)"
+                            :title="selectedDayOfWeek === day.value.toString() && selectedTime === hour ? 'Selecionado' : getWeeklySlotStatus(day.value, hour).label"
+                          >
+                            <CheckCircle2 v-if="selectedDayOfWeek === day.value.toString() && selectedTime === hour" class="w-4 h-4 text-emerald-400" />
+                            <template v-else>
+                              <Zap v-if="getWeeklySlotStatus(day.value, hour).status === 'free'" class="w-3.5 h-3.5 text-white/70" />
+                              <Unlock v-else-if="getWeeklySlotStatus(day.value, hour).status === 'flexible'" class="w-3.5 h-3.5 text-white/70" />
+                              <Lock v-else-if="getWeeklySlotStatus(day.value, hour).status === 'blocked'" class="w-3.5 h-3.5 text-white/70" />
+                            </template>
+                          </div>
+                        </div>
+                      </template>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -820,7 +1125,7 @@ watch(
                 <div class="space-y-2">
                   <Label class="text-xs text-slate-500">Modalidade de Pagamento</Label>
                   <Select v-model="patient.payment_modality">
-                    <SelectTrigger class="bg-white border-none shadow-sm h-11">
+                    <SelectTrigger class="neu-input border-none h-12">
                       <SelectValue placeholder="Selecione a modalidade" />
                     </SelectTrigger>
                     <SelectContent>
@@ -832,7 +1137,7 @@ watch(
                 <div class="space-y-2">
                   <Label class="text-xs text-slate-500">Momento do Pagamento</Label>
                   <Select v-model="patient.payment_timing">
-                    <SelectTrigger class="bg-white border-none shadow-sm h-11">
+                    <SelectTrigger class="neu-input border-none h-12">
                       <SelectValue placeholder="Selecione o momento" />
                     </SelectTrigger>
                     <SelectContent>
@@ -870,7 +1175,28 @@ watch(
               </div>
             </div>
 
-            <div class="flex justify-end border-t border-slate-200/20 pt-8">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-slate-200/20 pt-8">
+              <Button 
+                v-if="patient.active"
+                @click="archivePatient" 
+                :disabled="isUpdating" 
+                variant="outline" 
+                class="rounded-full border-rose-200 text-rose-600 hover:bg-rose-50 px-6 h-12 transition-all duration-300 w-full sm:w-auto flex items-center gap-2"
+              >
+                <Trash2 class="w-4 h-4" />
+                Arquivar Paciente
+              </Button>
+              <Button 
+                v-else
+                @click="reactivatePatient" 
+                :disabled="isUpdating" 
+                variant="outline" 
+                class="rounded-full border-emerald-200 text-emerald-600 hover:bg-emerald-50 px-6 h-12 transition-all duration-300 w-full sm:w-auto flex items-center gap-2"
+              >
+                <Undo2 class="w-4 h-4" />
+                Desarquivar Paciente
+              </Button>
+              
               <Button @click="updatePatient" :disabled="isUpdating" class="rounded-full bg-slate-800 text-white px-10 h-12 shadow-md hover:bg-slate-700 hover:shadow-lg hover:-translate-y-px hover:scale-105 active:scale-95 transition-all duration-300 w-full sm:w-auto">
                 <Spinner v-if="isUpdating" class="w-4 h-4 mr-2" />
                 {{ isUpdating ? 'Rodando...' : 'Salvar Alterações' }}
@@ -880,9 +1206,15 @@ watch(
       </Card>
 
       <Card v-if="activeTab === 'evolution'" class="app-card-soft">
-        <CardHeader class="border-b border-slate-200/20 pb-6"><CardTitle class="text-2xl font-bold text-slate-800">Histórico de Evolução</CardTitle></CardHeader>
+        <CardHeader class="border-b border-slate-200/20 pb-6 flex items-center gap-4">
+          <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center shadow-lg shadow-slate-900/20 flex-shrink-0">
+            <Sparkles class="w-6 h-6" />
+          </div>
+          <CardTitle class="text-2xl font-bold text-slate-800">Histórico de Evolução</CardTitle>
+        </CardHeader>
         <CardContent class="space-y-8 pt-8">
-          <div v-if="isPreConsultationContext" class="p-6 rounded-[2rem] bg-emerald-50/50 border border-emerald-100/70 space-y-4">
+          <div v-if="patient.active" class="space-y-8 animate-in fade-in duration-300">
+            <div v-if="isPreConsultationContext" class="p-6 rounded-[2rem] bg-emerald-50/50 border border-emerald-100/70 space-y-4">
             <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p class="text-[10px] font-black uppercase tracking-widest text-emerald-700">Pré-consulta</p>
@@ -1039,7 +1371,8 @@ watch(
               </div>
             </div>
           </div>
-          <Separator class="opacity-30" />
+          </div>
+          <Separator v-if="patient.active" class="opacity-30" />
           <div class="flex flex-col gap-4">
             <div v-for="note in evolutionNotes" :key="note.id" class="p-6 rounded-[2rem] bg-white/40 border border-white/20 hover:bg-white/80 transition-all group shadow-sm hover:shadow-md">
               <div class="flex items-center gap-2 mb-3">
@@ -1054,11 +1387,18 @@ watch(
 
       <Card v-if="activeTab === 'followups'" class="app-card-soft">
         <CardHeader class="border-b border-slate-200/20 pb-6">
-          <CardTitle class="text-2xl font-bold text-slate-800">Acompanhamentos Terapêuticos</CardTitle>
-          <CardDescription>Metas e combinados entre sessões com acompanhamento contínuo.</CardDescription>
+          <div class="flex items-center gap-4">
+            <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center shadow-lg shadow-slate-900/20 flex-shrink-0">
+              <Zap class="w-6 h-6" />
+            </div>
+            <div>
+              <CardTitle class="text-2xl font-bold text-slate-800">Acompanhamentos Terapêuticos</CardTitle>
+              <CardDescription>Metas e combinados entre sessões com acompanhamento contínuo.</CardDescription>
+            </div>
+          </div>
         </CardHeader>
         <CardContent class="space-y-8 pt-8">
-          <div class="p-6 rounded-[2rem] bg-white/50 border border-white/30 grid md:grid-cols-2 gap-4">
+          <div v-if="patient.active" class="p-6 rounded-[2rem] bg-white/50 border border-white/30 grid md:grid-cols-2 gap-4">
             <div class="space-y-2 md:col-span-2">
               <Label class="ml-1 text-slate-500">Título do acompanhamento</Label>
               <Input v-model="newTracker.title" placeholder="Ex: Registro diário de ansiedade" />
@@ -1078,7 +1418,7 @@ watch(
             <div class="space-y-2">
               <Label class="ml-1 text-slate-500">Frequência</Label>
               <Select v-model="newTracker.frequency">
-                <SelectTrigger class="bg-white border-none shadow-sm h-11"><SelectValue /></SelectTrigger>
+                <SelectTrigger class="neu-input border-none h-12"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="diario">Diário</SelectItem>
                   <SelectItem value="semanal">Semanal</SelectItem>
@@ -1149,7 +1489,12 @@ watch(
       </Card>
 
       <Card v-if="activeTab === 'finance'" class="app-card-soft">
-        <CardHeader class="border-b border-slate-200/20 pb-6"><CardTitle class="text-2xl font-bold text-slate-800">Vida Financeira</CardTitle></CardHeader>
+        <CardHeader class="border-b border-slate-200/20 pb-6 flex items-center gap-4">
+          <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center shadow-lg shadow-slate-900/20 flex-shrink-0">
+            <Banknote class="w-6 h-6" />
+          </div>
+          <CardTitle class="text-2xl font-bold text-slate-800">Vida Financeira</CardTitle>
+        </CardHeader>
         <CardContent class="space-y-4 pt-8">
            
            <!-- Dynamic Monthly Package Billing Preview -->
@@ -1222,9 +1567,9 @@ watch(
                    <div v-for="app in monthAppointments" :key="app.id" class="p-4 rounded-2xl bg-white border border-slate-100 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                      <div class="flex items-center gap-3">
                        <!-- Status indicator -->
-                       <div :class="['w-2 h-2 rounded-full', 
-                         app.status === 'concluido' ? 'bg-emerald-500' : 
-                         app.status === 'cancelado' ? 'bg-rose-500' : 'bg-blue-500']"></div>
+                        <div :class="['w-2 h-2 rounded-full', 
+                          app.status === 'concluido' ? 'bg-emerald-500' : 
+                          app.status === 'cancelado' ? 'bg-rose-500' : 'bg-amber-400']"></div>
                        <div>
                          <p class="text-sm font-bold text-slate-800">
                            {{ new Date(app.start_time).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', weekday: 'short' }) }} às {{ new Date(app.start_time).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) }}
@@ -1244,21 +1589,21 @@ watch(
                          </span>
                          
                          <!-- Abono Manual Toggler (Bypass) -->
-                         <Button variant="outline" size="sm" @click="toggleAbono(app)" class="h-8 rounded-full px-4 text-xs">
+                         <Button :disabled="!patient.active" variant="outline" size="sm" @click="toggleAbono(app)" class="h-8 rounded-full px-4 text-xs">
                            {{ app.is_justified ? 'Cobrar Consulta' : 'Abonar Falta (Bypass)' }}
                          </Button>
                          
-                         <Button variant="ghost" size="sm" @click="restoreAppointment(app)" class="h-8 w-8 rounded-full p-0">
+                         <Button :disabled="!patient.active" variant="ghost" size="sm" @click="restoreAppointment(app)" class="h-8 w-8 rounded-full p-0">
                            🔄
                          </Button>
                        </template>
                        
                        <!-- Scheduled state controls (Allow quick cancellation for testing/demo) -->
                        <template v-else>
-                         <Button variant="outline" size="sm" @click="cancelAppointmentWithDetails(app, 'psychologist')" class="h-8 rounded-full text-[10px] font-bold text-rose-600 border-rose-100 hover:bg-rose-50">
+                         <Button :disabled="!patient.active" variant="outline" size="sm" @click="cancelAppointmentWithDetails(app, 'psychologist')" class="h-8 rounded-full text-[10px] font-bold text-rose-600 border-rose-100 hover:bg-rose-50">
                            Cancelar (Psicólogo)
                          </Button>
-                         <Button variant="outline" size="sm" @click="cancelAppointmentWithDetails(app, 'patient')" class="h-8 rounded-full text-[10px] font-bold text-amber-600 border-amber-100 hover:bg-amber-50">
+                         <Button :disabled="!patient.active" variant="outline" size="sm" @click="cancelAppointmentWithDetails(app, 'patient')" class="h-8 rounded-full text-[10px] font-bold text-amber-600 border-amber-100 hover:bg-amber-50">
                            Cancelar (Paciente)
                          </Button>
                        </template>
@@ -1308,7 +1653,10 @@ watch(
 
       <Card v-if="activeTab === 'docs'" class="app-card-soft">
         <CardHeader class="border-b border-slate-200/20 pb-6">
-          <div class="flex items-center">
+          <div class="flex items-center gap-4">
+            <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center shadow-lg shadow-slate-900/20 flex-shrink-0">
+              <FileText class="w-6 h-6" />
+            </div>
             <div>
               <CardTitle class="text-2xl font-bold text-slate-800">Contrato Terapêutico</CardTitle>
               <CardDescription class="text-slate-500 mt-1">Acordo formal de prestação de serviço.</CardDescription>
@@ -1345,7 +1693,7 @@ watch(
                     :id="'check-' + idx" 
                     :checked="isSectionAccepted(idx)"
                     @update:checked="toggleAcceptance(idx)"
-                    :disabled="isAccepting"
+                    :disabled="isAccepting || !patient.active"
                     class="rounded-md border-slate-200"
                   />
                   <Label :for="'check-' + idx" class="text-xs font-bold cursor-pointer leading-tight text-slate-600">
