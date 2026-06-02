@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 import logging
@@ -83,10 +84,24 @@ def _validate_critical_env_vars() -> None:
 
 _validate_critical_env_vars()
 
-app = FastAPI(title="RorschApp API", version="0.1.0")
-
 # Scheduler para tarefas automáticas
 scheduler = AsyncIOScheduler()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Start/stop background scheduler within the uvicorn event loop."""
+    if jobs_registered:
+        scheduler.start()
+        logger.info("Background scheduler started.")
+    else:
+        logger.info("Background scheduler disabled (no jobs registered).")
+    yield
+    if scheduler.running:
+        scheduler.shutdown(wait=False)
+
+
+app = FastAPI(title="RorschApp API", version="0.1.0", lifespan=lifespan)
 
 # Structured logging
 logger = logging.getLogger("psicosecretary")
@@ -359,11 +374,7 @@ if reminders_scheduler_enabled:
 else:
     logger.info("WhatsApp reminders scheduler disabled by config.")
 
-if jobs_registered:
-    scheduler.start()
-    logger.info("Background scheduler started.")
-else:
-    logger.info("Background scheduler disabled (no jobs registered).")
+# scheduler.start() is now called in the lifespan handler above
 
 
 @app.get("/")
