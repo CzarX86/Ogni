@@ -10,8 +10,8 @@ from typing import List, Optional
 
 from app.services.supabase import get_supabase_client
 
-# Owner detection is based on bootstrap owner emails and JWT app_metadata.
-# default_role is used as a bootstrapping fallback only if the DB is unreachable.
+# Owner detection is database-driven via the 'role' column in psychologists table.
+# Bootstrap owner emails and JWT app_metadata serve as fallbacks when DB is unreachable.
 _DEFAULT_OWNER_EMAILS = ["julio.cezar777@gmail.com", "admin@psicosecretary.com"]
 _owner_csv = os.getenv("OWNER_EMAILS_CSV", "").strip()
 if _owner_csv:
@@ -280,22 +280,38 @@ async def get_psychologist_id(user = Security(get_current_user)) -> str:
 async def is_owner(user = Security(get_current_user)) -> bool:
     """
     Checks if the current user is an owner of the system.
-    Resolved from bootstrap owner emails and JWT custom claims.
+    Database-driven: reads role from psychologists table, with fallbacks.
     """
     return user.get("user_role") == "owner"
 
 
 def _resolve_user_role(decoded_token: dict) -> str:
     """
-    Resolves the user's role from bootstrap owner emails and JWT app_metadata.
+    Resolves the user's role from the database (psychologists.role column).
+    Cascade: DB query -> bootstrap owner emails -> JWT app_metadata.
     """
+    psychologist_id = decoded_token.get("uid")
     email = (decoded_token.get("email") or "").lower()
 
-    # Bootstrap: owner by email (for initial setup)
+    # Level 1: DB query (canonical source)
+    if psychologist_id:
+        try:
+            supabase = get_supabase_client()
+            result = supabase.table("psychologists") \
+                .select("role") \
+                .eq("id", psychologist_id) \
+                .maybe_single() \
+                .execute()
+            if result.data and result.data.get("role"):
+                return result.data["role"]
+        except Exception:
+            pass
+
+    # Level 2: Bootstrap owner emails (fallback for initial setup)
     if email in [e.lower() for e in _BOOTSTRAP_OWNER_EMAILS]:
         return "owner"
 
-    # Check JWT app_metadata as fallback
+    # Level 3: JWT app_metadata (last fallback)
     app_meta = decoded_token.get("app_metadata") or {}
     return app_meta.get("role", "psychologist")
 

@@ -49,9 +49,39 @@ from app.api.auth_public import router as auth_public_router
 from app.api.admin import router as admin_router
 # from app.api.accountants_public import router as accountants_public_router
 
+from app.config.env_registry import ENV_REGISTRY
 from app.services.health_check import get_health_check_service
 from app.services.supabase import get_supabase_client
 from app.services.whatsapp_dispatcher import whatsapp_dispatcher
+
+
+def _validate_critical_env_vars() -> None:
+    """Fail fast at startup if critical environment variables are missing."""
+    missing = []
+    for var in ENV_REGISTRY:
+        if not var.required:
+            continue
+        value = os.getenv(var.key)
+        if value is None or value.strip() == "" or value.strip().startswith("<"):
+            missing.append(f"  {var.key}: {var.description}")
+
+    if missing:
+        msg = (
+            "\n"
+            "============================================================\n"
+            " CRITICAL ENVIRONMENT VARIABLES MISSING\n"
+            "============================================================\n"
+            + "\n".join(missing) + "\n"
+            "============================================================\n"
+            "Copy backend/.env.example to backend/.env and fill in the values.\n"
+            "Run: cp backend/.env.example backend/.env\n"
+            "============================================================\n"
+        )
+        logging.getLogger("ogni").error(msg)
+        raise SystemExit(msg)
+
+
+_validate_critical_env_vars()
 
 app = FastAPI(title="RorschApp API", version="0.1.0")
 
@@ -216,13 +246,14 @@ def _cors_allow_origins() -> list[str]:
 
 
 def _cors_dev_regex() -> str | None:
-    """In dev mode, match any private-network origin so the app works from
-    other devices on the local network (e.g. http://192.168.1.7:5173)."""
+    """In dev mode, match any localhost or private-network origin on any port
+    so the app works from other devices on the local network and with any
+    Vite-assigned port (5173, 5174, etc.)."""
     if os.getenv("ENV", "development") != "development":
         return None
-    # 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 — any port
     return (
-        r"https?://(127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|"
+        r"https?://(localhost|127\.\d+\.\d+\.\d+|"
+        r"10\.\d+\.\d+\.\d+|"
         r"172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|"
         r"192\.168\.\d+\.\d+)(:\d+)?"
     )
