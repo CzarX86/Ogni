@@ -5,7 +5,7 @@ import { toast } from '@/components/ui/sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Spinner } from '@/components/ui/spinner'
-import Badge from '@/components/ui/badge.vue'
+import Badge from '@/components/ui/badge'
 import {
   CheckCircle2,
   LogOut,
@@ -58,6 +58,8 @@ const systemHealth = ref<SystemHealth | null>(null)
 const authWhatsappStatus = ref<AdminAuthWhatsappStatus | null>(null)
 const authWhatsappQrCode = ref<string | null>(null)
 const authWhatsappPairingCode = ref<string | null>(null)
+const authWhatsappPhoneNumber = ref('')
+const connectMode = ref<'qr' | 'pairing'>('qr')
 const hoveredWhatsappTestId = ref<string | null>(null)
 
 const parseDateLike = (value: any): Date | null => {
@@ -139,19 +141,24 @@ const fetchData = async (refresh = false) => {
   }
 }
 
-const connectAuthWhatsapp = async () => {
+const connectAuthWhatsapp = async (mode: 'qr' | 'pairing' = 'qr') => {
   try {
     isAuthWhatsappBusy.value = true
-    const res: any = await api.post('/admin/whatsapp/auth-instance/connect', {})
+    connectMode.value = mode
+    const body: Record<string, any> = {}
+    if (mode === 'pairing' && authWhatsappPhoneNumber.value) {
+      body.phone_number = authWhatsappPhoneNumber.value.replace(/\D/g, '')
+    }
+    const res: any = await api.post('/admin/whatsapp/auth-instance/connect', body)
     authWhatsappQrCode.value = res?.base64 || null
     authWhatsappPairingCode.value = res?.pairingCode || res?.code || null
     await fetchAuthWhatsappStatus()
     if (res?.connected) {
       toast.success('WhatsApp de autenticacao ja conectado.')
+    } else if (res?.pairingCode || res?.code) {
+      toast.info('Codigo de pareamento gerado. Digite-o no WhatsApp.')
     } else if (res?.base64) {
       toast.info('QR Code gerado para conexao.')
-    } else if (res?.pairingCode || res?.code) {
-      toast.info('Pairing code disponivel para conexao.')
     } else {
       toast.info('Conexao iniciada sem QR imediato.')
     }
@@ -169,6 +176,7 @@ const disconnectAuthWhatsapp = async () => {
     await api.post('/admin/whatsapp/auth-instance/disconnect', {})
     authWhatsappQrCode.value = null
     authWhatsappPairingCode.value = null
+    authWhatsappPhoneNumber.value = ''
     await fetchAuthWhatsappStatus()
     toast.success('WhatsApp de autenticacao desconectado.')
   } catch (error: any) {
@@ -204,7 +212,7 @@ onMounted(() => {
         <h2 class="text-2xl font-black text-slate-900 tracking-tight">Integracoes</h2>
         <p class="text-slate-500 text-sm mt-1">Monitoramento de conectividade, saude de APIs e instancia de autenticacao.</p>
       </div>
-      <Button variant="neu" class="rounded-full bg-slate-900 text-white" :disabled="isRefreshing" @click="fetchData(true)">
+      <Button class="rounded-full bg-slate-800 text-white shadow-md hover:bg-slate-700 hover:shadow-lg hover:-translate-y-px active:scale-95 transition-all duration-300" :disabled="isRefreshing" @click="fetchData(true)">
         <RefreshCcw class="w-4 h-4 mr-2" :class="{ 'animate-spin': isRefreshing }" />
         Atualizar
       </Button>
@@ -297,15 +305,47 @@ onMounted(() => {
                 </div>
               </div>
 
+              <div v-if="isAuthWhatsappConfigured && !isAuthWhatsappConnected" class="space-y-2">
+                <div class="rounded-xl border border-slate-200 bg-white p-3">
+                  <p class="text-[11px] uppercase tracking-widest font-bold text-slate-500 mb-2">Conectar com numero</p>
+                  <div class="flex gap-2">
+                    <input
+                      v-model="authWhatsappPhoneNumber"
+                      type="tel"
+                      placeholder="DDI + DDD + Numero (ex: 5511999999999)"
+                      class="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      :disabled="isAuthWhatsappBusy"
+                    />
+                    <Button
+                      variant="outline"
+                      class="rounded-full border-indigo-200 text-indigo-700 hover:bg-indigo-50 whitespace-nowrap"
+                      :disabled="isAuthWhatsappBusy || !authWhatsappPhoneNumber"
+                      @click="connectAuthWhatsapp('pairing')"
+                    >
+                      <span v-if="isAuthWhatsappBusy && connectMode === 'pairing'" class="flex items-center gap-1">
+                        <Spinner class="w-3 h-3" />
+                        Gerando...
+                      </span>
+                      <span v-else>Gerar codigo</span>
+                    </Button>
+                  </div>
+                </div>
+              </div>
+
               <div v-if="authWhatsappPairingCode" class="rounded-xl border border-indigo-100 bg-indigo-50 p-3">
-                <p class="text-[11px] uppercase tracking-widest font-bold text-indigo-700">Pairing code</p>
-                <p class="mt-1 text-base font-black tracking-wider text-indigo-900">{{ authWhatsappPairingCode }}</p>
+                <p class="text-[11px] uppercase tracking-widest font-bold text-indigo-700">Codigo de pareamento</p>
+                <p class="mt-1 text-2xl font-black tracking-[0.3em] text-indigo-900">{{ authWhatsappPairingCode }}</p>
+                <p class="mt-1 text-xs text-indigo-600">No WhatsApp: Aparelhos conectados &rarr; Conectar com numero</p>
               </div>
 
               <div class="flex flex-wrap gap-2">
-                <Button v-if="isAuthWhatsappConfigured && !isAuthWhatsappConnected" class="rounded-full" :disabled="isAuthWhatsappBusy" @click="connectAuthWhatsapp">
-                  <MessageSquare class="w-4 h-4 mr-2" />
-                  {{ authWhatsappQrCode ? 'Gerar novo QR' : 'Conectar instancia' }}
+                <Button v-if="isAuthWhatsappConfigured && !isAuthWhatsappConnected" class="rounded-full" :disabled="isAuthWhatsappBusy" @click="connectAuthWhatsapp('qr')">
+                  <QrCode class="w-4 h-4 mr-2" />
+                  <span v-if="isAuthWhatsappBusy && connectMode === 'qr'" class="flex items-center gap-1">
+                    <Spinner class="w-3 h-3" />
+                    Gerando...
+                  </span>
+                  <span v-else>{{ authWhatsappQrCode ? 'Gerar novo QR' : 'Conectar com QR code' }}</span>
                 </Button>
                 <Button
                   v-if="isAuthWhatsappConfigured && isAuthWhatsappConnected"

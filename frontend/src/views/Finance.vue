@@ -897,7 +897,7 @@ const shortHash = (value?: string) => {
 		                <p class="text-[11px] leading-relaxed text-slate-500 max-w-2xl">
 		                  Ajuste valores e recorrências. Ao mudar um valor, informe a partir de qual data ele entra em vigor.
 		                </p>
-		                <Button variant="neu" class="rounded-full bg-slate-900 text-white h-9 px-3.5 text-xs font-semibold hover:scale-105 active:scale-95 transition-all shadow-md flex items-center gap-1.5" @click="addBlankExpenseRow">
+		                <Button class="rounded-full bg-slate-800 text-white h-9 px-3.5 text-xs font-semibold hover:bg-slate-700 hover:shadow-lg hover:-translate-y-px hover:scale-105 active:scale-95 transition-all shadow-md flex items-center gap-1.5" @click="addBlankExpenseRow">
 		                  <Plus class="w-3.5 h-3.5" />
 		                  Nova Despesa
 		                </Button>
@@ -1029,8 +1029,7 @@ const shortHash = (value?: string) => {
 		                    <TableCell class="py-2 px-2.5 text-right min-w-[124px]">
 		                      <div class="flex items-center justify-end gap-1">
 		                        <Button
-		                          variant="neu"
-		                          class="rounded-full bg-slate-900 text-white h-7 w-7 p-0 shadow-sm"
+		                          class="rounded-full bg-slate-800 text-white h-7 w-7 p-0 shadow-sm hover:bg-slate-700 hover:shadow-md active:scale-95 transition-all"
 		                          :disabled="row.isSaving || !hasAnyChange(row) || !row.draft.description?.trim() || ((hasValueChange(row) || row.valueValidFrom !== row.originalValueValidFrom) && !row.valueValidFrom)"
 		                          @click="saveExpenseRow(row)"
 		                          title="Salvar"
@@ -1100,7 +1099,7 @@ const shortHash = (value?: string) => {
                   <Label class="ml-1 text-slate-500">Valor (R$)</Label>
                   <Input type="number" v-model.number="newRecord.amount" class="neu-input border-none" />
                 </div>
-                <Button @click="addRecord" :disabled="isSubmittingRecord" variant="neu" class="rounded-full bg-slate-900 text-white h-12 hover:scale-105 active:scale-95 transition-all duration-300 shadow-md">
+                <Button @click="addRecord" :disabled="isSubmittingRecord" class="rounded-full bg-slate-800 text-white h-12 hover:bg-slate-700 hover:shadow-lg hover:-translate-y-px hover:scale-105 active:scale-95 transition-all duration-300 shadow-md">
                    <Spinner v-if="isSubmittingRecord" class="w-4 h-4 mr-2" />
                    Lançar
                 </Button>
@@ -1163,7 +1162,7 @@ const shortHash = (value?: string) => {
                    </div>
                    <div class="flex items-center gap-4">
                       <p class="font-black text-slate-900 text-xl">{{ formatCurrency(app.amount || 0) }}</p>
-	                      <Button :disabled="markingPaidId === app.id" variant="neu" class="rounded-full bg-slate-900 text-white hover:scale-105 transition-all text-xs h-9 px-4 min-w-[110px] sm:min-w-[120px]" @click="markAsPaid(app.id)">
+	                      <Button :disabled="markingPaidId === app.id" class="rounded-full bg-slate-800 text-white hover:bg-slate-700 hover:shadow-md hover:scale-105 active:scale-95 transition-all text-xs h-9 px-4 min-w-[110px] sm:min-w-[120px] shadow-sm" @click="markAsPaid(app.id)">
                         <Spinner v-if="markingPaidId === app.id" class="w-3 h-3 mr-2" />
                         Receber Agora
                       </Button>

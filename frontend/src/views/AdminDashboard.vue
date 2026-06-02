@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import Badge from '@/components/ui/badge.vue'
+import Badge from '@/components/ui/badge'
 import { Spinner } from '@/components/ui/spinner'
 import { useMagneticTooltip } from '@/composables/useMagneticTooltip'
 import {
@@ -1038,7 +1038,7 @@ watch(isLoading, (loading) => {
           <Bot class="w-4 h-4 mr-2" />
           Curadoria
         </Button>
-        <Button variant="neu" class="rounded-full bg-slate-900 text-white" :disabled="isRefreshing" @click="fetchData(true)">
+        <Button class="rounded-full bg-slate-800 text-white shadow-md hover:bg-slate-700 hover:shadow-lg hover:-translate-y-px active:scale-95 transition-all duration-300" :disabled="isRefreshing" @click="fetchData(true)">
           <RefreshCcw class="w-4 h-4 mr-2" :class="{ 'animate-spin': isRefreshing }" />
           Atualizar
         </Button>

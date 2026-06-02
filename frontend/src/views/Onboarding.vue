@@ -23,6 +23,8 @@ import {
   Smartphone
 } from 'lucide-vue-next'
 import AvailabilityManager from '@/components/agenda/AvailabilityManager.vue'
+import AvailabilityManagerMobile from '@/components/agenda/AvailabilityManagerMobile.vue'
+import { useMediaQuery } from '@/composables/useMediaQuery'
 import WhatsappSettings from '@/components/integrations/WhatsappSettings.vue'
 import BioAIGenerator from '@/components/onboarding/BioAIGenerator.vue'
 import { toast } from '@/components/ui/sonner'
@@ -40,6 +42,7 @@ const route = useRoute()
 const CRP_DIGIT_LIMIT = 9
 const md = new MarkdownIt({ html: false, breaks: true, linkify: true })
 
+const isDesktop = useMediaQuery('(min-width: 768px)')
 const currentStep = ref(1)
 const steps = [
   { id: 1, title: 'Bem-vindo', icon: Sparkles },
@@ -517,10 +520,17 @@ onMounted(() => {
           </div>
           <div class="flex-1 min-h-[300px] bg-slate-50/50 rounded-[2rem] border border-slate-100 overflow-hidden">
             <div class="p-4 overflow-y-auto max-h-[400px]">
-              <AvailabilityManager 
-                v-model="profile.settings.availability" 
-                :start-hour="startHour" 
-                :end-hour="endHour" 
+              <AvailabilityManager
+                v-if="isDesktop"
+                v-model="profile.settings.availability"
+                :start-hour="startHour"
+                :end-hour="endHour"
+              />
+              <AvailabilityManagerMobile
+                v-else
+                v-model="profile.settings.availability"
+                :start-hour="startHour"
+                :end-hour="endHour"
               />
             </div>
           </div>

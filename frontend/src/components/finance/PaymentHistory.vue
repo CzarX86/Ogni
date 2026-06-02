@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import Badge from '@/components/ui/badge.vue'
+import Badge from '@/components/ui/badge'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import type { FinancialRecord } from '@/composables/useFinance'

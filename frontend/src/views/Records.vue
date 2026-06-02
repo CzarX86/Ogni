@@ -31,8 +31,7 @@ onMounted(fetchAllNotes)
         <p class="app-subtitle">Busque e gerencie historicos clinicos.</p>
       </div>
       <Button
-        variant="neu"
-        class="rounded-full px-6 w-full sm:w-auto bg-slate-900 text-white hover:scale-105 active:scale-95 transition-all duration-300 shadow-lg"
+        class="rounded-full px-6 w-full sm:w-auto bg-slate-800 text-white hover:bg-slate-700 hover:shadow-lg hover:-translate-y-px hover:scale-105 active:scale-95 transition-all duration-300 shadow-md"
       >
         <Plus class="w-4 h-4 mr-2" />
         Nova Nota de Evolucao

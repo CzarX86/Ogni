@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import Badge from '@/components/ui/badge.vue'
+import Badge from '@/components/ui/badge'
 import { Spinner } from '@/components/ui/spinner'
 import { Activity, RefreshCcw, Search, Trash2 } from 'lucide-vue-next'
 
@@ -242,7 +242,7 @@ onMounted(() => {
         <h2 class="text-2xl font-black text-slate-900 tracking-tight">Operacao e suporte</h2>
         <p class="text-slate-500 text-sm mt-1">Liberacao de contas, ajustes de onboarding e saneamento operacional.</p>
       </div>
-      <Button variant="neu" class="rounded-full bg-slate-900 text-white" :disabled="isRefreshing" @click="fetchData(true)">
+      <Button class="rounded-full bg-slate-800 text-white shadow-md hover:bg-slate-700 hover:shadow-lg hover:-translate-y-px active:scale-95 transition-all duration-300" :disabled="isRefreshing" @click="fetchData(true)">
         <RefreshCcw class="w-4 h-4 mr-2" :class="{ 'animate-spin': isRefreshing }" />
         Atualizar
       </Button>

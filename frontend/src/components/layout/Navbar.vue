@@ -34,6 +34,8 @@ import {
   ReceiptText,
   Check,
   ChevronDown,
+  MessageSquare,
+  Activity,
 } from 'lucide-vue-next'
 
 import { useAssistant } from '@/composables/useAssistant'
@@ -187,6 +189,8 @@ const menuGroups = computed<MenuGroup[]>(() => {
         icon: Shield,
         items: [
           { label: 'Financeiro', icon: Banknote, path: '/finance', activePrefixes: ['/finance'] },
+          { label: 'Integrações', icon: MessageSquare, path: '/admin/integrations' },
+              { label: 'Webhook Log', icon: Activity, path: '/admin/webhook-log' },
         ],
       },
     ]
@@ -200,6 +204,7 @@ const menuGroups = computed<MenuGroup[]>(() => {
       icon: LayoutDashboard,
       items: [
         { label: 'Agenda', icon: LayoutDashboard, path: '/agenda' },
+        { label: 'Agenda Premium', icon: Sparkles, path: '/agenda-premium' },
         { label: 'Pacientes', icon: Users, path: '/patients', activePrefixes: ['/patients'] },
         { label: 'Prontuário', icon: FileText, path: '/records' },
       ],

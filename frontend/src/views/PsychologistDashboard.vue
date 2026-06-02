@@ -15,10 +15,12 @@ import { Spinner } from '@/components/ui/spinner'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { LayoutDashboard, Sparkles, XCircle, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Building2, Monitor } from 'lucide-vue-next'
 import TimelineWidget from '@/components/agenda/TimelineWidget.vue'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import TodaySummary from '@/components/agenda/TodaySummary.vue'
 import { toast } from '@/components/ui/sonner'
+import AppointmentDetailModal from '@/components/agenda/AppointmentDetailModal.vue'
 import { useAIAssistantTasks } from '@/composables/useAIAssistantTasks'
 import { resolveAvatarUrl, avatarInitials } from '@/lib/avatar'
+import { STATUS_LABELS } from '@/composables/useAppointments'
 import {
   APP_STORAGE_KEYS,
   getSessionValue,
@@ -35,6 +37,9 @@ const patients = ref<any[]>([])
 const isLoading = ref(false)
 const isScheduling = ref(false)
 const isScheduleDialogOpen = ref(false)
+const selectedAppointmentId = ref<string | null>(null)
+const showDetailModal = ref(false)
+const statusFilter = ref<string>('todas')
 const appointmentMode = ref<'online' | 'presencial' | 'hybrid'>('hybrid')
 const weekOffset = ref(0)
 const isCalendarExpanded = ref(false)
@@ -92,7 +97,9 @@ const getTypeForCurrentMode = () => {
 	  }
 	  try {
 	    isLoading.value = true
-	    appointments.value = await api.get(`/appointments?date=${dateStr}`)
+	    const start = `${dateStr}T00:00:00`
+		    const end = `${dateStr}T23:59:59`
+		    appointments.value = await api.get(`/appointments?start=${start}&end=${end}`)
 	  } catch (error) {
 	    console.error('Failed to fetch appointments:', error)
 	  } finally {
@@ -114,15 +121,14 @@ const STATUS = {
 const normalizeStatus = (status: string) => (status || '').toLowerCase().trim()
 
 const getStatusDotColor = (status: string) => {
-  switch(normalizeStatus(status)) {
-    case STATUS.CONFIRMED: return '#10b981'
-    case STATUS.PENDING: return '#f59e0b'
-    case STATUS.CANCELED: return '#f87171'
-    case STATUS.COMPLETED: return '#64748b'
-    case STATUS.NOSHOW: return '#94a3b8'
-    case STATUS.PAID: return '#059669'
-    default: return '#64748b'
+  const map: Record<string, string> = {
+    agendado: '#3b82f6',
+    confirmado: '#10b981',
+    em_andamento: '#f59e0b',
+    concluido: '#64748b',
+    cancelado: '#f87171',
   }
+  return map[status] || '#64748b'
 }
 
 const toDateKey = (value: any): string => {
@@ -237,13 +243,17 @@ const handleCreateAppointment = async () => {
       type: resolvedType,
       notes: scheduleForm.value.notes
     })
-    
+
     await fetchAppointments()
     await fetchMonthAppointments()
     isScheduleDialogOpen.value = false
     scheduleForm.value = { patient_id: '', start_time: '', type: resolvedType, notes: '' }
-  } catch (error) {
-    console.error('Failed to create appointment:', error)
+  } catch (error: any) {
+    if (error?.response?.status === 409) {
+      toast.error('Já existe consulta nesse horário.')
+    } else {
+      console.error('Failed to create appointment:', error)
+    }
   } finally {
     isScheduling.value = false
   }
@@ -264,27 +274,18 @@ const handleUpdateStatus = async (appointmentId: string, newStatus: string) => {
 }
 
 const getStatusBadgeClass = (status: string) => {
-  switch(normalizeStatus(status)) {
-    case STATUS.PAID: return 'bg-emerald-100 text-emerald-700'
-    case STATUS.CONFIRMED: return 'bg-emerald-100 text-emerald-700'
-    case STATUS.CANCELED: return 'bg-red-100 text-red-700'
-    case STATUS.NOSHOW: return 'bg-amber-100 text-amber-700'
-    case STATUS.PENDING: return 'bg-amber-50 text-amber-700'
-    case STATUS.COMPLETED: return 'bg-slate-100 text-slate-700'
-    default: return 'bg-slate-100 text-slate-600'
+  const map: Record<string, string> = {
+    agendado: 'bg-blue-100 text-blue-700',
+    confirmado: 'bg-emerald-100 text-emerald-700',
+    em_andamento: 'bg-amber-100 text-amber-700',
+    concluido: 'bg-slate-200 text-slate-600',
+    cancelado: 'bg-red-100 text-red-700',
   }
+  return map[status] || 'bg-slate-100 text-slate-600'
 }
 
 const getStatusLabel = (status: string) => {
-  switch(normalizeStatus(status)) {
-    case STATUS.PAID: return 'Pago'
-    case STATUS.CONFIRMED: return 'Confirmado'
-    case STATUS.CANCELED: return 'Cancelado'
-    case STATUS.NOSHOW: return 'Faltou'
-    case STATUS.PENDING: return 'Pendente'
-    case STATUS.COMPLETED: return 'Concluído'
-    default: return status
-  }
+  return STATUS_LABELS[status as keyof typeof STATUS_LABELS] || status
 }
 const formatTime = (isoString: string) => {
   const d = new Date(isoString)
@@ -433,6 +434,21 @@ const openPreConsultation = (app: any) => {
         path: `/patients/${app.patient_id}`,
         query: { tab: 'evolution', context: 'pre-consulta', appointment_id: app.id }
     })
+}
+
+const openAppointmentDetail = (appointmentId: string) => {
+  selectedAppointmentId.value = appointmentId
+  showDetailModal.value = true
+}
+
+const onAppointmentUpdated = () => {
+  fetchAppointments()
+  fetchMonthAppointments()
+}
+
+const onAppointmentDeleted = () => {
+  fetchAppointments()
+  fetchMonthAppointments()
 }
 
 const monthYearFormatter = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' })
@@ -586,6 +602,11 @@ watch(tooltipVisible, (visible) => {
 
 // -----------------------------
 
+const filteredAppointments = computed(() => {
+  if (statusFilter.value === 'todas') return appointments.value
+  return appointments.value.filter((a: any) => a.status === statusFilter.value)
+})
+
 const patientMap = computed(() => {
   const map: Record<string, any> = {}
   patients.value.forEach(p => {
@@ -621,7 +642,7 @@ watch(isCalendarExpanded, () => {
 
       <Dialog v-model:open="isScheduleDialogOpen">
         <DialogTrigger asChild>
-          <Button variant="neu" class="rounded-full px-6 w-full sm:w-auto bg-slate-900 text-white hover:bg-slate-800 hover:scale-105 active:scale-95 transition-all duration-300 shadow-lg" @click="isScheduleDialogOpen = true">Novo Agendamento</Button>
+          <Button class="rounded-full px-6 w-full sm:w-auto bg-slate-800 text-white hover:bg-slate-700 hover:shadow-lg hover:-translate-y-px hover:scale-105 active:scale-95 transition-all duration-300 shadow-md" @click="isScheduleDialogOpen = true">Novo Agendamento</Button>
         </DialogTrigger>
         <DialogContent class="sm:max-w-[425px] rounded-[2rem] neu-card border-none bg-paper">
           <DialogHeader>
@@ -667,6 +688,8 @@ watch(isCalendarExpanded, () => {
 
     <div class="agenda-layout grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_280px] xl:grid-cols-[minmax(0,1fr)_300px] gap-4 px-4 md:px-0 items-start">
       <aside class="agenda-sidebar lg:order-2 flex flex-col gap-3 lg:sticky lg:top-3 self-start w-full">
+        <TodaySummary />
+
         <Card class="calendar-sidebar-card agenda-sidebar-card rounded-[1.5rem] border-none shadow-none bg-paper overflow-hidden animate-fade-in-up flex flex-col lg:h-[calc(100vh-108px)]">
           <div class="w-full border-b border-slate-200/30 px-3 py-2 bg-white/40 backdrop-blur-md">
             <div class="flex items-center justify-between gap-2">
@@ -679,8 +702,7 @@ watch(isCalendarExpanded, () => {
               </button>
               <Button
                 v-if="!isSelectedToday"
-                variant="neu"
-                class="rounded-full h-6 px-2 bg-slate-900 text-white shadow-md hover:bg-slate-800 transition-colors"
+                class="rounded-full h-6 px-2 bg-slate-800 text-white shadow-sm hover:bg-slate-700 hover:shadow-md active:scale-95 transition-all"
                 @click="goToToday"
               >
                 <span class="text-[10px] font-bold">Hoje</span>
@@ -776,15 +798,38 @@ watch(isCalendarExpanded, () => {
             <CardHeader class="sessions-header flex flex-row items-center justify-between border-b px-3 py-2.5 gap-2 shrink-0">
               <div>
                 <CardTitle class="text-[16px] font-black tracking-tight text-slate-900">Sessões</CardTitle>
-                <CardDescription class="text-slate-500 mt-0.5 text-[10px] font-medium">{{ appointments.length }} em {{ selectedDateDescription }}</CardDescription>
+                <CardDescription class="text-slate-500 mt-0.5 text-[10px] font-medium">{{ filteredAppointments.length }} em {{ selectedDateDescription }}</CardDescription>
               </div>
               <div class="sessions-icon h-7 w-7 rounded-[0.7rem] flex items-center justify-center text-white shadow-md shrink-0">
                 <LayoutDashboard class="w-3.5 h-3.5" />
               </div>
             </CardHeader>
+
+            <!-- Status filter tabs -->
+            <div class="flex gap-1 px-2 py-1.5 border-b border-slate-100 bg-white/60 overflow-x-auto hide-scrollbar">
+              <button
+                v-for="tab in [
+                  { key: 'todas', label: 'Todas' },
+                  { key: 'agendado', label: 'Agendadas' },
+                  { key: 'confirmado', label: 'Confirmadas' },
+                  { key: 'em_andamento', label: 'Em Andamento' },
+                  { key: 'concluido', label: 'Concluídas' },
+                  { key: 'cancelado', label: 'Canceladas' },
+                ]"
+                :key="tab.key"
+                class="px-2.5 py-1 rounded-full text-[10px] font-bold whitespace-nowrap transition-all"
+                :class="statusFilter === tab.key
+                  ? 'bg-slate-900 text-white shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700 hover:bg-slate-100'"
+                @click="statusFilter = tab.key"
+              >
+                {{ tab.label }}
+              </button>
+            </div>
+
             <CardContent class="flex-1 min-h-0 p-0 overflow-y-auto custom-scrollbar">
               <div v-if="isLoading" class="flex justify-center py-8"><Spinner class="w-6 h-6 text-slate-400" /></div>
-              <div v-else-if="appointments.length === 0" class="flex flex-col items-center justify-center h-full py-6 opacity-70 px-4 text-center">
+              <div v-else-if="filteredAppointments.length === 0" class="flex flex-col items-center justify-center h-full py-6 opacity-70 px-4 text-center">
                  <div class="w-10 h-10 bg-slate-100 rounded-full flex items-center justify-center mb-2 animate-pulse">
                    <Sparkles class="w-4 h-4 text-slate-400" />
                  </div>
@@ -793,82 +838,48 @@ watch(isCalendarExpanded, () => {
               </div>
               <div v-else class="px-2 py-2">
                 <div class="flex flex-col gap-2">
-                  <Popover v-for="app in appointments" :key="app.id">
-                    <PopoverTrigger asChild>
-                      <div class="sessions-item p-2 rounded-[0.9rem] transition-all cursor-pointer duration-300 relative overflow-hidden group/card shadow-sm">
-                        <div class="flex flex-col gap-1.5">
-                          <div class="flex items-start justify-between gap-2">
-                            <div class="flex items-center gap-2 min-w-0">
-                              <div class="relative shrink-0">
-                                <Avatar class="w-7 h-7 rounded-lg shadow-sm">
-                                  <AvatarImage :src="resolveAvatarUrl(patientMap[app.patient_id])" />
-                                  <AvatarFallback class="bg-slate-900 text-white font-bold text-[10px]">
-                                    {{ avatarInitials(app.patient_name || patientMap[app.patient_id]?.name) }}
-                                  </AvatarFallback>
-                                </Avatar>
-                                <span v-if="appointmentMode === 'hybrid'" class="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-white shadow-sm ring-1 ring-slate-100" :title="app.type">
-                                  <component :is="getAppointmentTypeIcon(app.type)" class="w-2 h-2 text-slate-500" />
-                                </span>
-                              </div>
-                              <div class="min-w-0">
-                                <h4 class="text-[12px] font-black text-slate-900 tracking-tight truncate leading-tight">{{ app.patient_name || 'Paciente' }}</h4>
-                                <div class="flex items-center gap-1.5 mt-0.5">
-                                  <span class="text-[10px] font-bold text-slate-500">{{ formatTime(app.start_time) }}</span>
-                                  <span :class="['px-1.5 py-0.5 rounded-full text-[7px] font-black uppercase tracking-widest', getStatusBadgeClass(app.status)]">
-                                    {{ getStatusLabel(app.status) }}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-                            <div class="flex items-center gap-0 justify-end shrink-0">
-                              <div v-if="updatingId === app.id" class="px-1">
-                                <Spinner class="w-3 h-3 text-slate-400" />
-                              </div>
-                              <template v-else>
-                                <ChevronRight class="w-3.5 h-3.5 text-slate-300 group-hover/card:text-slate-500 transition-colors" />
-                              </template>
+                  <div
+                    v-for="app in filteredAppointments"
+                    :key="app.id"
+                    class="sessions-item p-2 rounded-[0.9rem] transition-all cursor-pointer duration-300 relative overflow-hidden group/card shadow-sm"
+                    @click="openAppointmentDetail(app.id)"
+                  >
+                    <div class="flex flex-col gap-1.5">
+                      <div class="flex items-start justify-between gap-2">
+                        <div class="flex items-center gap-2 min-w-0">
+                          <div class="relative shrink-0">
+                            <Avatar class="w-7 h-7 rounded-lg shadow-sm">
+                              <AvatarImage :src="resolveAvatarUrl(patientMap[app.patient_id])" />
+                              <AvatarFallback class="bg-slate-900 text-white font-bold text-[10px]">
+                                {{ avatarInitials(app.patient_name || patientMap[app.patient_id]?.name) }}
+                              </AvatarFallback>
+                            </Avatar>
+                            <span v-if="appointmentMode === 'hybrid'" class="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-white shadow-sm ring-1 ring-slate-100" :title="app.type">
+                              <component :is="getAppointmentTypeIcon(app.type)" class="w-2 h-2 text-slate-500" />
+                            </span>
+                          </div>
+                          <div class="min-w-0">
+                            <h4 class="text-[12px] font-black text-slate-900 tracking-tight truncate leading-tight">{{ app.patient_name || 'Paciente' }}</h4>
+                            <div class="flex items-center gap-1.5 mt-0.5">
+                              <span class="text-[10px] font-bold text-slate-500">{{ formatTime(app.start_time) }}</span>
+                              <span :class="['px-1.5 py-0.5 rounded-full text-[7px] font-black uppercase tracking-widest', getStatusBadgeClass(app.status)]">
+                                {{ getStatusLabel(app.status) }}
+                              </span>
                             </div>
                           </div>
-                          <p v-if="app.notes" class="text-[9px] text-slate-500 font-medium italic truncate px-0.5">{{ app.notes }}</p>
                         </div>
-                      </div>
-                    </PopoverTrigger>
-                    <PopoverContent class="w-[280px] rounded-[1.5rem] border border-slate-100 bg-white p-0 shadow-2xl" side="left" :sideOffset="10">
-                      <div class="border-b border-slate-50 px-4 py-3">
-                        <p class="text-sm font-black text-slate-900 truncate">{{ app.patient_name || 'Paciente' }}</p>
-                        <p class="text-[10px] font-bold uppercase tracking-widest text-slate-400 mt-1">
-                          {{ formatTime(app.start_time) }} • {{ getStatusLabel(app.status) }}
-                        </p>
-                      </div>
-                      <div class="p-3 space-y-2">
-                        <div class="rounded-xl bg-slate-50 p-2.5">
-                          <p class="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2">Confirmação</p>
-                          <div class="flex flex-wrap gap-1.5">
-                            <Button size="sm" variant="ghost" class="h-8 rounded-lg text-[10px] font-bold bg-white shadow-sm border border-slate-100 hover:bg-emerald-50 hover:text-emerald-600 transition-all px-2.5" @click="handleUpdateStatus(app.id, STATUS.CONFIRMED)">Confirmar</Button>
-                            <Button size="sm" variant="ghost" class="h-8 rounded-lg text-[10px] font-bold bg-white shadow-sm border border-slate-100 hover:bg-emerald-50 hover:text-emerald-600 transition-all px-2.5" @click="handleUpdateStatus(app.id, STATUS.PAID)">Pagar</Button>
-                            <Button size="sm" variant="ghost" class="h-8 rounded-lg text-[10px] font-bold bg-white shadow-sm border border-slate-100 hover:bg-amber-50 hover:text-amber-600 transition-all px-2.5" @click="handleUpdateStatus(app.id, STATUS.NOSHOW)">Faltou</Button>
-                            <Button size="sm" variant="ghost" class="h-8 rounded-lg text-[10px] font-bold bg-white shadow-sm border border-slate-100 hover:bg-red-50 hover:text-red-500 transition-all px-2.5" @click="handleUpdateStatus(app.id, STATUS.CANCELED)">Cancelar</Button>
+                        <div class="flex items-center gap-0 justify-end shrink-0">
+                          <div v-if="updatingId === app.id" class="px-1">
+                            <Spinner class="w-3 h-3 text-slate-400" />
                           </div>
+                          <template v-else>
+                            <ChevronRight class="w-3.5 h-3.5 text-slate-300 group-hover/card:text-slate-500 transition-colors" />
+                          </template>
                         </div>
-                        <div class="rounded-xl bg-slate-50 p-2.5">
-                          <p class="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2">Assistente IA</p>
-                          <div class="flex flex-col gap-1.5">
-                            <Button variant="ghost" class="h-9 rounded-lg text-[11px] font-bold bg-white shadow-sm border border-slate-100 justify-start hover:bg-slate-50 transition-all px-3" @click="sendAiNegotiation(app)">
-                              <Sparkles class="w-3.5 h-3.5 mr-2 text-amber-500" />
-                              Negociar novo horário
-                            </Button>
-                            <Button variant="ghost" class="h-9 rounded-lg text-[11px] font-bold bg-white shadow-sm border border-slate-100 justify-start hover:bg-slate-50 transition-all px-3" @click="sendAiCancelOnly(app)">
-                              <XCircle class="w-3.5 h-3.5 mr-2 text-red-400" />
-                              Cancelar agora, remarcar depois
-                            </Button>
-                          </div>
-                        </div>
-                        <Button variant="neu" class="h-10 rounded-xl w-full text-[11px] font-black bg-slate-900 text-white shadow-lg shadow-slate-200/50 hover:bg-slate-800 transition-all" @click="openPreConsultation(app)">
-                          Abrir prontuário
-                        </Button>
                       </div>
-                    </PopoverContent>
-                  </Popover>
+                      <p v-if="app.notes" class="text-[9px] text-slate-500 font-medium italic truncate px-0.5">{{ app.notes }}</p>
+                    </div>
+                  </div>
                 </div>
               </div>
             </CardContent>
@@ -880,6 +891,14 @@ watch(isCalendarExpanded, () => {
         <TimelineWidget :selectedDate="selectedDate" />
       </section>
     </div>
+
+    <AppointmentDetailModal
+      :open="showDetailModal"
+      :appointment-id="selectedAppointmentId"
+      @close="showDetailModal = false"
+      @updated="onAppointmentUpdated"
+      @deleted="onAppointmentDeleted"
+    />
 
     <!-- Magnetic Tooltip Portal -->
     <Teleport to="body">

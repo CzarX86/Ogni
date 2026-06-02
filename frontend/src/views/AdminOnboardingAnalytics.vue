@@ -5,7 +5,7 @@ import { toast } from '@/components/ui/sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Spinner } from '@/components/ui/spinner'
-import Badge from '@/components/ui/badge.vue'
+import Badge from '@/components/ui/badge'
 import { RefreshCcw } from 'lucide-vue-next'
 
 interface PsychologistSummary {
@@ -173,7 +173,7 @@ onMounted(() => {
         <h2 class="text-2xl font-black text-slate-900 tracking-tight">Onboarding</h2>
         <p class="text-slate-500 text-sm mt-1">Acompanhe velocidade, desistencias e pendencias da jornada de cadastro.</p>
       </div>
-      <Button variant="neu" class="rounded-full bg-slate-900 text-white" :disabled="isRefreshing" @click="fetchData(true)">
+      <Button class="rounded-full bg-slate-800 text-white shadow-md hover:bg-slate-700 hover:shadow-lg hover:-translate-y-px active:scale-95 transition-all duration-300" :disabled="isRefreshing" @click="fetchData(true)">
         <RefreshCcw class="w-4 h-4 mr-2" :class="{ 'animate-spin': isRefreshing }" />
         Atualizar
       </Button>

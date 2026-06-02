@@ -11,7 +11,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/h
 import { Spinner } from '@/components/ui/spinner'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
 import { Checkbox } from '@/components/ui/checkbox'
-import { CheckCircle2, Sparkles, Undo2 } from 'lucide-vue-next'
+import { CheckCircle2, Sparkles, Undo2, ChevronLeft, ChevronRight, Calendar as CalendarIcon, Check, X, ShieldAlert } from 'lucide-vue-next'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { toast } from '@/components/ui/sonner'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -43,6 +43,16 @@ const dictationInputRef = ref<InstanceType<typeof VoiceDictationInput> | null>(n
 const trackers = ref<any[]>([])
 const isLoadingTrackers = ref(false)
 const isSavingTracker = ref(false)
+
+const selectedDayOfWeek = ref('')
+const selectedTime = ref('')
+
+watch(patient, (newPatientVal) => {
+  if (newPatientVal?.default_appointment) {
+    selectedDayOfWeek.value = String(newPatientVal.default_appointment.day_of_week || '')
+    selectedTime.value = String(newPatientVal.default_appointment.time || '')
+  }
+}, { immediate: true })
 const isGeneratingTrackers = ref(false)
 const newTracker = ref({
   title: '',
@@ -111,7 +121,6 @@ const fetchPatientData = async () => {
       payment_timing: 'apos_da_consulta',
       value_per_session: 0,
       value_per_month: null,
-      session_discount_value: null,
       ...data
     }
     patient.value.payment_timing = normalizePaymentTiming(patient.value.payment_timing)
@@ -389,12 +398,186 @@ const openEvolutionPromptManager = () => {
 const updatePatient = async () => {
   try {
     isUpdating.value = true
+    
+    if (selectedDayOfWeek.value && selectedTime.value) {
+      patient.value.default_appointment = {
+        day_of_week: Number(selectedDayOfWeek.value),
+        time: selectedTime.value
+      }
+    } else {
+      patient.value.default_appointment = null
+    }
+
     await api.put(`/patients/${patientId}`, patient.value)
     toast.success('Paciente atualizado com sucesso!')
   } catch (error) {
     console.error('Failed to update patient:', error)
   } finally {
     isUpdating.value = false
+  }
+}
+
+// Lógica de Faturamento Dinâmico de Pacote Mensal
+const WEEKDAYS_PT = ["", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado", "Domingo"]
+const selectedBillingMonth = ref(new Date())
+const monthAppointments = ref<any[]>([])
+const isLoadingBilling = ref(false)
+const psychologistSettings = ref<any>(null)
+
+const fetchPsychologistSettings = async () => {
+  try {
+    const res = await api.get('/psychologists/settings')
+    psychologistSettings.value = res
+  } catch (err) {
+    console.error('Failed to load settings:', err)
+  }
+}
+
+const fetchBillingData = async () => {
+  if (!patient.value) return
+  try {
+    isLoadingBilling.value = true
+    const year = selectedBillingMonth.value.getFullYear()
+    const month = selectedBillingMonth.value.getMonth()
+    const startStr = new Date(year, month, 1, 0, 0, 0).toISOString()
+    const endStr = new Date(year, month + 1, 0, 23, 59, 59).toISOString()
+    const res = await api.get('/appointments', { params: { start: startStr, end: endStr } })
+    monthAppointments.value = (res || []).filter((app: any) => app.patient_id === patientId)
+  } catch (error) {
+    console.error('Failed to fetch billing data:', error)
+  } finally {
+    isLoadingBilling.value = false
+  }
+}
+
+const prevBillingMonth = () => {
+  const d = new Date(selectedBillingMonth.value)
+  d.setMonth(d.getMonth() - 1)
+  selectedBillingMonth.value = d
+  fetchBillingData()
+}
+
+const nextBillingMonth = () => {
+  const d = new Date(selectedBillingMonth.value)
+  d.setMonth(d.getMonth() + 1)
+  selectedBillingMonth.value = d
+  fetchBillingData()
+}
+
+const getWeekdayOccurrences = (year: number, month: number, dayOfWeek: number) => {
+  const jsDayOfWeek = dayOfWeek === 7 ? 0 : dayOfWeek
+  let count = 0
+  const date = new Date(year, month, 1)
+  while (date.getMonth() === month) {
+    if (date.getDay() === jsDayOfWeek) {
+      count++
+    }
+    date.setDate(date.getDate() + 1)
+  }
+  return count
+}
+
+const occurrencesCount = computed(() => {
+  const dow = patient.value?.default_appointment?.day_of_week
+  if (!dow) return 0
+  const year = selectedBillingMonth.value.getFullYear()
+  const month = selectedBillingMonth.value.getMonth()
+  return getWeekdayOccurrences(year, month, dow)
+})
+
+const sessionValueBase = computed(() => {
+  const occurrences = occurrencesCount.value
+  if (!occurrences) return 0
+  const packageVal = patient.value?.value_per_month || 0
+  return packageVal / occurrences
+})
+
+const cancelledAppointments = computed(() => {
+  return monthAppointments.value.filter((app: any) => app.status === 'cancelado')
+})
+
+const activeAppointmentsInMonth = computed(() => {
+  return monthAppointments.value.filter((app: any) => app.status !== 'cancelado')
+})
+
+const discountSessionsCount = computed(() => {
+  return cancelledAppointments.value.filter((app: any) => {
+    return app.cancelled_by === 'psychologist' || app.is_justified
+  }).length
+})
+
+const totalDiscountValue = computed(() => {
+  return discountSessionsCount.value * sessionValueBase.value
+})
+
+const finalBillingValue = computed(() => {
+  const packageVal = patient.value?.value_per_month || 0
+  return Math.max(0, packageVal - totalDiscountValue.value)
+})
+
+const toggleAbono = async (appointment: any) => {
+  try {
+    const updatedJustified = !appointment.is_justified
+    await api.patch(`/appointments/${appointment.id}`, {
+      is_justified: updatedJustified
+    })
+    appointment.is_justified = updatedJustified
+    toast.success(updatedJustified ? 'Abono ativado com sucesso! Falta foi descontada do pacote.' : 'Abono removido. A sessão será cobrada.')
+    await fetchBillingData()
+  } catch (error) {
+    console.error('Failed to toggle abono:', error)
+    toast.error('Erro ao atualizar abono.')
+  }
+}
+
+const cancelAppointmentWithDetails = async (appointment: any, cancelledBy: 'psychologist' | 'patient') => {
+  try {
+    const now = new Date()
+    const appStart = new Date(appointment.start_time)
+    let isJustified = false
+    
+    if (cancelledBy === 'psychologist') {
+      isJustified = true
+    } else {
+      const windowHours = psychologistSettings.value?.cancellation_window_hours ?? 24
+      const hoursDiff = (appStart.getTime() - now.getTime()) / (1000 * 60 * 60)
+      if (hoursDiff >= windowHours) {
+        isJustified = true
+      }
+    }
+    
+    await api.patch(`/appointments/${appointment.id}`, {
+      status: 'cancelado',
+      cancelled_by: cancelledBy,
+      cancelled_at: now.toISOString(),
+      is_justified: isJustified
+    })
+    
+    toast.success(
+      cancelledBy === 'psychologist' 
+        ? 'Consulta cancelada pelo terapeuta (abonada).' 
+        : `Consulta cancelada pelo paciente. ${isJustified ? 'Abonada automaticamente (dentro do prazo).' : 'Sem abono automático (fora do prazo).'}`
+    )
+    await fetchBillingData()
+  } catch (error) {
+    console.error('Failed to cancel appointment:', error)
+    toast.error('Erro ao cancelar consulta.')
+  }
+}
+
+const restoreAppointment = async (appointment: any) => {
+  try {
+    await api.patch(`/appointments/${appointment.id}`, {
+      status: 'agendado',
+      cancelled_by: null,
+      cancelled_at: null,
+      is_justified: false
+    })
+    toast.success('Consulta restaurada com sucesso.')
+    await fetchBillingData()
+  } catch (error) {
+    console.error('Failed to restore appointment:', error)
+    toast.error('Erro ao restaurar consulta.')
   }
 }
 
@@ -483,6 +666,17 @@ const clearCustomAvatar = async () => {
 onMounted(() => {
   syncActiveTabFromRoute()
   fetchPatientData()
+  if (activeTab.value === 'finance') {
+    fetchBillingData()
+    fetchPsychologistSettings()
+  }
+})
+
+watch(activeTab, (newTab) => {
+  if (newTab === 'finance') {
+    fetchBillingData()
+    fetchPsychologistSettings()
+  }
 })
 
 watch(() => route.query.tab, syncActiveTabFromRoute)
@@ -586,8 +780,42 @@ watch(
             <div class="space-y-2"><Label class="ml-1 text-slate-500">Modalidade</Label><Select v-model="patient.modality"><SelectTrigger class="bg-white/40 border-none"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Particular">Particular</SelectItem><SelectItem value="Convênio">Convênio</SelectItem><SelectItem value="Social">Social</SelectItem></SelectContent></Select></div>
             <div class="space-y-2"><Label class="ml-1 text-slate-500">Recorrência</Label><Select v-model="patient.recurrence"><SelectTrigger class="bg-white/40 border-none"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="Semanal">Semanal</SelectItem><SelectItem value="Quinzenal">Quinzenal</SelectItem><SelectItem value="Mensal">Mensal</SelectItem></SelectContent></Select></div>
           </div>
-            <div class="space-y-4">
-              <Label class="text-sm font-bold text-slate-700">Configurações de Faturamento</Label>
+          
+          <!-- Horário Padrão da Consulta -->
+          <div class="space-y-4 mt-2">
+            <Label class="text-sm font-bold text-slate-700">Horário Padrão da Consulta (Recorrente)</Label>
+            <div class="grid md:grid-cols-2 gap-6 p-6 rounded-[2rem] bg-slate-50/50 border border-slate-200/20">
+              <div class="space-y-2">
+                <Label class="text-xs text-slate-500">Dia da Semana</Label>
+                <Select v-model="selectedDayOfWeek">
+                  <SelectTrigger class="bg-white border-none shadow-sm h-11">
+                    <SelectValue placeholder="Selecione o dia" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">Segunda-feira</SelectItem>
+                    <SelectItem value="2">Terça-feira</SelectItem>
+                    <SelectItem value="3">Quarta-feira</SelectItem>
+                    <SelectItem value="4">Quinta-feira</SelectItem>
+                    <SelectItem value="5">Sexta-feira</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div class="space-y-2">
+                <Label class="text-xs text-slate-500">Horário da Consulta</Label>
+                <Select v-model="selectedTime">
+                  <SelectTrigger class="bg-white border-none shadow-sm h-11">
+                    <SelectValue placeholder="Selecione a hora" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem v-for="h in ['08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00']" :key="h" :value="h">{{ h }}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </div>
+          
+          <div class="space-y-4">
+            <Label class="text-sm font-bold text-slate-700">Configurações de Faturamento</Label>
               <div class="grid md:grid-cols-2 gap-6">
                 <div class="space-y-2">
                   <Label class="text-xs text-slate-500">Modalidade de Pagamento</Label>
@@ -627,14 +855,10 @@ watch(
               </div>
 
               <!-- Fields for Monthly Package -->
-              <div v-if="patient.payment_modality === 'pacote_mensal'" class="grid md:grid-cols-2 gap-6 animate-in fade-in slide-in-from-top-2">
+              <div v-if="patient.payment_modality === 'pacote_mensal'" class="grid grid-cols-1 gap-6 animate-in fade-in slide-in-from-top-2">
                 <div class="space-y-2">
                   <Label class="text-xs text-slate-500">Valor Mensal Fixo (R$)</Label>
                   <Input type="number" v-model.number="patient.value_per_month" placeholder="870.00" />
-                </div>
-                <div class="space-y-2">
-                  <Label class="text-xs text-slate-500">Desconto por Falta do Terapeuta (R$)</Label>
-                  <Input type="number" v-model.number="patient.session_discount_value" placeholder="150.00" />
                 </div>
               </div>
               
@@ -647,7 +871,7 @@ watch(
             </div>
 
             <div class="flex justify-end border-t border-slate-200/20 pt-8">
-              <Button @click="updatePatient" :disabled="isUpdating" variant="neu" class="rounded-full bg-slate-900 text-white px-10 h-12 shadow-xl hover:scale-105 active:scale-95 transition-all duration-300 w-full sm:w-auto">
+              <Button @click="updatePatient" :disabled="isUpdating" class="rounded-full bg-slate-800 text-white px-10 h-12 shadow-md hover:bg-slate-700 hover:shadow-lg hover:-translate-y-px hover:scale-105 active:scale-95 transition-all duration-300 w-full sm:w-auto">
                 <Spinner v-if="isUpdating" class="w-4 h-4 mr-2" />
                 {{ isUpdating ? 'Rodando...' : 'Salvar Alterações' }}
               </Button>
@@ -808,7 +1032,7 @@ watch(
                   <Undo2 class="w-4 h-4 mr-2" />
                   Voltar alteração
                 </Button>
-                <Button @click="saveNote" :disabled="isSavingNote || !newNote.trim()" variant="neu" class="rounded-full bg-slate-900 text-white px-8 h-12 hover:scale-105 active:scale-95 transition-all duration-300 shadow-md w-full sm:w-auto">
+                <Button @click="saveNote" :disabled="isSavingNote || !newNote.trim()" class="rounded-full bg-slate-800 text-white px-8 h-12 hover:bg-slate-700 hover:shadow-lg hover:-translate-y-px hover:scale-105 active:scale-95 transition-all duration-300 shadow-md w-full sm:w-auto">
                   <Spinner v-if="isSavingNote" class="w-4 h-4 mr-2" />
                   {{ isSavingNote ? 'Salvando...' : 'Registrar Evolução' }}
                 </Button>
@@ -864,7 +1088,7 @@ watch(
               </Select>
             </div>
 	            <div class="flex items-end justify-end md:col-span-1">
-	              <Button @click="createTracker" :disabled="isSavingTracker || !newTracker.title.trim()" variant="neu" class="rounded-full bg-slate-900 text-white px-8 h-11 w-full sm:w-auto">
+	              <Button @click="createTracker" :disabled="isSavingTracker || !newTracker.title.trim()" class="rounded-full bg-slate-800 text-white px-8 h-11 w-full sm:w-auto shadow-md hover:bg-slate-700 hover:shadow-lg hover:-translate-y-px active:scale-95 transition-all duration-300">
                 <Spinner v-if="isSavingTracker" class="w-4 h-4 mr-2" />
                 {{ isSavingTracker ? 'Salvando...' : 'Criar Acompanhamento' }}
               </Button>
@@ -927,6 +1151,142 @@ watch(
       <Card v-if="activeTab === 'finance'" class="app-card-soft">
         <CardHeader class="border-b border-slate-200/20 pb-6"><CardTitle class="text-2xl font-bold text-slate-800">Vida Financeira</CardTitle></CardHeader>
         <CardContent class="space-y-4 pt-8">
+           
+           <!-- Dynamic Monthly Package Billing Preview -->
+           <Card v-if="patient.payment_modality === 'pacote_mensal'" class="mb-8 border border-slate-200/40 bg-slate-50/50 rounded-[2rem] overflow-hidden">
+             <CardHeader class="border-b border-slate-200/20 bg-paper-darker/30 p-6">
+               <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                 <div>
+                   <span class="text-[10px] font-black uppercase tracking-widest text-emerald-600 block mb-1">Preview de Faturamento</span>
+                   <CardTitle class="text-xl font-bold text-slate-800">Fechamento do Pacote Mensal</CardTitle>
+                 </div>
+                 
+                 <!-- Month Selector -->
+                 <div class="flex items-center gap-3 bg-white px-4 py-2 rounded-full shadow-sm self-start sm:self-auto">
+                   <Button variant="ghost" size="icon" @click="prevBillingMonth" class="h-8 w-8 rounded-full">
+                     <ChevronLeft class="h-4 w-4" />
+                   </Button>
+                   <span class="text-sm font-bold text-slate-700 min-w-[120px] text-center capitalize">
+                     {{ selectedBillingMonth.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }) }}
+                   </span>
+                   <Button variant="ghost" size="icon" @click="nextBillingMonth" class="h-8 w-8 rounded-full">
+                     <ChevronRight class="h-4 w-4" />
+                   </Button>
+                 </div>
+               </div>
+             </CardHeader>
+             
+             <CardContent class="p-6 sm:p-8 space-y-6">
+               <!-- Parameter settings math display -->
+               <div class="grid grid-cols-2 md:grid-cols-4 gap-4 p-5 rounded-2xl bg-white shadow-sm border border-slate-100">
+                 <div class="space-y-1">
+                   <p class="text-[10px] font-black uppercase tracking-widest text-slate-400">Valor do Pacote</p>
+                   <p class="text-lg font-bold text-slate-800">R$ {{ (patient.value_per_month || 0).toFixed(2) }}</p>
+                 </div>
+                 <div class="space-y-1 border-l border-slate-100 pl-4">
+                   <p class="text-[10px] font-black uppercase tracking-widest text-slate-400">Dia Recorrente</p>
+                   <p class="text-md font-bold text-slate-700">
+                     {{ patient.default_appointment ? WEEKDAYS_PT[patient.default_appointment.day_of_week] : 'Não definido' }}
+                   </p>
+                 </div>
+                 <div class="space-y-1 border-l border-slate-100 pl-4">
+                   <p class="text-[10px] font-black uppercase tracking-widest text-slate-400">Consultas no Mês</p>
+                   <p class="text-lg font-bold text-slate-800">{{ occurrencesCount }}</p>
+                 </div>
+                 <div class="space-y-1 border-l border-slate-100 pl-4">
+                   <p class="text-[10px] font-black uppercase tracking-widest text-slate-400">Valor por Consulta</p>
+                   <p class="text-lg font-bold text-slate-800">R$ {{ sessionValueBase.toFixed(2) }}</p>
+                 </div>
+               </div>
+               
+               <div v-if="!patient.default_appointment" class="p-4 rounded-2xl bg-amber-50 border border-amber-200/50 flex gap-3">
+                 <span class="text-lg">⚠️</span>
+                 <p class="text-xs text-amber-800 font-medium">
+                   Este paciente não possui um **Horário Padrão da Consulta (Recorrente)** definido. Para que o faturamento dinâmico funcione corretamente, configure o dia da semana recorrente na seção de dados gerais acima.
+                 </p>
+               </div>
+   
+               <!-- List of monthly sessions & cancellations -->
+               <div v-if="patient.default_appointment" class="space-y-4">
+                 <h4 class="text-sm font-bold text-slate-700">Fluxo de Consultas do Mês</h4>
+                 
+                 <div v-if="isLoadingBilling" class="flex justify-center py-6">
+                   <Spinner class="w-6 h-6 text-slate-600" />
+                 </div>
+                 
+                 <div v-else-if="monthAppointments.length === 0" class="text-center py-8 rounded-2xl bg-white/40 border border-slate-200/10">
+                   <p class="text-xs text-slate-400 font-medium">Nenhuma consulta agendada ou registrada para este mês.</p>
+                 </div>
+                 
+                 <div v-else class="space-y-3">
+                   <div v-for="app in monthAppointments" :key="app.id" class="p-4 rounded-2xl bg-white border border-slate-100 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                     <div class="flex items-center gap-3">
+                       <!-- Status indicator -->
+                       <div :class="['w-2 h-2 rounded-full', 
+                         app.status === 'concluido' ? 'bg-emerald-500' : 
+                         app.status === 'cancelado' ? 'bg-rose-500' : 'bg-blue-500']"></div>
+                       <div>
+                         <p class="text-sm font-bold text-slate-800">
+                           {{ new Date(app.start_time).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', weekday: 'short' }) }} às {{ new Date(app.start_time).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) }}
+                         </p>
+                         <p class="text-[10px] text-slate-400 font-black uppercase tracking-widest mt-0.5">
+                           {{ app.status === 'cancelado' ? `Cancelada ${app.cancelled_by === 'psychologist' ? 'pelo Terapeuta' : 'pelo Paciente'}` : `Status: ${app.status}` }}
+                         </p>
+                       </div>
+                     </div>
+                     
+                     <div class="flex flex-wrap gap-2 items-center justify-end">
+                       <!-- Cancelled state controls -->
+                       <template v-if="app.status === 'cancelado'">
+                         <span :class="['px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest', 
+                           app.is_justified ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/50' : 'bg-rose-50 text-rose-700 border border-rose-200/50']">
+                           {{ app.is_justified ? 'Falta Abonada (Desconto)' : 'Não Abonada (Cobrada)' }}
+                         </span>
+                         
+                         <!-- Abono Manual Toggler (Bypass) -->
+                         <Button variant="outline" size="sm" @click="toggleAbono(app)" class="h-8 rounded-full px-4 text-xs">
+                           {{ app.is_justified ? 'Cobrar Consulta' : 'Abonar Falta (Bypass)' }}
+                         </Button>
+                         
+                         <Button variant="ghost" size="sm" @click="restoreAppointment(app)" class="h-8 w-8 rounded-full p-0">
+                           🔄
+                         </Button>
+                       </template>
+                       
+                       <!-- Scheduled state controls (Allow quick cancellation for testing/demo) -->
+                       <template v-else>
+                         <Button variant="outline" size="sm" @click="cancelAppointmentWithDetails(app, 'psychologist')" class="h-8 rounded-full text-[10px] font-bold text-rose-600 border-rose-100 hover:bg-rose-50">
+                           Cancelar (Psicólogo)
+                         </Button>
+                         <Button variant="outline" size="sm" @click="cancelAppointmentWithDetails(app, 'patient')" class="h-8 rounded-full text-[10px] font-bold text-amber-600 border-amber-100 hover:bg-amber-50">
+                           Cancelar (Paciente)
+                         </Button>
+                       </template>
+                     </div>
+                   </div>
+                 </div>
+               </div>
+               
+               <!-- Summary calculation preview -->
+               <div v-if="patient.default_appointment" class="p-6 rounded-2xl bg-emerald-50/50 border border-emerald-100/50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-6">
+                 <div class="space-y-2">
+                   <h5 class="text-sm font-bold text-emerald-950">Demonstrativo de Cálculo</h5>
+                   <div class="space-y-1 text-xs text-emerald-800/90 leading-relaxed font-medium">
+                     <p>Sessões previstas no mês: <strong>{{ occurrencesCount }}</strong> (R$ {{ sessionValueBase.toFixed(2) }} cada)</p>
+                     <p>Sessões canceladas elegíveis para abono: <strong>{{ discountSessionsCount }}</strong></p>
+                     <p v-if="discountSessionsCount > 0" class="text-rose-700">Desconto total acumulado: <strong>- R$ {{ totalDiscountValue.toFixed(2) }}</strong></p>
+                   </div>
+                 </div>
+                 
+                 <div class="text-left sm:text-right border-t sm:border-t-0 sm:border-l border-emerald-200/50 pt-4 sm:pt-0 sm:pl-6">
+                   <p class="text-[10px] font-black uppercase tracking-widest text-emerald-700 mb-1">Total a Faturar</p>
+                   <p class="text-3xl font-black text-emerald-900 leading-none">R$ {{ finalBillingValue.toFixed(2) }}</p>
+                   <p class="text-[10px] text-emerald-600 font-bold mt-2">ℹ️ Faturamento dinâmico de calendário</p>
+                 </div>
+               </div>
+             </CardContent>
+           </Card>
+ 
            <div v-if="isLoadingFinance" class="flex justify-center py-12"><Spinner class="w-8 h-8 text-slate-900" /></div>
            <div v-else-if="financialRecords.length === 0" class="text-center py-20">
               <p class="text-slate-400 font-medium text-sm">Nenhum lançamento registrado.</p>

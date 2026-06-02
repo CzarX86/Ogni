@@ -7,14 +7,13 @@ import AssistantOrbRorschach from '@/components/assistant/orb/AssistantOrbRorsch
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
-import { db } from '@/services/firebase'
-import { collection, addDoc, onSnapshot, query, orderBy, serverTimestamp } from 'firebase/firestore'
-import { 
-  Maximize2, 
-  ThumbsDown, 
-  MessageCircle, 
-  Heart, 
-  Send, 
+// Firebase removed (FNT-01). Using local state for demo interactions.
+import {
+  Maximize2,
+  ThumbsDown,
+  MessageCircle,
+  Heart,
+  Send,
   MoreHorizontal,
   LayoutGrid,
   Smartphone
@@ -67,87 +66,40 @@ function openFullscreen(version: string) {
   isFullscreenOpen.value = true
 }
 
-async function submitInteraction() {
+function submitInteraction() {
   if (!voterName.value.trim()) {
     toast.error('Por favor, digite seu nome')
     return
   }
-  
+
   if (interactionType.value === 'comment' && !commentText.value.trim()) {
     toast.error('Por favor, digite seu comentário')
     return
   }
 
-  try {
-    const collectionName = interactionType.value === 'comment' ? 'orb_comments' : 'orb_reactions'
-    const data: any = {
-      version: selectedVersion.value,
+  const version = selectedVersion.value!
+  if (interactionType.value === 'comment') {
+    commentsMap.value[version].push({
       userName: voterName.value,
-      timestamp: serverTimestamp()
-    }
-    
-    if (interactionType.value === 'comment') {
-      data.text = commentText.value
-    } else {
-      data.type = interactionType.value
-    }
-
-    await addDoc(collection(db, collectionName), data)
-    
-    toast.success('Interação registrada com sucesso!')
-    isInteractionDialogOpen.value = false
-    commentText.value = ''
-    // We keep voterName for consecutive interactions
-  } catch (error) {
-    console.error('Erro ao interagir:', error)
-    toast.error('Ocorreu um erro ao processar sua interação.')
+      text: commentText.value,
+      version,
+      timestamp: new Date().toISOString()
+    })
+    stats.value[version].comments++
+  } else if (interactionType.value === 'like') {
+    stats.value[version].likes++
+  } else if (interactionType.value === 'dislike') {
+    stats.value[version].dislikes++
   }
+
+  toast.success('Interação registrada com sucesso!')
+  isInteractionDialogOpen.value = false
+  commentText.value = ''
 }
 
 onMounted(() => {
-  // Reactions listener
-  onSnapshot(collection(db, 'orb_reactions'), (snapshot) => {
-    const s = {
-      old: { ...stats.value.old, likes: 0, dislikes: 0 },
-      premium: { ...stats.value.premium, likes: 0, dislikes: 0 },
-      rorschach: { ...stats.value.rorschach, likes: 0, dislikes: 0 }
-    }
-    snapshot.forEach((doc) => {
-      const data = doc.data()
-      const version = data.version as keyof typeof s
-      if (s[version]) {
-        if (data.type === 'like') s[version].likes++
-        else if (data.type === 'dislike') s[version].dislikes++
-      }
-    })
-    stats.value = { 
-      old: { ...stats.value.old, ...s.old },
-      premium: { ...stats.value.premium, ...s.premium },
-      rorschach: { ...stats.value.rorschach, ...s.rorschach }
-    }
-  })
-
-  // Comments listener
-  const qComments = query(collection(db, 'orb_comments'), orderBy('timestamp', 'desc'))
-  onSnapshot(qComments, (snapshot) => {
-    const newCommentsMap: Record<string, any[]> = { old: [], premium: [], rorschach: [] }
-    const newStatsComments: Record<string, number> = { old: 0, premium: 0, rorschach: 0 }
-
-    snapshot.forEach((doc) => {
-      const data = doc.data()
-      const version = data.version as keyof typeof newCommentsMap
-      if (newCommentsMap[version]) {
-        newCommentsMap[version].push(data)
-        const currentCount = newStatsComments[version] || 0
-        newStatsComments[version] = currentCount + 1
-      }
-    })
-
-    commentsMap.value = newCommentsMap
-    stats.value.old.comments = newStatsComments.old || 0
-    stats.value.premium.comments = newStatsComments.premium || 0
-    stats.value.rorschach.comments = newStatsComments.rorschach || 0
-  })
+  // Demo mode: stats start at zero, no Firebase listeners needed.
+  // Users can interact locally to test the UI.
 })
 </script>
 
@@ -165,13 +117,13 @@ onMounted(() => {
 
     <!-- State Controls (Reimagined as "Stories" or Filters) - Grid Mode Only -->
     <div v-if="viewMode === 'grid'" class="flex gap-4 p-2 overflow-x-auto w-full max-w-3xl no-scrollbar snap-x relative z-10">
-      <button 
-        v-for="state in states" 
+      <button
+        v-for="state in states"
         :key="state"
         @click="setState(state)"
         class="flex-shrink-0 flex flex-col items-center gap-2 snap-start group"
       >
-        <div 
+        <div
           class="size-16 md:size-20 rounded-full p-[3px] transition-all duration-300"
           :class="currentState === state ? 'bg-gradient-to-tr from-yellow-400 via-red-500 to-purple-600' : 'bg-slate-800 group-hover:bg-slate-700'"
         >
@@ -188,10 +140,10 @@ onMounted(() => {
 
     <!-- View Mode & Version Controls -->
     <div class="flex flex-col items-center gap-6 w-full max-w-2xl px-4 relative z-20">
-      
+
       <!-- View Mode Toggle -->
       <div class="bg-slate-900/50 backdrop-blur-md p-1 rounded-lg border border-white/10 flex items-center gap-1">
-        <button 
+        <button
           @click="viewMode = 'focused'"
           class="px-4 py-2 rounded-md text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-2"
           :class="viewMode === 'focused' ? 'bg-white text-black shadow-lg' : 'text-slate-500 hover:text-white'"
@@ -199,7 +151,7 @@ onMounted(() => {
           <Smartphone class="size-3" /> Foco
         </button>
         <div class="w-px h-4 bg-white/10 mx-1"></div>
-        <button 
+        <button
           @click="viewMode = 'grid'"
           class="px-4 py-2 rounded-md text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-2"
           :class="viewMode === 'grid' ? 'bg-white text-black shadow-lg' : 'text-slate-500 hover:text-white'"
@@ -209,7 +161,7 @@ onMounted(() => {
       </div>
 
       <!-- Version Selector (Only in Focused Mode) -->
-      <transition 
+      <transition
         enter-active-class="transition-all duration-300 ease-out"
         enter-from-class="opacity-0 -translate-y-4"
         enter-to-class="opacity-100 translate-y-0"
@@ -218,8 +170,8 @@ onMounted(() => {
         leave-to-class="opacity-0 -translate-y-4"
       >
         <div v-if="viewMode === 'focused'" class="flex items-center gap-2 flex-wrap justify-center">
-            <button 
-              v-for="ver in versions" 
+            <button
+              v-for="ver in versions"
               :key="ver"
               @click="focusedVersion = ver"
               class="px-5 py-2.5 rounded-full border transition-all text-xs font-black uppercase tracking-widest"
@@ -233,17 +185,17 @@ onMounted(() => {
     </div>
 
     <!-- Main Posts Section -->
-    <div 
+    <div
       class="w-full max-w-7xl relative z-10 transition-all duration-500"
       :class="viewMode === 'grid' ? 'grid grid-cols-1 lg:grid-cols-3 gap-12' : 'flex justify-center'"
     >
-      
+
       <!-- Card Template (Instagram Inspired) -->
-      <div v-for="version in visibleVersions" :key="version" 
+      <div v-for="version in visibleVersions" :key="version"
            class="bg-black border border-white/10 rounded-xl overflow-hidden flex flex-col group/post h-fit shadow-2xl transition-all duration-500 hover:border-white/20"
            :class="viewMode === 'focused' ? 'w-full max-w-md border-white/20 shadow-[0_0_50px_rgba(0,0,0,0.5)]' : ''"
       >
-        
+
         <!-- Post Header -->
         <div class="flex items-center justify-between p-4 border-b border-white/5 bg-white/[0.02]">
           <div class="flex items-center gap-3">
@@ -268,7 +220,7 @@ onMounted(() => {
         <!-- Post Media (The Orb) -->
         <div class="aspect-square relative flex items-center justify-center bg-[#050505] overflow-hidden cursor-pointer" @dblclick="openInteraction(version, 'like')">
            <div class="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-black/50 to-transparent pointer-events-none"></div>
-           
+
            <!-- Version Specific Backgrounds -->
            <div v-if="version === 'premium'" class="absolute inset-0 bg-emerald-500/5 blur-[100px] rounded-full scale-150"></div>
            <div v-if="version === 'rorschach'" class="absolute inset-0 bg-[url('@/assets/rorschach_fabric.png')] opacity-[0.03] scale-150 grayscale pointer-events-none"></div>
@@ -288,8 +240,8 @@ onMounted(() => {
         <!-- Focused Mode State Controls -->
         <div v-if="viewMode === 'focused'" class="px-4 py-3 border-t border-white/5 bg-white/[0.01] overflow-x-auto no-scrollbar">
            <div class="flex items-center gap-2 min-w-max justify-center">
-              <button 
-                v-for="state in states" 
+              <button
+                v-for="state in states"
                 :key="state"
                 @click="setState(state)"
                 class="px-3 py-1.5 rounded-full text-[10px] uppercase font-black tracking-wider transition-all border"
@@ -359,20 +311,20 @@ onMounted(() => {
              {{ interactionType === 'comment' ? 'Deixe sua marca na evolução deste orbe.' : 'Confirme seu nome para registrar sua reação.' }}
           </DialogDescription>
         </DialogHeader>
-        
+
         <div class="space-y-6">
           <div class="space-y-2">
             <label class="text-[10px] font-black uppercase text-slate-500 tracking-[0.2em]">Seu Nome</label>
-            <Input 
-              v-model="voterName" 
-              placeholder="Ex: Julio Cezar" 
+            <Input
+              v-model="voterName"
+              placeholder="Ex: Julio Cezar"
               class="bg-white/5 border-white/10 h-14 rounded-xl text-lg focus-visible:ring-emerald-500 font-bold"
             />
           </div>
-          
+
           <div v-if="interactionType === 'comment'" class="space-y-2">
             <label class="text-[10px] font-black uppercase text-slate-500 tracking-[0.2em]">Comentário</label>
-            <textarea 
+            <textarea
               v-model="commentText"
               placeholder="O que achou deste design?"
               class="w-full bg-white/5 border border-white/10 rounded-xl p-4 h-32 focus:border-emerald-500 transition-colors text-white font-medium resize-none"
@@ -399,7 +351,7 @@ onMounted(() => {
               <AssistantOrb v-if="fullscreenVersion === 'premium'" :size="350" :state="currentState" />
               <AssistantOrbRorschach v-if="fullscreenVersion === 'rorschach'" :size="320" :state="currentState" />
            </div>
-           
+
            <!-- Overlay Info -->
            <div class="absolute bottom-12 left-12 text-left z-20 hidden md:block">
              <div class="text-[10px] text-emerald-500 font-black tracking-[0.4em] uppercase mb-4">State Spectrum</div>
@@ -415,7 +367,7 @@ onMounted(() => {
                 <Send class="size-5 rotate-45" />
               </Button>
            </div>
-           
+
            <!-- Comments Scroll Area -->
            <div class="flex-1 overflow-y-auto p-6 space-y-6 no-scrollbar">
               <div v-for="(msg, idx) in commentsMap[fullscreenVersion || '']" :key="idx" class="flex gap-4 group">

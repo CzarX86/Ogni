@@ -208,7 +208,7 @@ const onPatientAvatarSelected = async (event: Event) => {
       <h2 class="text-2xl font-bold text-slate-800 mb-2">Algo deu errado</h2>
       <p class="text-slate-500 mb-4">{{ error }}</p>
       <p class="text-xs text-slate-400 mb-8">Tente novamente ou contate o suporte se o problema persistir.</p>
-      <Button @click="router.push('/')" variant="neu" class="w-full h-12 rounded-full bg-slate-900" aria-label="Voltar para o Início">Voltar para o Início</Button>
+      <Button @click="router.push('/')" class="w-full h-12 rounded-full bg-slate-800 text-white shadow-md hover:bg-slate-700 hover:shadow-lg hover:-translate-y-px active:scale-95 transition-all duration-300" aria-label="Voltar para o Início">Voltar para o Início</Button>
     </Card>
 
     <Card v-else-if="isSuccess" class="max-w-md w-full rounded-[2.5rem] border-none shadow-2xl glass p-10 text-center animate-in fade-in zoom-in-95">

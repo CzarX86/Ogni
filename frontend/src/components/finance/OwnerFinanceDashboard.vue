@@ -5,7 +5,7 @@ import { toast } from '@/components/ui/sonner'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import Badge from '@/components/ui/badge.vue'
+import Badge from '@/components/ui/badge'
 import { RefreshCcw, TrendingUp, AlertTriangle, CalendarClock, CircleDollarSign, BarChart3 } from 'lucide-vue-next'
 
 interface OwnerFinancePayload {

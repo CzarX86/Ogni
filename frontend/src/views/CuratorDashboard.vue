@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import Badge from '@/components/ui/badge.vue'
+import Badge from '@/components/ui/badge'
 import { Spinner } from '@/components/ui/spinner'
 import {
   Brain,
@@ -629,7 +629,7 @@ watch(
         </p>
       </div>
 
-      <Button variant="neu" class="rounded-full bg-slate-900 text-white" :disabled="refreshBusy" @click="refreshActiveTab">
+      <Button class="rounded-full bg-slate-800 text-white shadow-md hover:bg-slate-700 hover:shadow-lg hover:-translate-y-px active:scale-95 transition-all duration-300" :disabled="refreshBusy" @click="refreshActiveTab">
         <RefreshCcw class="w-4 h-4 mr-2" :class="{ 'animate-spin': refreshBusy }" />
         {{ activeTab === 'prompts' ? 'Atualizar prompts' : 'Atualizar fila' }}
       </Button>

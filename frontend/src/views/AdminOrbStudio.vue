@@ -4,7 +4,7 @@ import { toast } from '@/components/ui/sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import Badge from '@/components/ui/badge.vue'
+import Badge from '@/components/ui/badge'
 import { Spinner } from '@/components/ui/spinner'
 import OrbRenderer from '@/components/assistant/orb/OrbRenderer.vue'
 import {

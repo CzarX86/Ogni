@@ -2,7 +2,7 @@
 import { ref, computed } from 'vue'
 import { useFinance } from '@/composables/useFinance'
 import { Button } from '@/components/ui/button'
-import Badge from '@/components/ui/badge.vue'
+import Badge from '@/components/ui/badge'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'

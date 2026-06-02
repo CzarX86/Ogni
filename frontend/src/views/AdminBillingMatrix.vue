@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import Badge from '@/components/ui/badge.vue'
+import Badge from '@/components/ui/badge'
 import { RefreshCcw, CalendarClock, Save, Plus, Pencil, Trash2, History } from 'lucide-vue-next'
 
 interface BillingPlan {

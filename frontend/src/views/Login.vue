@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { supabase } from '../services/supabase'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Mail, Lock, User, ChevronRight } from 'lucide-vue-next'
+import { Mail, Lock, User, ChevronRight, Sparkles } from 'lucide-vue-next'
 import { useMagneticTooltip } from '../composables/useMagneticTooltip'
 import { useAuth } from '../composables/useAuth'
 import { api } from '../services/api'
@@ -212,12 +212,29 @@ const verifyWhatsappCode = async () => {
       code: numericCode,
       purpose,
     })
+    if (res?.access_token) {
+      const base64Url = res.access_token.split('.')[1]
+      const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/')
+      const jsonPayload = decodeURIComponent(atob(base64).split('').map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)).join(''))
+      const payload = JSON.parse(jsonPayload)
+      console.log('[Login] verify-code OK. uid:', payload.sub)
+      await supabase.auth.setSession({
+        access_token: res.access_token,
+        refresh_token: 'whatsapp-otp-session',
+        expires_in: 86400,
+      })
+      const session = (await supabase.auth.getSession()).data.session
+      console.log('[Login] setSession done. authUser:', session?.user?.id)
+    } else {
+      console.log('[Login] verify-code: NO access_token in response', res)
+    }
     const verifiedPhone = typeof res?.phone_e164 === 'string' && res.phone_e164 ? res.phone_e164 : normalizedPhoneE164.value
     if (verifiedPhone) {
       setSessionValue(APP_STORAGE_KEYS.whatsappPhonePrefill, verifiedPhone, WHATSAPP_PHONE_PREFILL_TTL_MS)
     }
     resetWhatsappFlow()
-    router.push('/dashboard')
+    console.log('[Login] router.push /agenda')
+    router.push('/agenda')
   } catch (error: any) {
     errorMessage.value = apiErrorMessage(error, 'Não foi possível validar o código de WhatsApp.')
   } finally {
@@ -268,7 +285,7 @@ const handleAuth = async () => {
       if (error) throw error
     }
 
-    router.push('/dashboard')
+    router.push('/agenda')
   } catch (error: any) {
     errorMessage.value = authErrorMessage(error, isSignup.value ? 'signup' : 'login')
   } finally {
