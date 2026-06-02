@@ -16,6 +16,10 @@ from app.api.patients import router as patient_router
 from app.api.appointments import router as appointment_router
 from app.api.psychologists import router as psychologist_router
 from app.api.finance import router as finance_router
+from app.api.finance.records import router as finance_records_router
+from app.api.finance.recurring import router as finance_recurring_router
+from app.api.finance.accountant import router as finance_accountant_router
+from app.api.finance.mock import router as finance_mock_router
 from app.api.chat import router as chat_router
 from app.api.whatsapp import router as whatsapp_router
 from app.api.billing import router as billing_router
@@ -42,7 +46,7 @@ from app.api.auth_public import router as auth_public_router
 # from app.api.admin.psychologists_support import router as admin_psychologists_support_router
 # from app.api.admin.approvals import router as admin_approvals_router
 # from app.api.admin.ai_tool_calls import router as admin_ai_tool_calls_router
-# from app.api.admin import router as admin_router
+from app.api.admin import router as admin_router
 # from app.api.accountants_public import router as accountants_public_router
 
 from app.services.health_check import get_health_check_service
@@ -186,6 +190,7 @@ def _cors_allow_origins() -> list[str]:
     defaults = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
+        "http://[::1]:5173",
         "http://localhost:8000",
         "http://localhost:4173",
         "https://gestio-digital.web.app",
@@ -209,10 +214,25 @@ def _cors_allow_origins() -> list[str]:
             merged.append(origin)
     return merged
 
+
+def _cors_dev_regex() -> str | None:
+    """In dev mode, match any private-network origin so the app works from
+    other devices on the local network (e.g. http://192.168.1.7:5173)."""
+    if os.getenv("ENV", "development") != "development":
+        return None
+    # 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 — any port
+    return (
+        r"https?://(127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|"
+        r"172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|"
+        r"192\.168\.\d+\.\d+)(:\d+)?"
+    )
+
+
 # CORS Configuration
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_allow_origins(),
+    allow_origin_regex=_cors_dev_regex(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -226,6 +246,10 @@ app.include_router(chat_router)
 app.include_router(whatsapp_router)
 app.include_router(psychologist_router)
 app.include_router(finance_router)
+app.include_router(finance_records_router)
+app.include_router(finance_recurring_router)
+app.include_router(finance_accountant_router)
+app.include_router(finance_mock_router)
 app.include_router(billing_router)
 app.include_router(asaas_webhooks_router)
 app.include_router(auth_public_router)
@@ -250,7 +274,7 @@ app.include_router(auth_public_router)
 # app.include_router(admin_psychologists_support_router)
 # app.include_router(admin_approvals_router)
 # app.include_router(admin_ai_tool_calls_router)
-# app.include_router(admin_router)
+app.include_router(admin_router)
 # app.include_router(accountants_public_router)
 
 

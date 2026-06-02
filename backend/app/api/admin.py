@@ -15,9 +15,11 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException
 
 from app.services.auth import get_current_user, is_owner
+from app.services.supabase import get_supabase_client
 from app.services.whatsapp_errors import humanize_whatsapp_error
 from app.services.whatsapp_qr import normalize_qr_payload
 from app.services.whatsapp_service import whatsapp_service
+from app.config.env_registry import get_env_status
 from .admin._shared import _ensure_owner
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -83,7 +85,10 @@ async def get_auth_whatsapp_status(owner: bool = Depends(is_owner)):
 
 
 @router.post("/whatsapp/auth-instance/connect")
-async def connect_auth_whatsapp(owner: bool = Depends(is_owner)):
+async def connect_auth_whatsapp(
+    owner: bool = Depends(is_owner),
+    phone_number: Optional[str] = Body(None, embed=True),
+):
     _ensure_owner(owner)
     instance_name = _auth_whatsapp_instance_name()
     if not instance_name:
@@ -109,7 +114,7 @@ async def connect_auth_whatsapp(owner: bool = Depends(is_owner)):
             "message": "WhatsApp de autenticacao ja esta conectado.",
         }
 
-    qr_result = await whatsapp_service.get_qr_code(instance_name)
+    qr_result = await whatsapp_service.get_qr_code(instance_name, phone_number=phone_number)
     if "error" in qr_result:
         if create_failed:
             status_code, detail = humanize_whatsapp_error(create_result, operation="connect")
@@ -148,3 +153,51 @@ async def disconnect_auth_whatsapp(owner: bool = Depends(is_owner)):
         "instance_name": instance_name,
         "message": "WhatsApp de autenticacao desconectado.",
     }
+
+
+# ============================================================================
+# WhatsApp Webhook Events (Live Feed)
+# ============================================================================
+
+
+@router.get("/whatsapp/webhook-events")
+async def get_webhook_events(
+    limit: int = 50,
+    direction: Optional[str] = None,
+    before: Optional[str] = None,
+    owner: bool = Depends(is_owner),
+):
+    """Owner-only live feed of WhatsApp webhook events from chat_messages."""
+    _ensure_owner(owner)
+    supabase = get_supabase_client()
+
+    query = (
+        supabase.table("chat_messages")
+        .select("*")
+        .order("created_at", desc=True)
+        .limit(min(limit, 200))
+    )
+
+    if direction and direction in ("inbound", "outbound"):
+        query = query.eq("direction", direction)
+
+    if before:
+        query = query.lt("created_at", before)
+
+    result = query.execute()
+
+    return {
+        "events": result.data or [],
+        "count": len(result.data) if result.data else 0,
+    }
+
+
+@router.get("/env-registry")
+async def get_env_registry(user: dict = Depends(get_current_user)):
+    """Retorna metadados de todas as variaveis de ambiente esperadas.
+
+    NUNCA expoe valores — apenas se estao setadas ou nao.
+    Apenas owner pode acessar.
+    """
+    _ensure_owner(user)
+    return get_env_status()

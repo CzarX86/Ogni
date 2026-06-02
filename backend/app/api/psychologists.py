@@ -20,6 +20,20 @@ router = APIRouter(prefix="/psychologists", tags=["psychologists"])
 SUPPORTED_UI_PERSPECTIVES = {"owner", "psychologist", "patient", "accountant"}
 
 
+def _sanitize_psychologist_data(data: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Sanitize raw database row before constructing a Psychologist model.
+    Converts empty-string scalar fields to None to avoid Pydantic validation errors
+    (e.g. EmailStr rejecting '').
+    """
+    sanitized = dict(data)
+    for key in ("email", "phone", "crp", "bio", "name"):
+        value = sanitized.get(key)
+        if isinstance(value, str) and not value.strip():
+            sanitized[key] = None
+    return sanitized
+
+
 def _default_ui_preferences() -> Dict[str, Any]:
     return {
         "themeMode": "soft-modern",
@@ -375,7 +389,7 @@ async def get_me(user: Dict = Depends(get_current_user)):
     psychologist_id = user["uid"]
 
     result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
-    psychologist = Psychologist(**result.data[0]) if result.data else None
+    psychologist = Psychologist(**_sanitize_psychologist_data(result.data[0])) if result.data else None
 
     phone_fallback = _resolve_phone_fallback(user)
     if not psychologist:
@@ -411,13 +425,13 @@ async def get_me(user: Dict = Depends(get_current_user)):
                 supabase.table("psychologists").update({"phone": phone_fallback}).eq("id", psychologist_id).execute()
                 refreshed_result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
                 if refreshed_result.data:
-                    return Psychologist(**refreshed_result.data[0])
-            return Psychologist(**refreshed_result.data[0])
+                    return Psychologist(**_sanitize_psychologist_data(refreshed_result.data[0]))
+            return Psychologist(**_sanitize_psychologist_data(refreshed_result.data[0]))
     if has_phone_update:
         supabase.table("psychologists").update({"phone": phone_fallback}).eq("id", psychologist_id).execute()
         refreshed_result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
         if refreshed_result.data:
-            return Psychologist(**refreshed_result.data[0])
+            return Psychologist(**_sanitize_psychologist_data(refreshed_result.data[0]))
     return psychologist
 
 
@@ -575,7 +589,7 @@ async def update_profile(
 
     try:
         result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
-        existing = Psychologist(**result.data[0]) if result.data else None
+        existing = Psychologist(**_sanitize_psychologist_data(result.data[0])) if result.data else None
 
         avatar_fields = await build_psychologist_avatar_fields(
             payload=profile_data,
@@ -655,7 +669,7 @@ async def refresh_my_avatar(user: Dict = Depends(get_current_user)):
     result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
     if not result.data:
         raise HTTPException(status_code=404, detail="Psychologist profile not found")
-    existing = Psychologist(**result.data[0])
+    existing = Psychologist(**_sanitize_psychologist_data(result.data[0]))
 
     avatar_fields = await build_psychologist_avatar_fields(
         payload={},
@@ -668,4 +682,4 @@ async def refresh_my_avatar(user: Dict = Depends(get_current_user)):
     refreshed_result = supabase.table("psychologists").select("*").eq("id", psychologist_id).execute()
     if not refreshed_result.data:
         raise HTTPException(status_code=500, detail="Failed to refresh profile avatar")
-    return Psychologist(**refreshed_result.data[0])
+    return Psychologist(**_sanitize_psychologist_data(refreshed_result.data[0]))

@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
+import logging
 import os
 import re
 import secrets
@@ -133,15 +134,29 @@ def _get_identity_doc_id(phone_e164: str) -> str:
 
 
 def _as_utc_datetime(value: object) -> Optional[datetime]:
-    if not isinstance(value, datetime):
+    if value is None:
         return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+    if isinstance(value, str):
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                return dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc)
+        except (ValueError, TypeError):
+            return None
+    return None
 
 
-def _create_supabase_token(uid: str, phone: str) -> str:
+def _create_supabase_token(uid: str, phone: str, email: str = "") -> str:
     """Generate a Supabase-compatible JWT for the given user.
+
+    Includes all standard Supabase Auth claims (sub, email, phone,
+    app_metadata, user_metadata, aal, amr) so the Supabase JS SDK
+    can construct a valid User object from the token alone.
 
     SECURITY NOTE: This function generates custom JWTs directly using
     SUPABASE_JWT_SECRET, bypassing Supabase Auth's built-in token management
@@ -160,9 +175,14 @@ def _create_supabase_token(uid: str, phone: str) -> str:
         "sub": uid,
         "aud": "authenticated",
         "role": "authenticated",
+        "email": email,
+        "phone": phone,
         "iat": now,
         "exp": now + 86400,
-        "phone": phone,
+        "app_metadata": {"provider": "phone", "providers": ["phone"]},
+        "user_metadata": {},
+        "aal": "aal1",
+        "amr": [{"method": "otp", "timestamp": now}],
     }
     return pyjwt.encode(payload, jwt_secret, algorithm="HS256")
 
@@ -231,6 +251,8 @@ def _find_latest_valid_otp(phone_e164: str, purpose: str) -> Optional[tuple[str,
 
 @router.post("/whatsapp/request-code")
 async def request_whatsapp_code(payload: WhatsAppCodeRequest, request: Request):
+    import traceback
+    logger = logging.getLogger("ogni")
     try:
         phone_e164 = _normalize_phone_br(payload.phone)
         purpose = _normalize_purpose(payload.purpose)
@@ -266,8 +288,13 @@ async def request_whatsapp_code(payload: WhatsAppCodeRequest, request: Request):
 
     # Rate-limits by inspecting recent OTPs for this phone.
     one_hour_ago = now - timedelta(hours=1)
-    supabase = get_supabase_client()
-    recent_result = supabase.table("auth_phone_otps").select("purpose, created_at").eq("phone", phone_e164).limit(100).execute()
+    try:
+        supabase = get_supabase_client()
+        recent_result = supabase.table("auth_phone_otps").select("purpose, created_at").eq("phone", phone_e164).limit(100).execute()
+    except Exception as exc:
+        logger.error("Failed to query auth_phone_otps: %s", exc)
+        raise HTTPException(status_code=503, detail="Servico temporariamente indisponivel.")
+
     latest_created_at: Optional[datetime] = None
     request_count = 0
     for row in (recent_result.data or []):
@@ -316,13 +343,19 @@ async def request_whatsapp_code(payload: WhatsAppCodeRequest, request: Request):
         "max_attempts": max_attempts,
         "used": False,
         "active": True,
-        "expires_at": now + timedelta(minutes=ttl_minutes),
-        "created_at": now,
-        "updated_at": now,
+        "expires_at": (now + timedelta(minutes=ttl_minutes)).isoformat(),
+        "created_at": now.isoformat(),
+        "updated_at": now.isoformat(),
         "delivery_status": "pending",
     }
-    supabase.table("auth_phone_otps").upsert(otp_data, on_conflict="id").execute()
-    _deactivate_other_otps(phone_e164=phone_e164, purpose=purpose, keep_doc_id=otp_id)
+    try:
+        supabase.table("auth_phone_otps").upsert(otp_data, on_conflict="id").execute()
+        _deactivate_other_otps(phone_e164=phone_e164, purpose=purpose, keep_doc_id=otp_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Failed to insert auth_phone_otps: %s", exc)
+        raise HTTPException(status_code=503, detail="Servico temporariamente indisponivel.")
 
     send_result = await whatsapp_dispatcher.send_text_reliable(
         instance_name=instance_name,
@@ -336,21 +369,27 @@ async def request_whatsapp_code(payload: WhatsAppCodeRequest, request: Request):
     if not send_result.get("ok") and send_result.get("status") != "retry_scheduled":
         provider_error = extract_provider_error_message(send_result.get("result") or send_result)
         http_status, detail = humanize_whatsapp_error(send_result.get("result") or send_result, operation="request_code")
-        supabase.table("auth_phone_otps").update({
-            "delivery_status": "failed",
-            "active": False,
-            "invalidation_reason": "delivery_failed",
-            "delivery_error": detail,
-            "delivery_provider_error": provider_error,
-            "delivery_provider_status": send_result.get("status_code"),
-        }).eq("id", otp_id).execute()
+        try:
+            supabase.table("auth_phone_otps").update({
+                "delivery_status": "failed",
+                "active": False,
+                "invalidation_reason": "delivery_failed",
+                "delivery_error": detail,
+                "delivery_provider_error": provider_error,
+                "delivery_provider_status": send_result.get("status_code"),
+            }).eq("id", otp_id).execute()
+        except Exception:
+            pass
         raise HTTPException(status_code=http_status, detail=detail)
 
-    supabase.table("auth_phone_otps").update({
-        "delivery_status": "queued" if send_result.get("status") == "retry_scheduled" else "sent_pending_ack",
-        "dispatch_message_id": send_result.get("message_id"),
-        "sent_at": datetime.now(timezone.utc).isoformat(),
-    }).eq("id", otp_id).execute()
+    try:
+        supabase.table("auth_phone_otps").update({
+            "delivery_status": "queued" if send_result.get("status") == "retry_scheduled" else "sent_pending_ack",
+            "dispatch_message_id": send_result.get("message_id"),
+            "sent_at": datetime.now(timezone.utc).isoformat(),
+        }).eq("id", otp_id).execute()
+    except Exception as exc:
+        logger.error("Failed to update auth_phone_otps delivery status: %s", exc)
 
     return {
         "message": "Codigo enviado via WhatsApp.",
@@ -428,6 +467,8 @@ async def verify_whatsapp_code(payload: WhatsAppCodeVerify):
         "used_at": now.isoformat(),
     }).eq("id", otp_id).execute()
 
+    logger = logging.getLogger("ogni")
+
     # Look up or create phone identity
     identity_doc_id = _get_identity_doc_id(phone_e164)
     identity_result = supabase.table("auth_phone_identities").select("*").eq("identity_id", identity_doc_id).execute()
@@ -445,13 +486,18 @@ async def verify_whatsapp_code(payload: WhatsAppCodeVerify):
                 "user_metadata": {"provider": "whatsapp_otp"},
             })
             uid = user_resp.user.id
-        except Exception:
-            # Fallback: generate a UUID-based uid and create without phone
-            uid = str(uuid.uuid4())
-            supabase.auth.admin.create_user({
-                "phone": phone_e164,
-                "phone_confirm": True,
-            })
+        except Exception as create_exc:
+            logger.error("create_user failed for phone %s: %s", _mask_phone(phone_e164), create_exc)
+            # Recover UUID via RPC (schema("auth") is not exposed in PostgREST -> 406)
+            try:
+                rpc_resp = supabase.rpc("find_user_by_phone", {"phone_number": phone_e164}).execute()
+                uid = rpc_resp.data[0]["user_id"] if rpc_resp.data else None
+            except Exception as rpc_exc:
+                logger.error("find_user_by_phone RPC failed for phone %s: %s", _mask_phone(phone_e164), rpc_exc)
+                uid = None
+            if not uid:
+                logger.warning("Could not resolve UUID for phone %s — generating random UUID. JWT will not match any real user.", _mask_phone(phone_e164))
+                uid = str(uuid.uuid4())
 
         supabase.table("auth_phone_identities").insert({
             "identity_id": identity_doc_id,

@@ -69,13 +69,16 @@ async def build_patient_avatar_fields(
     )
 
     if should_refresh_whatsapp:
-        result = await whatsapp_service.fetch_profile_picture_url(
-            instance_name=f"tenant_{psychologist_id}",
-            number=phone or "",
-        )
-        fetched_url = result.get("url")
-        if isinstance(fetched_url, str) and fetched_url.strip():
-            whatsapp_avatar_url = fetched_url.strip()
+        try:
+            result = await whatsapp_service.fetch_profile_picture_url(
+                instance_name=f"tenant_{psychologist_id}",
+                number=phone or "",
+            )
+            fetched_url = result.get("url")
+            if isinstance(fetched_url, str) and fetched_url.strip():
+                whatsapp_avatar_url = fetched_url.strip()
+        except Exception:
+            pass
 
     if "phone" in payload and not _normalize_phone_br(phone):
         whatsapp_avatar_url = None
@@ -131,13 +134,16 @@ async def build_psychologist_avatar_fields(
     )
 
     if should_refresh_whatsapp:
-        result = await whatsapp_service.fetch_profile_picture_url(
-            instance_name=f"tenant_{psychologist_id}",
-            number=phone or "",
-        )
-        fetched_url = result.get("url")
-        if isinstance(fetched_url, str) and fetched_url.strip():
-            whatsapp_avatar_url = fetched_url.strip()
+        try:
+            result = await whatsapp_service.fetch_profile_picture_url(
+                instance_name=f"tenant_{psychologist_id}",
+                number=phone or "",
+            )
+            fetched_url = result.get("url")
+            if isinstance(fetched_url, str) and fetched_url.strip():
+                whatsapp_avatar_url = fetched_url.strip()
+        except Exception:
+            pass
 
     if "phone" in payload and not _normalize_phone_br(phone):
         whatsapp_avatar_url = None

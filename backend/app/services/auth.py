@@ -3,11 +3,14 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 import os
 import logging
+import base64
+import json
+import urllib.request
 from typing import List, Optional
 
 from app.services.supabase import get_supabase_client
 
-# Owner detection is database-driven via the 'role' column in psychologists table.
+# Owner detection is based on bootstrap owner emails and JWT app_metadata.
 # default_role is used as a bootstrapping fallback only if the DB is unreachable.
 _DEFAULT_OWNER_EMAILS = ["julio.cezar777@gmail.com", "admin@psicosecretary.com"]
 _owner_csv = os.getenv("OWNER_EMAILS_CSV", "").strip()
@@ -22,6 +25,11 @@ security = HTTPBearer(auto_error=False)
 # MOCK_AUTH and emulator bypasses are NEVER allowed in production
 _PRODUCTION_ENV_VALUES = ("production", "prod")
 
+# JWKS cache for asymmetric JWT verification (ES256, RS256, etc.)
+_jwks_cache: dict = {}
+_jwks_cache_key_id: Optional[str] = None
+
+
 def _is_production_environment() -> bool:
     """
     Returns True if running in a production environment.
@@ -30,17 +38,110 @@ def _is_production_environment() -> bool:
     env = os.getenv("ENV", "").lower()
     return env in _PRODUCTION_ENV_VALUES
 
+
+def _decode_jwt_header(token: str) -> dict:
+    """
+    Decode the JWT header (first part) without cryptographic verification.
+    Returns the header dict, or empty dict on failure.
+    """
+    parts = token.split(".")
+    if len(parts) != 3:
+        return {}
+    try:
+        padded = parts[0] + "=" * (4 - len(parts[0]) % 4)
+        decoded = base64.urlsafe_b64decode(padded)
+        return json.loads(decoded)
+    except Exception:
+        return {}
+
+
+def _fetch_jwks_public_key(header: dict) -> Optional[bytes]:
+    """
+    Fetch the public key from the Supabase JWKS endpoint matching the
+    JWT's key ID (kid). Returns PEM-encoded public key bytes, or None.
+    """
+    global _jwks_cache, _jwks_cache_key_id
+
+    kid = header.get("kid")
+    if not kid:
+        return None
+
+    supabase_url = os.environ.get("SUPABASE_URL", "")
+    if not supabase_url:
+        return None
+
+    # Use cached JWKS if we already have keys for this kid
+    if _jwks_cache_key_id == kid and _jwks_cache:
+        return _jwks_cache.get("pem")
+
+    try:
+        jwks_url = f"{supabase_url}/auth/v1/.well-known/jwks.json"
+        response = urllib.request.urlopen(jwks_url, timeout=5)
+        jwks_data = json.loads(response.read().decode())
+
+        for key_data in jwks_data.get("keys", []):
+            if key_data.get("kid") != kid:
+                continue
+
+            from cryptography.hazmat.primitives.asymmetric import ec, rsa
+            from cryptography.hazmat.primitives import serialization
+
+            kty = key_data.get("kty")
+            pub_key = None
+
+            if kty == "EC":
+                x_bytes = base64.urlsafe_b64decode(key_data["x"] + "==")
+                y_bytes = base64.urlsafe_b64decode(key_data["y"] + "==")
+                curve_name = key_data.get("crv", "P-256")
+                curves = {
+                    "P-256": ec.SECP256R1,
+                    "P-384": ec.SECP384R1,
+                    "P-521": ec.SECP521R1,
+                }
+                curve_class = curves.get(curve_name, ec.SECP256R1)
+                pub_key = ec.EllipticCurvePublicNumbers(
+                    x=int.from_bytes(x_bytes, "big"),
+                    y=int.from_bytes(y_bytes, "big"),
+                    curve=curve_class(),
+                ).public_key()
+
+            elif kty == "RSA":
+                n_bytes = base64.urlsafe_b64decode(key_data["n"] + "==")
+                e_bytes = base64.urlsafe_b64decode(key_data["e"] + "==")
+                pub_key = rsa.RSAPublicNumbers(
+                    n=int.from_bytes(n_bytes, "big"),
+                    e=int.from_bytes(e_bytes, "big"),
+                ).public_key()
+
+            if pub_key is not None:
+                pem_bytes = pub_key.public_bytes(
+                    encoding=serialization.Encoding.PEM,
+                    format=serialization.PublicFormat.SubjectPublicKeyInfo,
+                )
+                _jwks_cache = {"pem": pem_bytes}
+                _jwks_cache_key_id = kid
+                return pem_bytes
+
+    except Exception:
+        pass
+
+    return None
+
+
 async def get_current_user(res: HTTPAuthorizationCredentials = Security(security)):
     """
-    Verifies the Firebase ID token and returns the decoded token.
+    Verifies the Supabase JWT and returns the decoded token.
     The 'uid' in the token corresponds to the Psychologist.id (tenant_id).
     Bypasses token verification ONLY in local development (emulator mode).
-    
+
+    Supports both HS256 (symmetric, SUPABASE_JWT_SECRET) and ES256/RS256
+    (asymmetric, JWKS public key from Supabase auth server).
+
     SECURITY: MOCK_AUTH bypass is NEVER allowed in production environments.
     """
     env = os.getenv("ENV", "").lower()
     is_prod = _is_production_environment()
-    
+
     # SECURITY HARDENING: Explicitly reject MOCK_AUTH in production
     if is_prod and os.getenv("MOCK_AUTH"):
         # Log the security violation attempt
@@ -52,9 +153,9 @@ async def get_current_user(res: HTTPAuthorizationCredentials = Security(security
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Security configuration error. Contact support.",
         )
-    
+
     allow_insecure = os.getenv("ALLOW_INSECURE_AUTH") == "1"
-    
+
     # Development bypass: ONLY allowed when NOT in production
     is_dev_bypass_enabled = (
         bool(os.getenv("FIRESTORE_EMULATOR_HOST") or os.getenv("MOCK_AUTH") == "1")
@@ -82,28 +183,72 @@ async def get_current_user(res: HTTPAuthorizationCredentials = Security(security
     try:
         # Decode and verify Supabase JWT
         import jwt as pyjwt
+
         jwt_secret = os.environ.get("SUPABASE_JWT_SECRET", "")
-        if not jwt_secret:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="JWT secret not configured",
+
+        # Step 1: Inspect JWT header to determine signing algorithm
+        jwt_header = _decode_jwt_header(token)
+        signing_alg = jwt_header.get("alg", "HS256")
+
+        if signing_alg in ("HS256", "HS384", "HS512"):
+            # Symmetric (HMAC) verification — classic Supabase HS256 path
+            if not jwt_secret:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="JWT secret not configured",
+                )
+            decoded_token = pyjwt.decode(
+                token,
+                jwt_secret,
+                algorithms=[signing_alg],
+                audience="authenticated",
+                options={"require": ["sub", "exp", "aud"]},
             )
-        decoded_token = pyjwt.decode(
-            token,
-            jwt_secret,
-            algorithms=["HS256"],
-            audience="authenticated",
-            options={"require": ["sub", "exp", "aud"]},
-        )
+
+        else:
+            # Asymmetric verification (ES256, RS256, etc.)
+            # Fetch the public key from Supabase JWKS endpoint
+            public_key = _fetch_jwks_public_key(jwt_header)
+
+            if public_key is not None:
+                decoded_token = pyjwt.decode(
+                    token,
+                    public_key,
+                    algorithms=[signing_alg],
+                    audience="authenticated",
+                    options={"require": ["sub", "exp", "aud"]},
+                )
+            elif jwt_secret:
+                # Fallback: try HS256 with the shared secret
+                decoded_token = pyjwt.decode(
+                    token,
+                    jwt_secret,
+                    algorithms=["HS256"],
+                    audience="authenticated",
+                    options={"require": ["sub", "exp", "aud"]},
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="JWT verification keys not available",
+                )
+
         # Normalize Supabase JWT: backend code expects "uid", JWT uses "sub"
         decoded_token["uid"] = decoded_token.get("sub")
         require_verified_email = os.getenv("REQUIRE_VERIFIED_EMAIL", "1") != "0"
-        if require_verified_email and decoded_token.get("email") and not decoded_token.get("email_verified", False):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Email not verified. Please verify your email before continuing.",
+        if require_verified_email and decoded_token.get("email"):
+            # Local Supabase GoTrue stores email_verified in user_metadata
+            # Production Supabase stores it at top level
+            email_verified = (
+                decoded_token.get("email_verified")
+                or decoded_token.get("user_metadata", {}).get("email_verified")
             )
-        # Resolve owner role from database (backed by JWT custom claim as cache)
+            if not email_verified:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Email not verified. Please verify your email before continuing.",
+                )
+        # Resolve owner role from bootstrap emails and JWT custom claims
         decoded_token["user_role"] = _resolve_user_role(decoded_token)
         return decoded_token
     except HTTPException:
@@ -135,32 +280,22 @@ async def get_psychologist_id(user = Security(get_current_user)) -> str:
 async def is_owner(user = Security(get_current_user)) -> bool:
     """
     Checks if the current user is an owner of the system.
-    Database-driven: reads role from psychologists table (cached in JWT claim).
+    Resolved from bootstrap owner emails and JWT custom claims.
     """
     return user.get("user_role") == "owner"
 
 
 def _resolve_user_role(decoded_token: dict) -> str:
     """
-    Resolves the user's role from the database (psychologists.role column).
-    Falls back to bootstrap email list only if DB query fails.
+    Resolves the user's role from bootstrap owner emails and JWT app_metadata.
     """
-    psychologist_id = decoded_token.get("uid")
     email = (decoded_token.get("email") or "").lower()
 
-    try:
-        supabase = get_supabase_client()
-        result = supabase.table("psychologists").select("role").eq("id", psychologist_id).execute()
-        if result.data and result.data[0].get("role"):
-            return result.data[0]["role"]
-    except Exception:
-        pass
-
-    # Bootstrap fallback: owner by email (for initial setup / DB unreachable)
+    # Bootstrap: owner by email (for initial setup)
     if email in [e.lower() for e in _BOOTSTRAP_OWNER_EMAILS]:
         return "owner"
 
-    # Check JWT app_metadata as last fallback
+    # Check JWT app_metadata as fallback
     app_meta = decoded_token.get("app_metadata") or {}
     return app_meta.get("role", "psychologist")
 
@@ -191,9 +326,9 @@ def _normalize_roles(raw_roles: object) -> List[str]:
 
 def get_roles_for_user(user: dict, owner: Optional[bool] = None) -> List[str]:
     """
-    Returns normalized role list from database + custom claims.
+    Returns normalized role list from bootstrap owner emails + JWT custom claims.
 
-    Primary: user_role from psychologists.role (resolved in get_current_user).
+    Primary: user_role (resolved in get_current_user from bootstrap + JWT claims).
     Fallback: bootstrap owner emails + JWT custom claims.
     """
     if owner is None:
@@ -302,17 +437,17 @@ async def is_accountant(user = Security(get_current_user)) -> bool:
 def resolve_tenant_id(user: dict) -> str:
     """
     Resolves the tenant_id (psychologist_id) for the current user.
-    
+
     - For owners and psychologists: returns their own uid
     - For accountants: returns the first psychologist_id from their custom claims
-    
+
     Returns:
         str: The tenant_id to use for data access
     """
     uid = user.get("uid")
     if not uid:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuário inválido.")
-    
+
     email = user.get("email", "").lower()
     owner = user.get("user_role") == "owner" or email in _normalized_owner_emails()
 
@@ -328,5 +463,5 @@ def resolve_tenant_id(user: dict) -> str:
                 detail="Conta de contador sem vínculo com psicólogo."
             )
         return allowed_targets[0]
-    
+
     return uid

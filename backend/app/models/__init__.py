@@ -27,8 +27,10 @@ from .base import (
 
 from .psychologist import (
     Psychologist,
-    PsychologistSettings,
     PsychologistSubscription,
+)
+from .schemas import (
+    PsychologistSettings,
 )
 
 from .patient import (

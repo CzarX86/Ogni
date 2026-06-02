@@ -8,7 +8,7 @@ def validate_cpf_algo(cpf: str) -> bool:
     cpf = re.sub(r'[^0-9]', '', cpf)
     if len(cpf) != 11 or cpf == cpf[0] * 11:
         return False
-    
+
     for i in range(9, 11):
         value = sum((int(cpf[num]) * ((i + 1) - num) for num in range(0, i)))
         digit = ((value * 10) % 11) % 10
@@ -20,10 +20,10 @@ def validate_cnpj_algo(cnpj: str) -> bool:
     cnpj = re.sub(r'[^0-9]', '', cnpj)
     if len(cnpj) != 14 or cnpj == cnpj[0] * 14:
         return False
-        
+
     weights_first = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
     weights_second = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
-    
+
     for i, weights in enumerate([weights_first, weights_second], 12):
         value = sum(int(cnpj[num]) * weights[num] for num in range(i))
         digit = (value % 11)
@@ -85,6 +85,7 @@ class PsychologistSettings(BaseModel):
     timezone: str = "America/Sao_Paulo"
     consultation_duration_minutes: int = 50
     cancellation_policy: str = "Padrão: 24h de antecedência para cancelamento gratuito."
+    cancellation_window_hours: int = 24
     reminder_rules: List[Dict] = [
         {"type": "whatsapp", "timing": 24, "unit": "hours"},
         {"type": "whatsapp", "timing": 1, "unit": "hours"}
@@ -146,6 +147,16 @@ class Psychologist(BaseIDModel):
     setup_completed: bool = False
     settings: PsychologistSettings = Field(default_factory=PsychologistSettings)
     subscription: PsychologistSubscription = Field(default_factory=PsychologistSubscription)
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return v
+        stripped = v.strip()
+        if not stripped:
+            return None
+        return stripped
 
 from enum import Enum
 
@@ -239,11 +250,12 @@ class Patient(BaseIDModel):
     recurrence: Optional[str] = "Semanal" # Semanal, Quinzenal, Mensal
     discharge_date: Optional[str] = None
     contract_acceptance: List[PatientContractAcceptance] = []
+    default_appointment: Optional[Dict] = None
     # Payment modality fields
     payment_modality: Optional[PaymentModality] = PaymentModality.PER_SESSION
     payment_timing: Optional[PaymentTiming] = PaymentTiming.AFTER_CONSULTATION
     # Discount value used when therapist misses a session in a monthly package
-    session_discount_value: Optional[float] = None 
+    session_discount_value: Optional[float] = None
 
     model_config = {
         "use_enum_values": True
@@ -302,6 +314,7 @@ class PatientUpdate(BaseModel):
     payment_timing: Optional[PaymentTiming] = None
     session_discount_value: Optional[float] = None
     active: Optional[bool] = None
+    default_appointment: Optional[Dict] = None
 
     model_config = {
         "use_enum_values": True
@@ -340,6 +353,7 @@ class PatientCreate(BaseModel):
     value_per_month: Optional[float] = None
     recurrence: Optional[str] = "Semanal"
     discharge_date: Optional[str] = None
+    default_appointment: Optional[Dict] = None
     # Payment modality fields
     payment_modality: Optional[PaymentModality] = PaymentModality.PER_SESSION
     payment_timing: Optional[PaymentTiming] = PaymentTiming.AFTER_CONSULTATION
@@ -470,6 +484,7 @@ class ClinicalNoteCreate(BaseModel):
     ai_prompt_version: Optional[str] = None
     ai_model_id: Optional[str] = None
     ai_generated_content_hash: Optional[str] = None
+    appointment_id: Optional[str] = None
 
 class ClinicalNoteUpdate(BaseModel):
     body: Optional[Dict[str, Any]] = None
@@ -612,6 +627,9 @@ class Appointment(BaseIDModel):
     payment_proof_url: Optional[str] = None
     amount: float = 0.0
     clinical_note_id: Optional[str] = None
+    cancelled_by: Optional[str] = None
+    cancelled_at: Optional[datetime] = None
+    is_justified: bool = False
 
     @field_validator("type", mode="before")
     @classmethod

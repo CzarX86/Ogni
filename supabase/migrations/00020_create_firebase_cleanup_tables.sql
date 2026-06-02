@@ -253,14 +253,17 @@ update public.accountant_profiles set display_name = name where display_name is 
 
 alter table public.accountant_profiles enable row level security;
 
+drop policy if exists "Users can view accountant profiles" on public.accountant_profiles;
 create policy "Users can view accountant profiles"
   on public.accountant_profiles for select
   using (true);
 
+drop policy if exists "Users can insert accountant profiles" on public.accountant_profiles;
 create policy "Users can insert accountant profiles"
   on public.accountant_profiles for insert
   with check (true);
 
+drop policy if exists "Users can update accountant profiles" on public.accountant_profiles;
 create policy "Users can update accountant profiles"
   on public.accountant_profiles for update
   using (true)
@@ -359,25 +362,25 @@ create table public.assistant_task_snapshots (
 create index idx_assistant_task_snapshots_psychologist_id on public.assistant_task_snapshots(psychologist_id);
 
 -- ============================================================
--- 14. Create clinic_notifications table
+-- 14. Create clinic_notifications table (Skipped: already created in migration 00017)
 --     Replaces Firestore: clinic_notifications
 -- ============================================================
 
-create table public.clinic_notifications (
-  id uuid primary key default gen_random_uuid(),
-  tenant_id text not null,
-  title text,
-  message text,
-  type text,
-  data jsonb,
-  read boolean default false,
-  created_at timestamptz default now(),
-  updated_at timestamptz default now()
-);
+-- create table public.clinic_notifications (
+--   id uuid primary key default gen_random_uuid(),
+--   tenant_id text not null,
+--   title text,
+--   message text,
+--   type text,
+--   data jsonb,
+--   read boolean default false,
+--   created_at timestamptz default now(),
+--   updated_at timestamptz default now()
+-- );
 
-create index idx_clinic_notifications_tenant_id on public.clinic_notifications(tenant_id);
-create index idx_clinic_notifications_created_at on public.clinic_notifications(created_at);
-create index idx_clinic_notifications_read on public.clinic_notifications(read);
+-- create index idx_clinic_notifications_tenant_id on public.clinic_notifications(tenant_id);
+-- create index idx_clinic_notifications_created_at on public.clinic_notifications(created_at);
+-- create index idx_clinic_notifications_read on public.clinic_notifications(read);
 
 -- ============================================================
 -- 15. Create ai_drafts table
