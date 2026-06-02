@@ -1,5 +1,8 @@
+import logging
 from fastapi import APIRouter, HTTPException, Depends, Query
 from app.services.supabase import get_supabase_client
+
+logger = logging.getLogger("psicosecretary")
 from app.services.auth import get_psychologist_id
 from app.services.clinical_ai import get_clinical_ai_service
 from app.services.evolution_ai import get_evolution_ai_service
@@ -8,10 +11,10 @@ from app.services.avatar_resolver import build_patient_avatar_fields
 from app.services.ai_execution import AIExecutionDeadlineError, AIExecutionAttemptsExhaustedError
 from app.services.embedding_service import generate_embedding, flatten_note_body
 from typing import List, Dict, Optional, Any
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 import hashlib
 import difflib
-import uuid
+import json
 
 router = APIRouter(prefix="/patients", tags=["patients"])
 
@@ -44,104 +47,6 @@ def _get_owned_patient(patient_id: str, psychologist_id: str) -> Patient:
         raise HTTPException(status_code=404, detail="Patient not found or access denied")
     return Patient(**result.data[0])
 
-
-async def _sync_patient_default_schedule(
-    patient_id: str,
-    default_appointment: Optional[Dict],
-    old_default_appointment: Optional[Dict],
-    discharge_date: Optional[str],
-    psychologist_id: str
-):
-    supabase = get_supabase_client()
-    now = datetime.now()
-    
-    # 1. Tratar Alta Clínica (discharge_date)
-    if discharge_date:
-        try:
-            discharge_dt = datetime.strptime(discharge_date, "%Y-%m-%d").replace(hour=23, minute=59, second=59)
-            # Deletar consultas futuras após a data de alta
-            supabase.table("appointments")\
-                .delete()\
-                .eq("patient_id", patient_id)\
-                .eq("psychologist_id", psychologist_id)\
-                .gt("start_time", discharge_dt.isoformat())\
-                .execute()
-        except ValueError:
-            pass
-
-    # 2. Se mudou ou removeu o horário padrão antigo, deletar as futuras consultas associadas a ele
-    if old_default_appointment and default_appointment != old_default_appointment:
-        old_dow = old_default_appointment.get("day_of_week")
-        old_time = old_default_appointment.get("time")
-        if old_dow is not None and old_time:
-            futuras = supabase.table("appointments")\
-                .select("id, start_time")\
-                .eq("patient_id", patient_id)\
-                .eq("psychologist_id", psychologist_id)\
-                .gt("start_time", now.isoformat())\
-                .execute()
-                
-            ids_to_delete = []
-            for app in futuras.data or []:
-                try:
-                    dt_app = datetime.fromisoformat(app["start_time"].replace("Z", "+00:00"))
-                    if dt_app.isoweekday() == int(old_dow) and dt_app.strftime("%H:%M") == old_time:
-                        ids_to_delete.append(app["id"])
-                except Exception:
-                    continue
-            if ids_to_delete:
-                supabase.table("appointments").delete().in_("id", ids_to_delete).execute()
-
-    # 3. Gerar novas consultas para as próximas 4 semanas se o novo horário padrão for fornecido
-    if default_appointment and default_appointment != old_default_appointment:
-        dow = default_appointment.get("day_of_week")
-        time_str = default_appointment.get("time")
-        if dow is not None and time_str:
-            dow = int(dow)
-            start_h, start_m = map(int, time_str.split(":"))
-            
-            psy_res = supabase.table("psychologists").select("settings").eq("id", psychologist_id).execute()
-            duration = 50
-            if psy_res.data:
-                duration = psy_res.data[0].get("settings", {}).get("consultation_duration_minutes", 50)
-                
-            appointments_to_create = []
-            for week in range(4):
-                days_ahead = dow - now.isoweekday()
-                if days_ahead < 0:
-                    days_ahead += 7
-                target_date = now + timedelta(days=days_ahead + (week * 7))
-                target_start = target_date.replace(hour=start_h, minute=start_m, second=0, microsecond=0)
-                target_end = target_start + timedelta(minutes=duration)
-                
-                # Se houver data de alta e o agendamento cair depois dela, não gerar
-                if discharge_date:
-                    try:
-                        discharge_dt = datetime.strptime(discharge_date, "%Y-%m-%d").replace(hour=23, minute=59, second=59)
-                        if target_start > discharge_dt:
-                            continue
-                    except ValueError:
-                        pass
-                
-                # Evitar criar sobreposição/conflito duplicando agendamentos
-                existing = supabase.table("appointments")\
-                    .select("id")\
-                    .eq("psychologist_id", psychologist_id)\
-                    .eq("start_time", target_start.isoformat())\
-                    .execute()
-                    
-                if not existing.data:
-                    appointments_to_create.append({
-                        "id": str(uuid.uuid4()),
-                        "psychologist_id": psychologist_id,
-                        "patient_id": patient_id,
-                        "start_time": target_start.isoformat(),
-                        "end_time": target_end.isoformat(),
-                        "status": "agendado",
-                        "type": "Presencial"
-                    })
-            if appointments_to_create:
-                supabase.table("appointments").insert(appointments_to_create).execute()
 
 
 def _hash_text(text: str) -> str:
@@ -200,7 +105,8 @@ def _evolution_note_from_clinical(note_data: Dict) -> EvolutionNote:
 @router.post("", response_model=str)
 async def create_patient(patient_in: PatientCreate, psychologist_id: str = Depends(get_psychologist_id)):
     """
-    Creates a new patient. The psychologist_id is automatically taken from the auth token.
+    Creates a new patient with optional default_appointment and billing init.
+    Uses atomic RPC (create_patient_with_schedule) for transactional safety.
     """
     if patient_in.cpf:
         clean_cpf = "".join(c for c in patient_in.cpf if c.isdigit())
@@ -211,7 +117,7 @@ async def create_patient(patient_in: PatientCreate, psychologist_id: str = Depen
                 .eq("psychologist_id", psychologist_id)\
                 .eq("active", True)\
                 .execute()
-            
+
             for p in existing_patients.data or []:
                 p_cpf = p.get("cpf")
                 if p_cpf:
@@ -224,37 +130,76 @@ async def create_patient(patient_in: PatientCreate, psychologist_id: str = Depen
 
     payload = patient_in.model_dump()
     avatar_fields = await build_patient_avatar_fields(payload, psychologist_id)
-    # Remove avatar keys from payload to avoid duplicate keyword arguments
     for key in list(payload.keys()):
         if key.startswith("avatar_"):
             payload.pop(key, None)
     payload.pop("avatar_url", None)
     payload.pop("avatar_source", None)
+
     patient = Patient(
         **payload,
         **avatar_fields,
         psychologist_id=psychologist_id
     )
+    db_payload = patient.model_dump(mode="json")
+
+    # Build RPC params: pass patient JSONB + psychologist_id
+    # Remove id if empty (let RPC generate UUID)
+    rpc_payload = {k: v for k, v in db_payload.items() if v is not None or k in ("active",)}
+    rpc_payload.setdefault("active", True)
+
     supabase = get_supabase_client()
-    # Exclude virtual fields that don't exist as columns in the `patients` table.
-    # `default_appointment` is handled separately via _sync_patient_default_schedule.
-    _DB_EXCLUDE = {"default_appointment"}
-    db_payload = {k: v for k, v in patient.model_dump(mode="json").items() if k not in _DB_EXCLUDE}
-    result = supabase.table("patients").insert(db_payload).execute()
+    try:
+        result = supabase.rpc(
+            "create_patient_with_schedule",
+            {"p_patient": rpc_payload, "p_psychologist_id": psychologist_id}
+        ).execute()
+    except Exception as e:
+        err_msg = str(e)
+        if "SCHEDULE_CONFLICT" in err_msg:
+            # supabase-py wraps Postgres errors in APIError with dict-like message
+            # Format: "APIError: {'message': 'SCHEDULE_CONFLICT: [...]', ...}"
+            conflicts = []
+            try:
+                # Try to find JSON array after SCHEDULE_CONFLICT: marker
+                marker = "SCHEDULE_CONFLICT:"
+                idx = err_msg.find(marker)
+                if idx != -1:
+                    after = err_msg[idx + len(marker):]
+                    # Find the JSON array start
+                    arr_start = after.find("[")
+                    if arr_start != -1:
+                        # Find matching closing bracket
+                        depth = 0
+                        arr_end = arr_start
+                        for i in range(arr_start, len(after)):
+                            if after[i] == "[":
+                                depth += 1
+                            elif after[i] == "]":
+                                depth -= 1
+                                if depth == 0:
+                                    arr_end = i + 1
+                                    break
+                        conflicts_str = after[arr_start:arr_end]
+                        conflicts = json.loads(conflicts_str)
+            except (json.JSONDecodeError, ValueError):
+                conflicts = []
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "Conflito de horário na agenda",
+                    "conflicts": conflicts,
+                }
+            )
+        logger.exception("RPC create_patient_with_schedule failed")
+        raise HTTPException(status_code=500, detail="Failed to create patient")
+
     if not result.data:
         raise HTTPException(status_code=500, detail="Failed to create patient")
-        
-    patient_id = result.data[0]["id"]
-    if patient_in.default_appointment or patient_in.discharge_date:
-        await _sync_patient_default_schedule(
-            patient_id=patient_id,
-            default_appointment=patient_in.default_appointment,
-            old_default_appointment=None,
-            discharge_date=patient_in.discharge_date,
-            psychologist_id=psychologist_id
-        )
-        
-    return patient_id
+
+    # supabase-py returns RPC result as a list; extract first element
+    data = result.data[0] if isinstance(result.data, list) else result.data
+    return data["patient_id"]
 
 
 @router.get("", response_model=List[Patient])
@@ -338,28 +283,62 @@ async def update_patient(patient_id: str, updates: PatientUpdate, psychologist_i
     )
     update_data = {**update_data, **avatar_fields}
 
-    # Exclude virtual fields not present as columns in the `patients` table.
-    _DB_EXCLUDE = {"default_appointment"}
-    db_update_data = {k: v for k, v in update_data.items() if k not in _DB_EXCLUDE}
-
     supabase = get_supabase_client()
-    result = supabase.table("patients").update(db_update_data).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
+    result = supabase.table("patients").update(update_data).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
     if not result.data:
         raise HTTPException(status_code=404, detail="Patient not found")
         
-    # Sincronizar o horário padrão
-    # Se os campos forem omitidos ou vierem como None nas atualizações, usamos os valores existentes
+    # Sync schedule via atomic RPC
     new_default = updates.default_appointment if updates.default_appointment is not None else existing.default_appointment
     new_discharge = updates.discharge_date if updates.discharge_date is not None else existing.discharge_date
-    
-    await _sync_patient_default_schedule(
-        patient_id=patient_id,
-        default_appointment=new_default,
-        old_default_appointment=existing.default_appointment,
-        discharge_date=new_discharge,
-        psychologist_id=psychologist_id
-    )
-    
+
+    if new_default != existing.default_appointment or new_discharge != existing.discharge_date:
+        try:
+            supabase.rpc(
+                "sync_patient_schedule",
+                {
+                    "p_patient_id": patient_id,
+                    "p_old_default_appointment": existing.default_appointment,
+                    "p_new_default_appointment": new_default,
+                    "p_discharge_date": new_discharge,
+                    "p_psychologist_id": psychologist_id,
+                }
+            ).execute()
+        except Exception as e:
+            err_msg = str(e)
+            if "SCHEDULE_CONFLICT" in err_msg:
+                conflicts = []
+                try:
+                    marker = "SCHEDULE_CONFLICT:"
+                    idx = err_msg.find(marker)
+                    if idx != -1:
+                        after = err_msg[idx + len(marker):]
+                        arr_start = after.find("[")
+                        if arr_start != -1:
+                            depth = 0
+                            arr_end = arr_start
+                            for i in range(arr_start, len(after)):
+                                if after[i] == "[":
+                                    depth += 1
+                                elif after[i] == "]":
+                                    depth -= 1
+                                    if depth == 0:
+                                        arr_end = i + 1
+                                        break
+                            conflicts_str = after[arr_start:arr_end]
+                            conflicts = json.loads(conflicts_str)
+                except (json.JSONDecodeError, ValueError):
+                    conflicts = []
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "message": "Conflito de horário na agenda",
+                        "conflicts": conflicts,
+                    }
+                )
+            logger.exception("RPC sync_patient_schedule failed")
+            raise HTTPException(status_code=500, detail="Failed to sync patient schedule")
+
     return {"message": "Patient updated successfully"}
 
 
