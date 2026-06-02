@@ -70,6 +70,9 @@ class Appointment(BaseIDModel):
     reminder_sent: bool = False
     confirmed_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
+    cancelled_by: Optional[str] = None
+    cancelled_at: Optional[datetime] = None
+    is_justified: bool = False
     created_by: Optional[str] = None
 
     @field_validator("type")

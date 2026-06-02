@@ -3,7 +3,15 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
+from fastapi import HTTPException
+
 TZ_BRT = ZoneInfo("America/Sao_Paulo")
+
+
+def _ensure_owner(owner: bool) -> None:
+    """Ensure user is owner, raise 403 if not."""
+    if not owner:
+        raise HTTPException(status_code=403, detail="Acesso restrito.")
 
 
 def _to_iso(value: Any) -> Any:

@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 
 from app.services.auth import get_current_user, is_owner, resolve_tenant_id
 from app.services.supabase import get_supabase_client
-from app.services.mock_payments import create_mock_subscription_payment
 from ._shared import _ensure_owner, _to_iso_deep, _coerce_datetime
 
 router = APIRouter(prefix="/finance/mock", tags=["finance-mock"])

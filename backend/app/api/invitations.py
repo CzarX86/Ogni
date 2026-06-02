@@ -173,7 +173,7 @@ async def create_invitation(payload: InvitationCreate, psychologist_id: str = De
     )
 
     supabase = get_supabase_client()
-    supabase.table("invitations").insert(invitation.model_dump()).execute()
+    supabase.table("invitations").insert(invitation.model_dump(mode="json")).execute()
     return invitation
 
 

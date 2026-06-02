@@ -88,22 +88,25 @@ async def create_record(payload: FinancialRecordCreate, user=Depends(get_current
     supabase = get_supabase_client()
     tenant_id = resolve_tenant_id(user)
 
-    data = payload.model_dump()
-    data["psychologist_id"] = tenant_id
-    data["type"] = payload.type or "receita"
-    data["amount"] = _normalize_money(payload.amount)
-    data["payment_status"] = "pending"
-    data["created_at"] = datetime.now(timezone.utc).isoformat()
-    data["created_by"] = user.get("user_id")
+    insert_data = {
+        "psychologist_id": tenant_id,
+        "type": payload.type or "receita",
+        "value": _normalize_money(payload.amount),
+        "description": payload.description,
+        "status": "pending",
+        "patient_id": payload.patient_id,
+        "payment_method": payload.payment_method,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
 
     if payload.date:
         coerced = _coerce_datetime(payload.date)
-        data["date"] = coerced.isoformat() if coerced else payload.date
+        insert_data["due_date"] = coerced.isoformat() if coerced else payload.date
     else:
-        data["date"] = datetime.now(timezone.utc).isoformat()
+        insert_data["due_date"] = datetime.now(timezone.utc).isoformat()
 
-    result = supabase.table("financial_records").insert(data).execute()
-    created = result.data[0] if result.data else data
+    result = supabase.table("financial_records").insert(insert_data).execute()
+    created = result.data[0] if result.data else insert_data
 
     return {"id": created.get("id"), **created}
 
@@ -122,14 +125,26 @@ async def update_record(record_id: str, payload: FinancialRecordUpdate, user=Dep
     if data.get("psychologist_id") != tenant_id:
         raise HTTPException(status_code=403, detail="Access denied")
 
-    update_data = {k: v for k, v in payload.model_dump(exclude_unset=True).items() if v is not None}
-
-    if update_data.get("amount"):
-        update_data["amount"] = _normalize_money(update_data["amount"])
-    if update_data.get("paid_at"):
-        coerced = _coerce_datetime(update_data["paid_at"])
-        if coerced:
-            update_data["paid_at"] = coerced.isoformat()
+    update_data = {}
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        if v is None:
+            continue
+        if k == "amount":
+            update_data["value"] = _normalize_money(v)
+        elif k == "payment_status":
+            update_data["status"] = v
+        elif k == "paid_at":
+            coerced = _coerce_datetime(v)
+            if coerced:
+                update_data["paid_date"] = coerced.isoformat()
+        elif k == "date":
+            coerced = _coerce_datetime(v)
+            if coerced:
+                update_data["due_date"] = coerced.isoformat()
+        elif k in ("description", "payment_method", "patient_id", "type"):
+            update_data[k] = v
+        else:
+            update_data[k] = v
 
     update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
     supabase.table("financial_records").update(update_data).eq("id", record_id).execute()
@@ -166,7 +181,7 @@ async def get_financial_summary(
     supabase = get_supabase_client()
     tenant_id = resolve_tenant_id(user)
 
-    result = supabase.table("financial_records").select("type, amount, payment_status").eq("psychologist_id", tenant_id).execute()
+    result = supabase.table("financial_records").select("type, value, status").eq("psychologist_id", tenant_id).execute()
     docs = result.data or []
 
     total_revenue = 0.0
@@ -174,10 +189,10 @@ async def get_financial_summary(
     total_pending = 0.0
 
     for data in docs:
-        amount = data.get("amount", 0.0)
+        amount = float(data.get("value", 0) or 0)
         if data.get("type") == "receita":
             total_revenue += amount
-            if data.get("payment_status") == "pending":
+            if data.get("status") == "pending":
                 total_pending += amount
         else:
             total_expense += amount

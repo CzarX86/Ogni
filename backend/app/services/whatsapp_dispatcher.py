@@ -257,11 +257,9 @@ class WhatsAppDispatcher:
         tenant_id = self._extract_tenant_id(instance_name, metadata)
         patient_id = metadata.get("patient_id") if isinstance(metadata, dict) else None
 
-        # Upsert with idempotency_key dedup — insert or update
-        self.supabase.table("whatsapp_outbox").upsert({
+        # Build upsert payload — omit psychologist_id when None (auth OTP, etc.)
+        outbox_payload: Dict[str, Any] = {
             "idempotency_key": idempotency_key,
-            "psychologist_id": tenant_id,
-            "patient_id": patient_id,
             "instance_name": instance_name,
             "number": number,
             "body": text,
@@ -271,15 +269,45 @@ class WhatsAppDispatcher:
             "context_type": context_type,
             "context_id": context_id,
             "metadata": metadata or {},
-        }, on_conflict="idempotency_key").execute()
+        }
+        if tenant_id is not None:
+            outbox_payload["psychologist_id"] = tenant_id
+        if patient_id is not None:
+            outbox_payload["patient_id"] = patient_id
+
+        # Upsert with idempotency_key dedup — insert or update
+        try:
+            self.supabase.table("whatsapp_outbox").upsert(
+                outbox_payload, on_conflict="idempotency_key"
+            ).execute()
+        except Exception as exc:
+            logger.error("Failed to upsert whatsapp_outbox: %s", exc)
+            return {
+                "ok": False,
+                "queued_retry": False,
+                "message_id": message_id,
+                "status": "persistence_error",
+                "result": {"error": str(exc), "status_code": 500},
+            }
 
         # Atomically claim the message for dispatching — prevents duplicate sends
         # from concurrent requests with the same idempotency_key
-        claim = self.supabase.table("whatsapp_outbox") \
-            .update({"status": "dispatching"}) \
-            .eq("idempotency_key", idempotency_key) \
-            .in_("status", ["pending", "retrying"]) \
-            .execute()
+        try:
+            claim = self.supabase.table("whatsapp_outbox") \
+                .update({"status": "dispatching"}) \
+                .eq("idempotency_key", idempotency_key) \
+                .in_("status", ["pending", "retrying"]) \
+                .execute()
+        except Exception as exc:
+            logger.error("Failed to claim whatsapp_outbox row: %s", exc)
+            return {
+                "ok": False,
+                "queued_retry": False,
+                "message_id": message_id,
+                "status": "claim_error",
+                "result": {"error": str(exc), "status_code": 500},
+            }
+
         if not claim.data:
             return {
                 "ok": False,

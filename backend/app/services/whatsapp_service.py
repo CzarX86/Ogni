@@ -253,9 +253,14 @@ class WhatsAppService:
             return last_error
         return {"error": "Não foi possível buscar avatar no WhatsApp."}
 
-    async def get_qr_code(self, instance_name: str) -> Dict[str, Any]:
-        """Retrieves the QR code for connection."""
-        return await self._request("GET", f"/instance/connect/{instance_name}")
+    async def get_qr_code(self, instance_name: str, phone_number: Optional[str] = None) -> Dict[str, Any]:
+        """Retrieves the QR code for connection. When phone_number is provided, also returns a pairing code."""
+        path = f"/instance/connect/{instance_name}"
+        if phone_number:
+            clean = "".join(filter(str.isdigit, phone_number))
+            if clean:
+                path = f"{path}?phoneNumber={clean}"
+        return await self._request("GET", path)
 
     async def logout_instance(self, instance_name: str) -> Dict[str, Any]:
         """Logs out from the WhatsApp instance."""

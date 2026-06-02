@@ -75,7 +75,7 @@ async def create_recurring_expense(payload: RecurringExpenseCreate, user=Depends
     supabase = get_supabase_client()
     tenant_id = resolve_tenant_id(user)
 
-    data = payload.model_dump()
+    data = payload.model_dump(mode="json")
     data["psychologist_id"] = tenant_id
     data["active"] = True
     data["created_at"] = datetime.now(timezone.utc).isoformat()

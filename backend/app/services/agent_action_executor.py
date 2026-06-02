@@ -13,9 +13,12 @@ from app.models.schemas import (
     AgentActionResult,
     AgentJobStatus,
 )
-from app.services.firebase import get_firestore_client
+from app.services.supabase import get_supabase_client
 from app.services.whatsapp_dispatcher import whatsapp_dispatcher
 from app.services.whatsapp_instance import resolve_whatsapp_instance_name_for_uid
+
+JOBS_TABLE = "ai_action_jobs"
+EVENTS_TABLE = "ai_action_events"
 
 
 def _utc_now() -> datetime:
@@ -24,12 +27,18 @@ def _utc_now() -> datetime:
 
 class AgentActionExecutor:
     def __init__(self) -> None:
-        self.db = get_firestore_client()
+        self._db = None
         self.max_attempts = max(1, int(os.getenv("AI_ACTION_JOB_MAX_ATTEMPTS", "5")))
         self.base_retry_seconds = max(1, int(os.getenv("AI_ACTION_JOB_BASE_RETRY_SECONDS", "20")))
         self.batch_limit = max(1, int(os.getenv("AI_ACTION_JOB_BATCH_SIZE", "20")))
         self.max_concurrency = max(1, int(os.getenv("AI_ACTION_JOB_MAX_CONCURRENCY", "8")))
         self.tenant_concurrency = max(1, int(os.getenv("AI_ACTION_JOB_TENANT_CONCURRENCY", "2")))
+
+    @property
+    def db(self):
+        if self._db is None:
+            self._db = get_supabase_client()
+        return self._db
 
     @staticmethod
     def _job_id_from_idempotency(idempotency_key: Optional[str], fallback: str) -> str:
@@ -54,11 +63,19 @@ class AgentActionExecutor:
         message = str(payload.get("error") or "").lower()
         return any(token in message for token in ["timeout", "temporar", "temporary", "unavailable", "reset"])
 
-    def _job_ref(self, job_id: str):
-        return self.db.collection("ai_action_jobs").document(job_id)
+    def _get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
+        result = self.db.table(JOBS_TABLE).select("*").eq("id", job_id).execute()
+        rows = result.data or []
+        return rows[0] if rows else None
 
-    def _event_ref(self, event_id: str):
-        return self.db.collection("ai_action_events").document(event_id)
+    def _insert_job(self, data: Dict[str, Any]) -> None:
+        self.db.table(JOBS_TABLE).insert(data).execute()
+
+    def _update_job(self, job_id: str, data: Dict[str, Any]) -> None:
+        self.db.table(JOBS_TABLE).update(data).eq("id", job_id).execute()
+
+    def _insert_event(self, data: Dict[str, Any]) -> None:
+        self.db.table(EVENTS_TABLE).insert(data).execute()
 
     def _emit_event(
         self,
@@ -73,7 +90,7 @@ class AgentActionExecutor:
     ) -> str:
         now = _utc_now()
         event_id = f"evt_{hashlib.sha1(f'{job_id}:{event_type}:{now.isoformat()}:{random.random()}'.encode('utf-8')).hexdigest()[:24]}"
-        self._event_ref(event_id).set(
+        self._insert_event(
             {
                 "id": event_id,
                 "tenant_id": tenant_id,
@@ -85,8 +102,7 @@ class AgentActionExecutor:
                 "payload": payload or {},
                 "created_at": now,
                 "updated_at": now,
-            },
-            merge=True,
+            }
         )
         return event_id
 
@@ -134,19 +150,17 @@ class AgentActionExecutor:
         now = _utc_now()
         plan_data = plan.model_dump()
         job_id = self._job_id_from_idempotency(plan.idempotency_key, plan.action_id)
-        ref = self._job_ref(job_id)
-        existing = ref.get()
-        if existing.exists:
-            current = existing.to_dict() or {}
+        existing = self._get_job(job_id)
+        if existing is not None:
             return {
                 "job_id": job_id,
-                "status": current.get("status"),
+                "status": existing.get("status"),
                 "deduplicated": True,
                 "action_id": plan.action_id,
                 "action_type": plan.type,
             }
 
-        ref.set(
+        self._insert_job(
             {
                 "id": job_id,
                 "tenant_id": tenant_id,
@@ -167,8 +181,7 @@ class AgentActionExecutor:
                 "success_rate": 0.0,
                 "created_at": now,
                 "updated_at": now,
-            },
-            merge=True,
+            }
         )
         self._emit_event(
             tenant_id=tenant_id,
@@ -230,11 +243,9 @@ class AgentActionExecutor:
 
     async def run_deferred_job(self, job_id: str) -> Dict[str, Any]:
         now = _utc_now()
-        ref = self._job_ref(job_id)
-        snapshot = ref.get()
-        if not snapshot.exists:
+        data = self._get_job(job_id)
+        if data is None:
             return {"ok": False, "status": "not_found", "job_id": job_id}
-        data = snapshot.to_dict() or {}
         tenant_id = str(data.get("tenant_id") or "")
         if not tenant_id:
             return {"ok": False, "status": "invalid", "job_id": job_id}
@@ -254,7 +265,8 @@ class AgentActionExecutor:
         queue_wait_ms = max(0.0, (now - created_at).total_seconds() * 1000)
         attempt_count = int(data.get("attempt_count") or 0) + 1
 
-        ref.set(
+        self._update_job(
+            job_id,
             {
                 "status": AgentJobStatus.IN_PROGRESS,
                 "attempt_count": attempt_count,
@@ -262,7 +274,6 @@ class AgentActionExecutor:
                 "started_at": now,
                 "updated_at": now,
             },
-            merge=True,
         )
         self._emit_event(
             tenant_id=tenant_id,
@@ -277,15 +288,15 @@ class AgentActionExecutor:
         started = _utc_now()
         plan_raw = data.get("plan") if isinstance(data.get("plan"), dict) else {}
         plan = AgentActionPlan(**plan_raw)
-        latest_before_exec = ref.get().to_dict() or {}
+        latest_before_exec = self._get_job(job_id) or {}
         if bool(latest_before_exec.get("cancel_requested")):
-            ref.set(
+            self._update_job(
+                job_id,
                 {
                     "status": AgentJobStatus.CANCELED,
                     "canceled_at": _utc_now(),
                     "updated_at": _utc_now(),
                 },
-                merge=True,
             )
             self._emit_event(
                 tenant_id=tenant_id,
@@ -301,9 +312,10 @@ class AgentActionExecutor:
         exec_ms = max(0.0, (_utc_now() - started).total_seconds() * 1000)
         action_status = str(action_result.get("status") or "")
         action_ok = bool(action_result.get("ok"))
-        latest_after_exec = ref.get().to_dict() or {}
+        latest_after_exec = self._get_job(job_id) or {}
         if bool(latest_after_exec.get("cancel_requested")):
-            ref.set(
+            self._update_job(
+                job_id,
                 {
                     "status": AgentJobStatus.CANCELED,
                     "exec_ms": exec_ms,
@@ -311,7 +323,6 @@ class AgentActionExecutor:
                     "canceled_at": _utc_now(),
                     "updated_at": _utc_now(),
                 },
-                merge=True,
             )
             self._emit_event(
                 tenant_id=tenant_id,
@@ -325,7 +336,8 @@ class AgentActionExecutor:
             return {"ok": False, "status": AgentJobStatus.CANCELED, "job_id": job_id}
 
         if action_ok:
-            ref.set(
+            self._update_job(
+                job_id,
                 {
                     "status": AgentJobStatus.COMPLETED,
                     "exec_ms": exec_ms,
@@ -334,7 +346,6 @@ class AgentActionExecutor:
                     "completed_at": _utc_now(),
                     "updated_at": _utc_now(),
                 },
-                merge=True,
             )
             self._emit_event(
                 tenant_id=tenant_id,
@@ -352,7 +363,8 @@ class AgentActionExecutor:
             jitter = random.uniform(0.8, 1.2)
             delay_seconds = int(self.base_retry_seconds * (2 ** (attempt_count - 1)) * jitter)
             next_at = _utc_now() + timedelta(seconds=max(1, delay_seconds))
-            ref.set(
+            self._update_job(
+                job_id,
                 {
                     "status": AgentJobStatus.QUEUED,
                     "next_run_at": next_at,
@@ -360,7 +372,6 @@ class AgentActionExecutor:
                     "last_result": action_result,
                     "updated_at": _utc_now(),
                 },
-                merge=True,
             )
             self._emit_event(
                 tenant_id=tenant_id,
@@ -374,7 +385,8 @@ class AgentActionExecutor:
             return {"ok": False, "status": "retry_scheduled", "job_id": job_id}
 
         final_status = AgentJobStatus.DEAD_LETTER if attempt_count >= self.max_attempts else AgentJobStatus.FAILED
-        ref.set(
+        self._update_job(
+            job_id,
             {
                 "status": final_status,
                 "exec_ms": exec_ms,
@@ -383,7 +395,6 @@ class AgentActionExecutor:
                 "failed_at": _utc_now(),
                 "updated_at": _utc_now(),
             },
-            merge=True,
         )
         self._emit_event(
             tenant_id=tenant_id,
@@ -399,20 +410,22 @@ class AgentActionExecutor:
     async def process_due_jobs(self, limit: Optional[int] = None) -> Dict[str, Any]:
         now = _utc_now()
         limit = max(1, int(limit or self.batch_limit))
-        docs = list(
-            self.db.collection("ai_action_jobs")
-            .where("status", "==", AgentJobStatus.QUEUED)
+        result = (
+            self.db.table(JOBS_TABLE)
+            .select("*")
+            .eq("status", AgentJobStatus.QUEUED)
+            .order("next_run_at")
             .limit(limit * 3)
-            .stream()
+            .execute()
         )
-        due_docs = []
-        for doc in docs:
-            data = doc.to_dict() or {}
-            next_run_at = data.get("next_run_at")
+        rows = result.data or []
+        due_rows = []
+        for row in rows:
+            next_run_at = row.get("next_run_at")
             next_run_at = next_run_at if isinstance(next_run_at, datetime) else now
             if next_run_at <= now:
-                due_docs.append((doc.id, data))
-            if len(due_docs) >= limit:
+                due_rows.append(row)
+            if len(due_rows) >= limit:
                 break
 
         tenant_semaphores: Dict[str, asyncio.Semaphore] = {}
@@ -425,8 +438,8 @@ class AgentActionExecutor:
                     return await self.run_deferred_job(job_id)
 
         tasks = [
-            asyncio.create_task(_run(job_id, str(data.get("tenant_id") or "")))
-            for job_id, data in due_docs
+            asyncio.create_task(_run(str(row["id"]), str(row.get("tenant_id") or "")))
+            for row in due_rows
         ]
 
         processed = 0
@@ -454,11 +467,9 @@ class AgentActionExecutor:
         }
 
     async def cancel_job(self, *, job_id: str, tenant_id: str, reason: Optional[str] = None) -> Dict[str, Any]:
-        ref = self._job_ref(job_id)
-        snapshot = ref.get()
-        if not snapshot.exists:
+        data = self._get_job(job_id)
+        if data is None:
             return {"ok": False, "status": "not_found", "job_id": job_id}
-        data = snapshot.to_dict() or {}
         owner = str(data.get("tenant_id") or "")
         if owner != tenant_id:
             return {"ok": False, "status": "forbidden", "job_id": job_id}
@@ -472,7 +483,8 @@ class AgentActionExecutor:
         action_type = data.get("action_type")
         cancel_reason = (reason or "cancelado pelo usuário").strip()
         if status == AgentJobStatus.QUEUED:
-            ref.set(
+            self._update_job(
+                job_id,
                 {
                     "status": AgentJobStatus.CANCELED,
                     "cancel_requested": True,
@@ -480,7 +492,6 @@ class AgentActionExecutor:
                     "canceled_at": now,
                     "updated_at": now,
                 },
-                merge=True,
             )
             self._emit_event(
                 tenant_id=tenant_id,
@@ -493,13 +504,13 @@ class AgentActionExecutor:
             )
             return {"ok": True, "status": AgentJobStatus.CANCELED, "job_id": job_id}
 
-        ref.set(
+        self._update_job(
+            job_id,
             {
                 "cancel_requested": True,
                 "cancel_reason": cancel_reason,
                 "updated_at": now,
             },
-            merge=True,
         )
         self._emit_event(
             tenant_id=tenant_id,

@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional
 from app.services.supabase import get_supabase_client
 
 FEATURE_GRANTS_TABLE = "feature_grants"
+FEATURE_GRANTS_COLLECTION = FEATURE_GRANTS_TABLE  # backwards compatibility
 
 
 def _coerce_datetime(value: Any) -> Optional[datetime]:

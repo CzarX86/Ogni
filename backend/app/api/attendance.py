@@ -14,8 +14,9 @@ router = APIRouter(prefix="/appointments", tags=["attendance"])
 
 ALLOWED_TRANSITIONS = {
     "agendado": ["confirmado", "cancelado"],
-    "confirmado": ["realizado", "cancelado"],
-    "realizado": [],
+    "confirmado": ["em_andamento", "cancelado"],
+    "em_andamento": ["concluido", "cancelado"],
+    "concluido": [],
     "cancelado": [],
 }
 
@@ -70,7 +71,7 @@ async def update_appointment_status_internal(
             logger.error(f"Falha ao enfileirar confirmacao WhatsApp: {e}")
 
     billing_info = None
-    if new_status == "realizado" and appointment.get("patient_id"):
+    if new_status == "concluido" and appointment.get("patient_id"):
         billing_info = await calculate_charge_for_appointment(
             psychologist_id, appointment["patient_id"], appointment_id
         )
