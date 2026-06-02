@@ -17,7 +17,11 @@ const Finance = () => import('../views/Finance.vue')
 const Records = () => import('../views/Records.vue')
 const Settings = () => import('../views/Settings.vue')
 const Agenda = () => import('../views/Agenda.vue')
+const AgendaPremium = () => import('../views/AgendaPremium.vue')
 const Login = () => import('../views/Login.vue')
+
+const AdminIntegrations = () => import('../views/AdminIntegrations.vue')
+const AdminWebhookLog = () => import('../views/AdminWebhookLog.vue')
 
 // === DORMANT (disabled 2026-05-30 — see .planning/notes/system-module-inventory.md) ===
 // const Dashboard = () => import('../views/Dashboard.vue')
@@ -106,9 +110,27 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
+    path: '/agenda-premium',
+    name: 'AgendaPremium',
+    component: AgendaPremium,
+    meta: { requiresAuth: true }
+  },
+  {
     path: '/login',
     name: 'Login',
     component: Login
+  },
+  {
+    path: '/admin/integrations',
+    name: 'AdminIntegrations',
+    component: AdminIntegrations,
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/admin/webhook-log',
+    name: 'AdminWebhookLog',
+    component: AdminWebhookLog,
+    meta: { requiresAuth: true }
   },
 
   // ============================================================
@@ -346,11 +368,13 @@ router.beforeEach(async (to, _from, next) => {
   
   // Check if we already have a user (e.g. dev login)
   let currentUser = authUser.value
+  console.log('[Router] beforeEach to:', to.path, 'authUser:', currentUser?.id)
 
   // If no local user, check Supabase session
   if (!currentUser) {
     const { data: { session } } = await supabase.auth.getSession()
     currentUser = session?.user ?? null
+    console.log('[Router] getSession user:', currentUser?.id)
   }
 
   if (to.meta.public) {
@@ -363,6 +387,7 @@ router.beforeEach(async (to, _from, next) => {
   )
 
   if (requiresAuth && !currentUser) {
+    console.log('[Router] REDIRECT /login — no currentUser')
     next('/login')
   } else if (requiresAuth && currentUser && !isVerifiedUser) {
     try {

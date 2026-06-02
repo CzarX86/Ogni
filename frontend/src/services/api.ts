@@ -1,15 +1,23 @@
 import { supabase } from './supabase'
 
-const trimTrailingSlash = (value: string) => value.replace(/\/+$/, "");
-const rawConfiguredApiUrl = String(import.meta.env.VITE_API_URL || "").trim();
-const hasConfiguredApiUrl = rawConfiguredApiUrl.length > 0;
-const BASE_URL = hasConfiguredApiUrl
-    ? trimTrailingSlash(rawConfiguredApiUrl)
-    : (import.meta.env.DEV ? "http://localhost:8000" : "");
+function resolveApiBaseUrl(): string {
+  // In development, always resolve dynamically from the current page hostname
+  // so the app works when accessed from other devices on the local network.
+  // VITE_API_URL in .env is ignored in dev — it only takes effect in production builds.
+  if (import.meta.env.DEV && typeof window !== 'undefined') {
+    const hostname = window.location.hostname;
+    return `${window.location.protocol}//${hostname}:8000`;
+  }
+  const configured = String(import.meta.env.VITE_API_URL || "").trim();
+  if (configured) return configured.replace(/\/+$/, "");
+  return "";
+}
+
+const BASE_URL = resolveApiBaseUrl();
 
 const isSecurePage = typeof window !== "undefined" && window.location.protocol === "https:";
 const isInsecureApiOnSecurePage = isSecurePage && BASE_URL.startsWith("http://");
-if (import.meta.env.PROD && !hasConfiguredApiUrl) {
+if (import.meta.env.PROD && !BASE_URL) {
     console.error("[API] VITE_API_URL is missing in production. Configure an HTTPS backend URL during build.");
 }
 if (isInsecureApiOnSecurePage) {
