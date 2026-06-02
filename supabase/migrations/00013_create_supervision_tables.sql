@@ -167,7 +167,7 @@ create table public.supervision_sessions (
 create index idx_supervision_sessions_psychologist_id on public.supervision_sessions(psychologist_id);
 create index idx_supervision_sessions_supervisor_id on public.supervision_sessions(supervisor_id);
 create index idx_supervision_sessions_request_id on public.supervision_sessions(request_id);
-create index idx_supervision_sessions_scheduled_at on public.supervision_sessions(scheduled_at);
+create index idx_supervision_sessions_scheduled_at on public.supervision_sessions(start_time);
 
 create trigger on_supervision_sessions_updated
   before update on public.supervision_sessions

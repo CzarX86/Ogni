@@ -43,6 +43,8 @@ class PatientCreate(BaseModel):
     payment_timing: str = "depois"
     session_value: Optional[float] = None
     notes: Optional[str] = None
+    default_appointment: Optional[Dict] = None
+    discharge_date: Optional[str] = None
 
     @field_validator("cpf")
     @classmethod
@@ -84,6 +86,8 @@ class Patient(BaseIDModel):
     custom_fields: Dict[str, str] = Field(default_factory=dict)
     lgpd_consent: bool = False
     lgpd_consent_date: Optional[datetime] = None
+    default_appointment: Optional[Dict] = None
+    discharge_date: Optional[str] = None
 
     @field_validator("cpf")
     @classmethod

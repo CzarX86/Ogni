@@ -8,9 +8,10 @@ from app.services.avatar_resolver import build_patient_avatar_fields
 from app.services.ai_execution import AIExecutionDeadlineError, AIExecutionAttemptsExhaustedError
 from app.services.embedding_service import generate_embedding, flatten_note_body
 from typing import List, Dict, Optional, Any
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import hashlib
 import difflib
+import uuid
 
 router = APIRouter(prefix="/patients", tags=["patients"])
 
@@ -42,6 +43,105 @@ def _get_owned_patient(patient_id: str, psychologist_id: str) -> Patient:
     if not result.data:
         raise HTTPException(status_code=404, detail="Patient not found or access denied")
     return Patient(**result.data[0])
+
+
+async def _sync_patient_default_schedule(
+    patient_id: str,
+    default_appointment: Optional[Dict],
+    old_default_appointment: Optional[Dict],
+    discharge_date: Optional[str],
+    psychologist_id: str
+):
+    supabase = get_supabase_client()
+    now = datetime.now()
+    
+    # 1. Tratar Alta Clínica (discharge_date)
+    if discharge_date:
+        try:
+            discharge_dt = datetime.strptime(discharge_date, "%Y-%m-%d").replace(hour=23, minute=59, second=59)
+            # Deletar consultas futuras após a data de alta
+            supabase.table("appointments")\
+                .delete()\
+                .eq("patient_id", patient_id)\
+                .eq("psychologist_id", psychologist_id)\
+                .gt("start_time", discharge_dt.isoformat())\
+                .execute()
+        except ValueError:
+            pass
+
+    # 2. Se mudou ou removeu o horário padrão antigo, deletar as futuras consultas associadas a ele
+    if old_default_appointment and default_appointment != old_default_appointment:
+        old_dow = old_default_appointment.get("day_of_week")
+        old_time = old_default_appointment.get("time")
+        if old_dow is not None and old_time:
+            futuras = supabase.table("appointments")\
+                .select("id, start_time")\
+                .eq("patient_id", patient_id)\
+                .eq("psychologist_id", psychologist_id)\
+                .gt("start_time", now.isoformat())\
+                .execute()
+                
+            ids_to_delete = []
+            for app in futuras.data or []:
+                try:
+                    dt_app = datetime.fromisoformat(app["start_time"].replace("Z", "+00:00"))
+                    if dt_app.isoweekday() == int(old_dow) and dt_app.strftime("%H:%M") == old_time:
+                        ids_to_delete.append(app["id"])
+                except Exception:
+                    continue
+            if ids_to_delete:
+                supabase.table("appointments").delete().in_("id", ids_to_delete).execute()
+
+    # 3. Gerar novas consultas para as próximas 4 semanas se o novo horário padrão for fornecido
+    if default_appointment and default_appointment != old_default_appointment:
+        dow = default_appointment.get("day_of_week")
+        time_str = default_appointment.get("time")
+        if dow is not None and time_str:
+            dow = int(dow)
+            start_h, start_m = map(int, time_str.split(":"))
+            
+            psy_res = supabase.table("psychologists").select("settings").eq("id", psychologist_id).execute()
+            duration = 50
+            if psy_res.data:
+                duration = psy_res.data[0].get("settings", {}).get("consultation_duration_minutes", 50)
+                
+            appointments_to_create = []
+            for week in range(4):
+                days_ahead = dow - now.isoweekday()
+                if days_ahead < 0:
+                    days_ahead += 7
+                target_date = now + timedelta(days=days_ahead + (week * 7))
+                target_start = target_date.replace(hour=start_h, minute=start_m, second=0, microsecond=0)
+                target_end = target_start + timedelta(minutes=duration)
+                
+                # Se houver data de alta e o agendamento cair depois dela, não gerar
+                if discharge_date:
+                    try:
+                        discharge_dt = datetime.strptime(discharge_date, "%Y-%m-%d").replace(hour=23, minute=59, second=59)
+                        if target_start > discharge_dt:
+                            continue
+                    except ValueError:
+                        pass
+                
+                # Evitar criar sobreposição/conflito duplicando agendamentos
+                existing = supabase.table("appointments")\
+                    .select("id")\
+                    .eq("psychologist_id", psychologist_id)\
+                    .eq("start_time", target_start.isoformat())\
+                    .execute()
+                    
+                if not existing.data:
+                    appointments_to_create.append({
+                        "id": str(uuid.uuid4()),
+                        "psychologist_id": psychologist_id,
+                        "patient_id": patient_id,
+                        "start_time": target_start.isoformat(),
+                        "end_time": target_end.isoformat(),
+                        "status": "agendado",
+                        "type": "Presencial"
+                    })
+            if appointments_to_create:
+                supabase.table("appointments").insert(appointments_to_create).execute()
 
 
 def _hash_text(text: str) -> str:
@@ -104,16 +204,33 @@ async def create_patient(patient_in: PatientCreate, psychologist_id: str = Depen
     """
     payload = patient_in.model_dump()
     avatar_fields = await build_patient_avatar_fields(payload, psychologist_id)
+    # Remove avatar keys from payload to avoid duplicate keyword arguments
+    for key in list(payload.keys()):
+        if key.startswith("avatar_"):
+            payload.pop(key, None)
+    payload.pop("avatar_url", None)
+    payload.pop("avatar_source", None)
     patient = Patient(
         **payload,
         **avatar_fields,
         psychologist_id=psychologist_id
     )
     supabase = get_supabase_client()
-    result = supabase.table("patients").insert(patient.model_dump()).execute()
+    result = supabase.table("patients").insert(patient.model_dump(mode="json")).execute()
     if not result.data:
         raise HTTPException(status_code=500, detail="Failed to create patient")
-    return result.data[0]["id"]
+        
+    patient_id = result.data[0]["id"]
+    if patient_in.default_appointment or patient_in.discharge_date:
+        await _sync_patient_default_schedule(
+            patient_id=patient_id,
+            default_appointment=patient_in.default_appointment,
+            old_default_appointment=None,
+            discharge_date=patient_in.discharge_date,
+            psychologist_id=psychologist_id
+        )
+        
+    return patient_id
 
 
 @router.get("", response_model=List[Patient])
@@ -179,6 +296,20 @@ async def update_patient(patient_id: str, updates: PatientUpdate, psychologist_i
     result = supabase.table("patients").update(update_data).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
     if not result.data:
         raise HTTPException(status_code=404, detail="Patient not found")
+        
+    # Sincronizar o horário padrão
+    # Se os campos forem omitidos ou vierem como None nas atualizações, usamos os valores existentes
+    new_default = updates.default_appointment if updates.default_appointment is not None else existing.default_appointment
+    new_discharge = updates.discharge_date if updates.discharge_date is not None else existing.discharge_date
+    
+    await _sync_patient_default_schedule(
+        patient_id=patient_id,
+        default_appointment=new_default,
+        old_default_appointment=existing.default_appointment,
+        discharge_date=new_discharge,
+        psychologist_id=psychologist_id
+    )
+    
     return {"message": "Patient updated successfully"}
 
 
@@ -261,6 +392,7 @@ async def create_evolution_note(
 ):
     """
     Creates a new clinical note. Generates embedding from flattened body.
+    If appointment_id is provided, links note to appointment via clinical_note_id.
     """
     _get_owned_patient(patient_id, psychologist_id)
     supabase = get_supabase_client()
@@ -275,10 +407,26 @@ async def create_evolution_note(
         "body": note_in.body,
         "embedding": embedding,
     }
+    appointment_id = note_in.appointment_id
+    if appointment_id:
+        record["appointment_id"] = appointment_id
+
     result = supabase.table("clinical_notes").insert(record).execute()
     if not result.data:
         raise HTTPException(status_code=500, detail="Failed to create clinical note")
-    return result.data[0]["id"]
+
+    note_id = result.data[0]["id"]
+
+    # Link note back to appointment
+    if appointment_id:
+        try:
+            supabase.table("appointments").update({
+                "clinical_note_id": note_id,
+            }).eq("id", appointment_id).eq("psychologist_id", psychologist_id).execute()
+        except Exception:
+            pass  # Non-critical: note exists, appointment link is best-effort
+
+    return note_id
 
 
 @router.get("/evolution-notes/search")
@@ -544,7 +692,7 @@ async def create_patient_tracker(
         patient_id=patient_id,
         **tracker_in.model_dump(exclude_none=True),
     )
-    result = supabase.table(PATIENT_FOLLOWUPS_TABLE).insert(tracker.model_dump()).execute()
+    result = supabase.table(PATIENT_FOLLOWUPS_TABLE).insert(tracker.model_dump(mode="json")).execute()
     if not result.data:
         raise HTTPException(status_code=500, detail="Failed to create tracker")
     return result.data[0]["id"]
@@ -655,7 +803,7 @@ async def generate_trackers_with_ai(
             frequency=suggestion.get("frequency") or "semanal",
             source="ai",
         )
-        result = supabase.table(PATIENT_FOLLOWUPS_TABLE).insert(tracker.model_dump()).execute()
+        result = supabase.table(PATIENT_FOLLOWUPS_TABLE).insert(tracker.model_dump(mode="json")).execute()
         if result.data:
             created_ids.append(result.data[0]["id"])
 
