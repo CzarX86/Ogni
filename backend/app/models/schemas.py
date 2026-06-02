@@ -256,6 +256,8 @@ class Patient(BaseIDModel):
     payment_timing: Optional[PaymentTiming] = PaymentTiming.AFTER_CONSULTATION
     # Discount value used when therapist misses a session in a monthly package
     session_discount_value: Optional[float] = None
+    archived_at: Optional[datetime] = None
+    archive_reason: Optional[str] = None
 
     model_config = {
         "use_enum_values": True
@@ -315,6 +317,8 @@ class PatientUpdate(BaseModel):
     session_discount_value: Optional[float] = None
     active: Optional[bool] = None
     default_appointment: Optional[Dict] = None
+    archived_at: Optional[datetime] = None
+    archive_reason: Optional[str] = None
 
     model_config = {
         "use_enum_values": True
@@ -359,6 +363,8 @@ class PatientCreate(BaseModel):
     payment_timing: Optional[PaymentTiming] = PaymentTiming.AFTER_CONSULTATION
     session_discount_value: Optional[float] = None
     contract_acceptance: List[PatientContractAcceptance] = []
+    archived_at: Optional[datetime] = None
+    archive_reason: Optional[str] = None
 
     model_config = {
         "use_enum_values": True

@@ -202,6 +202,26 @@ async def create_patient(patient_in: PatientCreate, psychologist_id: str = Depen
     """
     Creates a new patient. The psychologist_id is automatically taken from the auth token.
     """
+    if patient_in.cpf:
+        clean_cpf = "".join(c for c in patient_in.cpf if c.isdigit())
+        if clean_cpf:
+            supabase = get_supabase_client()
+            existing_patients = supabase.table("patients")\
+                .select("id, name, cpf")\
+                .eq("psychologist_id", psychologist_id)\
+                .eq("active", True)\
+                .execute()
+            
+            for p in existing_patients.data or []:
+                p_cpf = p.get("cpf")
+                if p_cpf:
+                    clean_p_cpf = "".join(c for c in p_cpf if c.isdigit())
+                    if clean_p_cpf == clean_cpf:
+                        raise HTTPException(
+                            status_code=409,
+                            detail=f"CPF já cadastrado para o paciente {p['name']}."
+                        )
+
     payload = patient_in.model_dump()
     avatar_fields = await build_patient_avatar_fields(payload, psychologist_id)
     # Remove avatar keys from payload to avoid duplicate keyword arguments
@@ -216,7 +236,11 @@ async def create_patient(patient_in: PatientCreate, psychologist_id: str = Depen
         psychologist_id=psychologist_id
     )
     supabase = get_supabase_client()
-    result = supabase.table("patients").insert(patient.model_dump(mode="json")).execute()
+    # Exclude virtual fields that don't exist as columns in the `patients` table.
+    # `default_appointment` is handled separately via _sync_patient_default_schedule.
+    _DB_EXCLUDE = {"default_appointment"}
+    db_payload = {k: v for k, v in patient.model_dump(mode="json").items() if k not in _DB_EXCLUDE}
+    result = supabase.table("patients").insert(db_payload).execute()
     if not result.data:
         raise HTTPException(status_code=500, detail="Failed to create patient")
         
@@ -284,6 +308,28 @@ async def update_patient(patient_id: str, updates: PatientUpdate, psychologist_i
     # Verify ownership
     existing = _get_owned_patient(patient_id, psychologist_id)
 
+    if updates.cpf:
+        clean_cpf = "".join(c for c in updates.cpf if c.isdigit())
+        if clean_cpf:
+            supabase = get_supabase_client()
+            existing_patients = supabase.table("patients")\
+                .select("id, name, cpf")\
+                .eq("psychologist_id", psychologist_id)\
+                .eq("active", True)\
+                .execute()
+            
+            for p in existing_patients.data or []:
+                if p["id"] == patient_id:
+                    continue
+                p_cpf = p.get("cpf")
+                if p_cpf:
+                    clean_p_cpf = "".join(c for c in p_cpf if c.isdigit())
+                    if clean_p_cpf == clean_cpf:
+                        raise HTTPException(
+                            status_code=409,
+                            detail=f"CPF já cadastrado para o paciente {p['name']}."
+                        )
+
     update_data = updates.model_dump(exclude_unset=True, exclude_none=True)
     avatar_fields = await build_patient_avatar_fields(
         update_data,
@@ -292,8 +338,12 @@ async def update_patient(patient_id: str, updates: PatientUpdate, psychologist_i
     )
     update_data = {**update_data, **avatar_fields}
 
+    # Exclude virtual fields not present as columns in the `patients` table.
+    _DB_EXCLUDE = {"default_appointment"}
+    db_update_data = {k: v for k, v in update_data.items() if k not in _DB_EXCLUDE}
+
     supabase = get_supabase_client()
-    result = supabase.table("patients").update(update_data).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
+    result = supabase.table("patients").update(db_update_data).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
     if not result.data:
         raise HTTPException(status_code=404, detail="Patient not found")
         
@@ -335,14 +385,25 @@ async def refresh_patient_avatar(patient_id: str, psychologist_id: str = Depends
 
 
 @router.delete("/{patient_id}")
-async def delete_patient(patient_id: str, psychologist_id: str = Depends(get_psychologist_id)):
+async def delete_patient(
+    patient_id: str,
+    reason: Optional[str] = Query(None),
+    psychologist_id: str = Depends(get_psychologist_id)
+):
     """
-    Deactivates (soft-deletes) a patient by setting active=False.
+    Deactivates (soft-deletes) a patient by setting active=False and logging the reason/timestamp.
     """
     _get_owned_patient(patient_id, psychologist_id)
 
+    now_iso = datetime.now(timezone.utc).isoformat()
+    update_data = {
+        "active": False,
+        "archived_at": now_iso,
+        "archive_reason": reason
+    }
+
     supabase = get_supabase_client()
-    result = supabase.table("patients").update({"active": False}).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
+    result = supabase.table("patients").update(update_data).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
     if not result.data:
         raise HTTPException(status_code=404, detail="Patient not found")
     return {"message": "Patient deactivated successfully"}
@@ -351,12 +412,18 @@ async def delete_patient(patient_id: str, psychologist_id: str = Depends(get_psy
 @router.post("/{patient_id}/reactivate")
 async def reactivate_patient(patient_id: str, psychologist_id: str = Depends(get_psychologist_id)):
     """
-    Reactivates a previously deactivated (archived) patient.
+    Reactivates a previously deactivated (archived) patient. Clears default appointment as requested.
     """
     _get_owned_patient(patient_id, psychologist_id)
 
+    update_data = {
+        "active": True,
+        "archived_at": None,
+        "archive_reason": None,
+    }
+
     supabase = get_supabase_client()
-    result = supabase.table("patients").update({"active": True}).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
+    result = supabase.table("patients").update(update_data).eq("id", patient_id).eq("psychologist_id", psychologist_id).execute()
     if not result.data:
         raise HTTPException(status_code=404, detail="Patient not found")
     return {"message": "Patient reactivated successfully"}
