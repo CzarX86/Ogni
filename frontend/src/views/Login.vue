@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { supabase } from '../services/supabase'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Mail, Lock, User, ChevronRight, Sparkles } from 'lucide-vue-next'
+import { Mail, Lock, User, ChevronRight, Sparkles, Phone, ShieldCheck } from 'lucide-vue-next'
 import { useMagneticTooltip } from '../composables/useMagneticTooltip'
 import { useAuth } from '../composables/useAuth'
 import { api } from '../services/api'
@@ -19,11 +19,13 @@ const WHATSAPP_PHONE_PREFILL_TTL_MS = 1000 * 60 * 60 * 24
 const email = ref('')
 const phone = ref('')
 const password = ref('')
+const confirmPassword = ref('')
 const whatsappCode = ref('')
 const name = ref('')
 const isSignup = ref(false)
 const authMethod = ref<'email' | 'whatsapp'>('email')
 const showPassword = ref(false)
+const usePassword = ref(true)
 const isWhatsappCodeSent = ref(false)
 const errorMessage = ref('')
 const infoMessage = ref('')
@@ -32,6 +34,10 @@ const requiresEmailVerification = ref(false)
 const verificationSentTo = ref('')
 const pendingWhatsappPurpose = ref<'login' | 'signup' | null>(null)
 const pendingWhatsappPhoneDigits = ref('')
+const pendingRegisterUid = ref('')
+const phoneAvailable = ref<boolean | null>(null)
+const emailAvailable = ref<boolean | null>(null)
+let checkTimer: ReturnType<typeof setTimeout> | null = null
 
 const normalizedEmail = computed(() => email.value.trim().toLowerCase())
 const normalizedPhoneDigits = computed(() => phone.value.replace(/\D/g, ''))
@@ -47,6 +53,10 @@ const isPhoneFormatValid = computed(() => {
   const digits = normalizedPhoneDigits.value
   return digits.length === 10 || digits.length === 11 || (digits.length >= 12 && digits.length <= 15)
 })
+const isRegisterPhoneValid = computed(() => {
+  const digits = normalizedPhoneDigits.value
+  return digits.length >= 10 && digits.length <= 15
+})
 
 const passwordRules = computed(() => [
   { label: 'Pelo menos 8 caracteres', passed: password.value.length >= 8 },
@@ -57,14 +67,18 @@ const passwordRules = computed(() => [
 ])
 
 const isPasswordValid = computed(() => passwordRules.value.every((rule) => rule.passed))
+const isConfirmPasswordValid = computed(() => !usePassword.value || password.value === confirmPassword.value)
+
 const submitLabel = computed(() => {
   if (isLoading.value) return 'Processando...'
   if (isWhatsappMode.value) {
     if (!isWhatsappCodeSent.value) return 'Enviar código no WhatsApp'
     return isSignup.value ? 'Validar código e criar conta' : 'Validar código e entrar'
   }
-  return isSignup.value ? 'Criar minha conta' : 'Entrar na clínica'
+  if (isSignup.value && !isWhatsappCodeSent.value) return 'Criar minha conta'
+  return isSignup.value ? 'Validar código e finalizar cadastro' : 'Entrar na clínica'
 })
+
 const isSubmitDisabled = computed(() => {
   if (isLoading.value) return true
   if (isWhatsappMode.value) {
@@ -72,9 +86,17 @@ const isSubmitDisabled = computed(() => {
     if (isWhatsappCodeSent.value) return whatsappCode.value.replace(/\D/g, '').length !== 6
     return false
   }
-
-  if (!email.value.trim() || !password.value) return true
-  if (isSignup.value && !isPasswordValid.value) return true
+  // Login mode (email)
+  if (!isSignup.value) {
+    if (!email.value.trim() || !password.value) return true
+    return false
+  }
+  // Register mode
+  if (!name.value.trim() || !email.value.trim() || !phone.value.trim()) return true
+  if (!isEmailFormatValid.value || !isRegisterPhoneValid.value) return true
+  if (usePassword.value) {
+    if (!isPasswordValid.value || !isConfirmPasswordValid.value) return true
+  }
   return false
 })
 
@@ -111,9 +133,138 @@ const resetWhatsappFlow = () => {
   whatsappCode.value = ''
   pendingWhatsappPurpose.value = null
   pendingWhatsappPhoneDigits.value = ''
+  pendingRegisterUid.value = ''
 }
 
 const currentWhatsappPurpose = () => (isSignup.value ? 'signup' : 'login') as 'login' | 'signup'
+
+const checkAvailability = async () => {
+  if (!isEmailFormatValid.value && !isRegisterPhoneValid.value) return
+  const params = new URLSearchParams()
+  if (normalizedEmail.value && isEmailFormatValid.value) params.set('email', normalizedEmail.value)
+  if (normalizedPhoneDigits.value && isRegisterPhoneValid.value) params.set('phone', normalizedPhoneDigits.value)
+  if (!params.toString()) return
+  try {
+    const res: any = await api.get(`/auth/check-availability?${params.toString()}`)
+    if (res?.email) emailAvailable.value = res.email.available
+    if (res?.phone) phoneAvailable.value = res.phone.available
+  } catch {
+    // Silently ignore — availability check is best-effort
+  }
+}
+
+const debouncedCheckAvailability = () => {
+  if (checkTimer) clearTimeout(checkTimer)
+  checkTimer = setTimeout(checkAvailability, 500)
+}
+
+const handleRegister = async () => {
+  if (!name.value.trim() || !normalizedEmail.value || !normalizedPhoneDigits.value) {
+    errorMessage.value = 'Preencha nome, email e telefone.'
+    return
+  }
+  if (!isEmailFormatValid.value) {
+    errorMessage.value = 'Informe um e-mail válido.'
+    return
+  }
+  if (!isRegisterPhoneValid.value) {
+    errorMessage.value = 'Informe um telefone válido com DDD.'
+    return
+  }
+  if (usePassword.value && !isPasswordValid.value) {
+    errorMessage.value = 'A senha precisa cumprir todos os critérios.'
+    return
+  }
+  if (usePassword.value && password.value !== confirmPassword.value) {
+    errorMessage.value = 'As senhas não conferem.'
+    return
+  }
+
+  try {
+    isLoading.value = true
+    clearFeedback()
+    const body: any = {
+      email: normalizedEmail.value,
+      phone: normalizedPhoneDigits.value,
+      name: name.value.trim(),
+    }
+    if (usePassword.value) body.password = password.value
+
+    const res: any = await api.post('/auth/register', body)
+
+    if (res?.access_token) {
+      // Password was set — login immediately
+      await supabase.auth.setSession({
+        access_token: res.access_token,
+        refresh_token: 'register-session',
+        expires_in: 86400,
+      })
+      router.push('/agenda')
+    } else if (res?.next_step === 'verify_otp') {
+      // No password — trigger OTP flow
+      pendingRegisterUid.value = res.uid
+      pendingWhatsappPhoneDigits.value = normalizedPhoneDigits.value
+      await requestWhatsappCodeForRegister()
+    }
+  } catch (error: any) {
+    errorMessage.value = apiErrorMessage(error, 'Erro ao criar conta.')
+  } finally {
+    isLoading.value = false
+  }
+}
+
+const requestWhatsappCodeForRegister = async () => {
+  const phoneDigits = pendingWhatsappPhoneDigits.value || normalizedPhoneDigits.value
+  if (!phoneDigits) return
+
+  try {
+    isLoading.value = true
+    clearFeedback()
+    await api.post('/auth/whatsapp/request-code', {
+      phone: phoneDigits,
+      purpose: 'signup',
+    })
+    isWhatsappCodeSent.value = true
+    pendingWhatsappPurpose.value = 'signup'
+    infoMessage.value = 'Enviamos um código no seu WhatsApp para validar o telefone.'
+  } catch (error: any) {
+    errorMessage.value = apiErrorMessage(error, 'Não foi possível enviar o código.')
+  } finally {
+    isLoading.value = false
+  }
+}
+
+const verifyRegisterOtp = async () => {
+  const phoneDigits = pendingWhatsappPhoneDigits.value || normalizedPhoneDigits.value
+  const numericCode = whatsappCode.value.replace(/\D/g, '')
+  if (numericCode.length !== 6) {
+    errorMessage.value = 'Informe o código com 6 dígitos.'
+    return
+  }
+
+  try {
+    isLoading.value = true
+    clearFeedback()
+    const res: any = await api.post('/auth/whatsapp/verify-code', {
+      phone: phoneDigits,
+      code: numericCode,
+      purpose: 'signup',
+    })
+    if (res?.access_token) {
+      await supabase.auth.setSession({
+        access_token: res.access_token,
+        refresh_token: 'whatsapp-otp-session',
+        expires_in: 86400,
+      })
+    }
+    resetWhatsappFlow()
+    router.push('/agenda')
+  } catch (error: any) {
+    errorMessage.value = apiErrorMessage(error, 'Não foi possível validar o código.')
+  } finally {
+    isLoading.value = false
+  }
+}
 
 const handleForgotPassword = async () => {
   if (!isEmailFormatValid.value) {
@@ -243,6 +394,17 @@ const verifyWhatsappCode = async () => {
 }
 
 const handleAuth = async () => {
+  // Signup mode — always use unified register endpoint
+  if (isSignup.value) {
+    if (!isWhatsappCodeSent.value) {
+      await handleRegister()
+    } else {
+      await verifyRegisterOtp()
+    }
+    return
+  }
+
+  // Login mode — WhatsApp
   if (isWhatsappMode.value) {
     if (isWhatsappCodeSent.value) {
       await verifyWhatsappCode()
@@ -252,6 +414,7 @@ const handleAuth = async () => {
     return
   }
 
+  // Login mode — Email
   if (!normalizedEmail.value || !password.value) {
     errorMessage.value = 'Por favor, preencha todos os campos.'
     return
@@ -262,32 +425,14 @@ const handleAuth = async () => {
     return
   }
 
-  if (isSignup.value && !isPasswordValid.value) {
-    errorMessage.value = 'A senha precisa cumprir todos os critérios exibidos.'
-    return
-  }
-
   try {
     isLoading.value = true
     clearFeedback()
-
-    if (isSignup.value) {
-      const { error } = await signUp(normalizedEmail.value, password.value)
-      if (error) throw error
-      verificationSentTo.value = normalizedEmail.value
-      requiresEmailVerification.value = true
-      infoMessage.value = `Conta criada. Enviamos um link de validação para ${verificationSentTo.value}.`
-      isSignup.value = false
-      password.value = ''
-      return
-    } else {
-      const { error } = await signIn(normalizedEmail.value, password.value)
-      if (error) throw error
-    }
-
+    const { error } = await signIn(normalizedEmail.value, password.value)
+    if (error) throw error
     router.push('/agenda')
   } catch (error: any) {
-    errorMessage.value = authErrorMessage(error, isSignup.value ? 'signup' : 'login')
+    errorMessage.value = authErrorMessage(error, 'login')
   } finally {
     isLoading.value = false
   }
@@ -299,7 +444,10 @@ watch(isSignup, () => {
   requiresEmailVerification.value = false
   verificationSentTo.value = ''
   showPassword.value = isSignup.value
+  usePassword.value = true
   resetWhatsappFlow()
+  phoneAvailable.value = null
+  emailAvailable.value = null
 })
 
 watch(authMethod, () => {
@@ -309,8 +457,17 @@ watch(authMethod, () => {
   resetWhatsappFlow()
 })
 
-watch([email, password, phone, whatsappCode], () => {
+watch([email, phone, password, whatsappCode, confirmPassword], () => {
   if (errorMessage.value) errorMessage.value = ''
+})
+
+// Debounced availability check on email/phone change
+watch([email, phone], () => {
+  phoneAvailable.value = null
+  emailAvailable.value = null
+  if (isSignup.value && (email.value || phone.value)) {
+    debouncedCheckAvailability()
+  }
 })
 
 onMounted(() => {
@@ -329,7 +486,7 @@ onMounted(() => {
       <!-- Background Ambient Elements -->
       <div class="absolute top-[-10%] right-[-10%] w-[600px] h-[600px] bg-emerald-500/20 rounded-full blur-[120px] animate-pulse"></div>
       <div class="absolute bottom-[-10%] left-[-10%] w-[500px] h-[500px] bg-emerald-500/10 rounded-full blur-[140px]"></div>
-      
+
       <div class="relative z-10 flex items-center gap-3">
         <div class="w-10 h-10 rounded-xl bg-white flex items-center justify-center">
           <div class="w-5 h-5 bg-slate-900 rounded-sm rotate-45"></div>
@@ -342,12 +499,12 @@ onMounted(() => {
           <Sparkles class="w-3.5 h-3.5 text-emerald-400" />
           <span class="text-[11px] font-bold text-emerald-400 uppercase tracking-wider">Interface Premium 2.0</span>
         </div>
-        
+
         <h1 class="text-6xl xl:text-7xl font-black text-white leading-[1.1] tracking-tighter">
           Gestão clínica <br/>
           <span class="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-lime-400">em outro nível.</span>
         </h1>
-        
+
         <p class="text-slate-400 text-lg font-medium leading-relaxed">
           Uma plataforma pensada para psicólogos que valorizam cada segundo do seu tempo e a segurança absoluta dos seus pacientes.
         </p>
@@ -397,7 +554,7 @@ onMounted(() => {
 
         <!-- Segmented Control Toggle -->
         <div class="p-1 bg-slate-100 rounded-2xl flex relative h-12 shadow-inner border border-slate-200/50">
-          <div 
+          <div
             class="absolute inset-1 w-[calc(50%-4px)] bg-white rounded-xl shadow-sm transition-all duration-300 ease-out z-0"
             :style="{ transform: isSignup ? 'translateX(100%)' : 'translateX(0)' }"
           ></div>
@@ -405,7 +562,8 @@ onMounted(() => {
           <button @click="isSignup = true" :class="isSignup ? 'text-slate-900' : 'text-slate-400'" class="flex-1 text-sm font-bold transition-all duration-300 z-10"> Cadastro </button>
         </div>
 
-        <div class="p-1 bg-slate-100 rounded-2xl flex relative h-12 shadow-inner border border-slate-200/50">
+        <!-- Login: Email/WhatsApp toggle -->
+        <div v-if="!isSignup" class="p-1 bg-slate-100 rounded-2xl flex relative h-12 shadow-inner border border-slate-200/50">
           <div
             class="absolute inset-1 w-[calc(50%-4px)] bg-white rounded-xl shadow-sm transition-all duration-300 ease-out z-0"
             :style="{ transform: isWhatsappMode ? 'translateX(100%)' : 'translateX(0)' }"
@@ -436,26 +594,15 @@ onMounted(() => {
           </div>
           <div class="relative flex justify-center text-xs uppercase">
             <span class="bg-slate-50 lg:bg-white px-4 text-slate-400 font-bold tracking-widest">
-              {{ isWhatsappMode ? 'Validação por código' : 'Acesso por e-mail' }}
+              {{ !isSignup && isWhatsappMode ? 'Validação por código' : isSignup ? 'Cadastro unificado' : 'Acesso por e-mail' }}
             </span>
           </div>
         </div>
 
         <!-- Auth Form -->
         <form @submit.prevent="handleAuth" class="space-y-5">
-          <template v-if="!isWhatsappMode">
-            <div v-if="isSignup" class="space-y-2 animate-in slide-in-from-top-2 duration-300">
-              <div class="relative group">
-                <User class="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 group-focus-within:text-slate-900 transition-colors" />
-                <Input
-                  v-model="name"
-                  placeholder="Seu nome completo"
-                  autocomplete="name"
-                  class="h-12 pl-11 rounded-xl bg-white border-slate-200 focus:border-slate-900 focus:ring-0 transition-all shadow-sm"
-                />
-              </div>
-            </div>
-
+          <!-- LOGIN: Email mode -->
+          <template v-if="!isSignup && !isWhatsappMode">
             <div class="space-y-2">
               <div class="relative group">
                 <Mail class="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 group-focus-within:text-slate-900 transition-colors" />
@@ -473,7 +620,6 @@ onMounted(() => {
               <div class="flex items-center justify-between px-1">
                 <span class="text-xs font-bold text-slate-400 uppercase tracking-widest">Senha</span>
                 <a
-                  v-if="!isSignup"
                   href="#"
                   class="text-xs font-black text-slate-900 uppercase tracking-widest hover:underline underline-offset-4"
                   @click.prevent="handleForgotPassword"
@@ -488,8 +634,8 @@ onMounted(() => {
                 <Input
                   v-model="password"
                   :type="showPassword ? 'text' : 'password'"
-                  :placeholder="isSignup ? 'Crie sua senha' : '••••••••'"
-                  :autocomplete="isSignup ? 'new-password' : 'current-password'"
+                  placeholder="••••••••"
+                  autocomplete="current-password"
                   class="h-12 pl-11 pr-24 rounded-xl bg-white border-slate-200 focus:border-slate-900 focus:ring-0 transition-all shadow-sm"
                 />
                 <button
@@ -500,27 +646,11 @@ onMounted(() => {
                   {{ showPassword ? 'Ocultar' : 'Mostrar' }}
                 </button>
               </div>
-              <p v-if="isSignup" class="px-1 text-[11px] text-slate-500">
-                Durante o cadastro a senha fica visível por padrão para facilitar a digitação. Você pode ocultar quando quiser.
-              </p>
-            </div>
-
-            <div v-if="isSignup" class="p-3 rounded-xl border border-slate-200 bg-slate-50/80">
-              <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Critérios da senha</p>
-              <div class="mt-2 space-y-1.5">
-                <div
-                  v-for="rule in passwordRules"
-                  :key="rule.label"
-                  class="text-xs font-medium transition-colors"
-                  :class="rule.passed ? 'text-emerald-700' : 'text-slate-500'"
-                >
-                  {{ rule.passed ? 'OK' : '...' }} {{ rule.label }}
-                </div>
-              </div>
             </div>
           </template>
 
-          <template v-else>
+          <!-- LOGIN: WhatsApp mode -->
+          <template v-if="!isSignup && isWhatsappMode">
             <div class="space-y-2">
               <div class="relative group">
                 <Input
@@ -533,7 +663,7 @@ onMounted(() => {
                 />
               </div>
               <p class="px-1 text-[11px] text-slate-500">
-                Enviamos um código no WhatsApp para validar o número e concluir {{ isSignup ? 'o cadastro' : 'o login' }}.
+                Enviamos um código no WhatsApp para validar o número e concluir o login.
               </p>
             </div>
 
@@ -561,6 +691,161 @@ onMounted(() => {
             </div>
           </template>
 
+          <!-- SIGNUP: Unified form -->
+          <template v-if="isSignup && !isWhatsappCodeSent">
+            <!-- Unified indicator -->
+            <div class="p-3 rounded-xl border border-emerald-200 bg-emerald-50/60 flex items-start gap-3">
+              <ShieldCheck class="w-5 h-5 text-emerald-600 mt-0.5 shrink-0" />
+              <p class="text-xs font-medium text-emerald-800 leading-relaxed">
+                Você poderá fazer login com <strong>Email</strong> E <strong>WhatsApp</strong> usando a mesma conta. Seus dados ficam vinculados automaticamente.
+              </p>
+            </div>
+
+            <div class="space-y-2">
+              <div class="relative group">
+                <User class="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 group-focus-within:text-slate-900 transition-colors" />
+                <Input
+                  v-model="name"
+                  placeholder="Seu nome completo"
+                  autocomplete="name"
+                  class="h-12 pl-11 rounded-xl bg-white border-slate-200 focus:border-slate-900 focus:ring-0 transition-all shadow-sm"
+                />
+              </div>
+            </div>
+
+            <div class="space-y-2">
+              <div class="relative group">
+                <Mail class="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 group-focus-within:text-slate-900 transition-colors" />
+                <Input
+                  v-model="email"
+                  type="email"
+                  placeholder="seu@email.com"
+                  autocomplete="email"
+                  class="h-12 pl-11 rounded-xl bg-white border-slate-200 focus:border-slate-900 focus:ring-0 transition-all shadow-sm"
+                  @blur="debouncedCheckAvailability"
+                />
+              </div>
+              <p v-if="emailAvailable === false" class="px-1 text-[11px] text-red-500 font-medium">Email já cadastrado</p>
+              <p v-else-if="emailAvailable === true" class="px-1 text-[11px] text-emerald-600 font-medium">Email disponível</p>
+            </div>
+
+            <div class="space-y-2">
+              <div class="relative group">
+                <Phone class="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 group-focus-within:text-slate-900 transition-colors" />
+                <Input
+                  v-model="phone"
+                  type="tel"
+                  placeholder="Telefone com DDD (11999999999)"
+                  autocomplete="tel"
+                  class="h-12 pl-11 rounded-xl bg-white border-slate-200 focus:border-slate-900 focus:ring-0 transition-all shadow-sm"
+                  @blur="debouncedCheckAvailability"
+                />
+              </div>
+              <p v-if="phoneAvailable === false" class="px-1 text-[11px] text-red-500 font-medium">Telefone já cadastrado</p>
+              <p v-else-if="phoneAvailable === true" class="px-1 text-[11px] text-emerald-600 font-medium">Telefone disponível</p>
+            </div>
+
+            <!-- Password toggle -->
+            <div class="space-y-3">
+              <button
+                type="button"
+                class="w-full flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-slate-50/80 hover:bg-slate-100 transition-colors"
+                @click="usePassword = !usePassword"
+              >
+                <div class="flex items-center gap-2">
+                  <Lock class="w-4 h-4 text-slate-500" />
+                  <span class="text-sm font-bold text-slate-700">Quero usar senha também</span>
+                </div>
+                <div
+                  class="w-5 h-5 rounded border-2 flex items-center justify-center transition-colors"
+                  :class="usePassword ? 'bg-slate-900 border-slate-900' : 'border-slate-300'"
+                >
+                  <svg v-if="usePassword" class="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"/></svg>
+                </div>
+              </button>
+
+              <p class="px-1 text-[11px] text-slate-400 leading-relaxed">
+                Se optar por não usar senha, o login será feito apenas via código enviado no WhatsApp.
+              </p>
+
+              <template v-if="usePassword">
+                <div class="relative group">
+                  <Lock class="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 group-focus-within:text-slate-900 transition-colors" />
+                  <Input
+                    v-model="password"
+                    :type="showPassword ? 'text' : 'password'"
+                    placeholder="Crie sua senha"
+                    autocomplete="new-password"
+                    class="h-12 pl-11 pr-24 rounded-xl bg-white border-slate-200 focus:border-slate-900 focus:ring-0 transition-all shadow-sm"
+                  />
+                  <button
+                    type="button"
+                    class="absolute right-3 top-1/2 -translate-y-1/2 px-2 py-1 text-[11px] font-black uppercase tracking-wider text-slate-600 hover:text-slate-900"
+                    @click="showPassword = !showPassword"
+                  >
+                    {{ showPassword ? 'Ocultar' : 'Mostrar' }}
+                  </button>
+                </div>
+
+                <div class="relative group">
+                  <Lock class="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 group-focus-within:text-slate-900 transition-colors" />
+                  <Input
+                    v-model="confirmPassword"
+                    type="password"
+                    placeholder="Confirme sua senha"
+                    autocomplete="new-password"
+                    class="h-12 pl-11 rounded-xl bg-white border-slate-200 focus:border-slate-900 focus:ring-0 transition-all shadow-sm"
+                    :class="confirmPassword && !isConfirmPasswordValid ? 'border-red-300' : ''"
+                  />
+                </div>
+                <p v-if="confirmPassword && !isConfirmPasswordValid" class="px-1 text-[11px] text-red-500 font-medium">Senhas não conferem</p>
+
+                <div class="p-3 rounded-xl border border-slate-200 bg-slate-50/80">
+                  <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Critérios da senha</p>
+                  <div class="mt-2 space-y-1.5">
+                    <div
+                      v-for="rule in passwordRules"
+                      :key="rule.label"
+                      class="text-xs font-medium transition-colors"
+                      :class="rule.passed ? 'text-emerald-700' : 'text-slate-500'"
+                    >
+                      {{ rule.passed ? 'OK' : '...' }} {{ rule.label }}
+                    </div>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </template>
+
+          <!-- SIGNUP: OTP verification after register -->
+          <template v-if="isSignup && isWhatsappCodeSent">
+            <div class="space-y-2 animate-in slide-in-from-top-2 duration-300">
+              <p class="text-sm font-medium text-slate-600 text-center">
+                Enviamos um código de verificação no WhatsApp para <strong>{{ normalizedPhoneDigits }}</strong>.
+              </p>
+              <div class="relative group">
+                <Input
+                  v-model="whatsappCode"
+                  type="text"
+                  inputmode="numeric"
+                  maxlength="6"
+                  placeholder="Digite o código de 6 dígitos"
+                  autocomplete="one-time-code"
+                  class="h-12 rounded-xl bg-white border-slate-200 focus:border-slate-900 focus:ring-0 transition-all shadow-sm tracking-[0.25em] text-center font-bold"
+                />
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                class="w-full h-10 rounded-xl text-xs font-bold"
+                :disabled="isLoading"
+                @click="requestWhatsappCodeForRegister"
+              >
+                Reenviar código no WhatsApp
+              </Button>
+            </div>
+          </template>
+
           <div v-if="errorMessage" class="p-3 rounded-lg bg-red-50 border border-red-100 text-red-600 text-[13px] font-bold text-center animate-in shake">
             {{ errorMessage }}
           </div>
@@ -581,8 +866,8 @@ onMounted(() => {
             </Button>
           </div>
 
-          <Button 
-            type="submit" 
+          <Button
+            type="submit"
             class="w-full h-12 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold gap-2 shadow-lg shadow-slate-200 transition-all hover:scale-[1.02] active:scale-[0.98] group"
             :disabled="isSubmitDisabled"
           >
@@ -593,7 +878,7 @@ onMounted(() => {
 
         <p class="text-center text-[13px] text-slate-500 font-medium">
           Ao continuar, você concorda com nossos <br/>
-          <a href="#" class="text-slate-900 font-bold hover:underline">Termos de Serviço</a> e 
+          <a href="#" class="text-slate-900 font-bold hover:underline">Termos de Serviço</a> e
           <a href="#" class="text-slate-900 font-bold hover:underline">Política de Privacidade</a>.
         </p>
       </div>

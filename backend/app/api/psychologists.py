@@ -291,9 +291,11 @@ def _log_onboarding_telemetry(
 
 
 def _resolve_phone_fallback(user: Dict) -> Optional[str]:
-    phone_from_token = user.get("phone_number")
-    if isinstance(phone_from_token, str) and phone_from_token.strip():
-        return phone_from_token.strip()
+    """Resolve phone from JWT claims (phone or phone_number)."""
+    for key in ("phone", "phone_number"):
+        val = user.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
     return None
 
 
@@ -605,6 +607,26 @@ async def update_profile(
 
         # This will merge the provided fields into the psychologist document
         supabase.table("psychologists").update(payload).eq("id", psychologist_id).execute()
+
+        # Sync phone to auth_phone_identities if changed (unified auth)
+        new_phone = str(payload.get("phone") or "").strip()
+        existing_phone = str(getattr(existing, "phone", "") or "").strip() if existing else ""
+        if new_phone and new_phone != existing_phone:
+            import hashlib
+            phone_digest = hashlib.sha256(new_phone.encode("utf-8")).hexdigest()
+            identity_id = f"phone_{phone_digest}"
+            try:
+                supabase.table("auth_phone_identities").upsert({
+                    "identity_id": identity_id,
+                    "uid": psychologist_id,
+                    "phone": new_phone,
+                    "provider": "email_profile_sync",
+                    "verified_at": datetime.now(timezone.utc).isoformat(),
+                    "last_login_at": datetime.now(timezone.utc).isoformat(),
+                }).execute()
+            except Exception:
+                pass  # Non-fatal: identity sync can be repaired later
+
         duration_ms = int((time.perf_counter() - started) * 1000)
 
         if setup_completed:

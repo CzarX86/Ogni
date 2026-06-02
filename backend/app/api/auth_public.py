@@ -30,6 +30,13 @@ class WhatsAppCodeRequest(BaseModel):
     captcha_token: Optional[str] = Field(default=None, min_length=8, max_length=4000)
 
 
+class RegisterRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=255)
+    phone: str = Field(..., min_length=8, max_length=25)
+    name: str = Field(..., min_length=2, max_length=200)
+    password: Optional[str] = Field(default=None, min_length=8, max_length=128)
+
+
 class WhatsAppCodeVerify(BaseModel):
     phone: str = Field(..., min_length=8, max_length=25)
     code: str = Field(..., min_length=4, max_length=12)
@@ -469,16 +476,17 @@ async def verify_whatsapp_code(payload: WhatsAppCodeVerify):
 
     logger = logging.getLogger("ogni")
 
-    # Look up or create phone identity
+    # Look up phone identity — must have been created by /auth/register first
     identity_doc_id = _get_identity_doc_id(phone_e164)
     identity_result = supabase.table("auth_phone_identities").select("*").eq("identity_id", identity_doc_id).execute()
     identity_data = identity_result.data[0] if identity_result.data else None
 
-    is_new_user = not bool(identity_data)
     if identity_data and identity_data.get("uid"):
+        # Existing identity — login with the linked UID (may be same UID as email)
         uid = str(identity_data["uid"])
-    else:
-        # Create user in Supabase Auth
+        is_new_user = False
+    elif os.getenv("AUTH_LEGACY_WHATSAPP_SIGNUP") == "1":
+        # Legacy fallback: create user + identity on verify-code (old behavior)
         try:
             user_resp = supabase.auth.admin.create_user({
                 "phone": phone_e164,
@@ -486,18 +494,19 @@ async def verify_whatsapp_code(payload: WhatsAppCodeVerify):
                 "user_metadata": {"provider": "whatsapp_otp"},
             })
             uid = user_resp.user.id
+            is_new_user = True
         except Exception as create_exc:
             logger.error("create_user failed for phone %s: %s", _mask_phone(phone_e164), create_exc)
-            # Recover UUID via RPC (schema("auth") is not exposed in PostgREST -> 406)
             try:
                 rpc_resp = supabase.rpc("find_user_by_phone", {"phone_number": phone_e164}).execute()
                 uid = rpc_resp.data[0]["user_id"] if rpc_resp.data else None
             except Exception as rpc_exc:
-                logger.error("find_user_by_phone RPC failed for phone %s: %s", _mask_phone(phone_e164), rpc_exc)
+                logger.error("find_user_by_phone RPC failed: %s", rpc_exc)
                 uid = None
             if not uid:
-                logger.warning("Could not resolve UUID for phone %s — generating random UUID. JWT will not match any real user.", _mask_phone(phone_e164))
+                logger.warning("Could not resolve UUID for phone %s", _mask_phone(phone_e164))
                 uid = str(uuid.uuid4())
+            is_new_user = True
 
         supabase.table("auth_phone_identities").insert({
             "identity_id": identity_doc_id,
@@ -506,6 +515,16 @@ async def verify_whatsapp_code(payload: WhatsAppCodeVerify):
             "provider": "whatsapp_otp",
             "verified_at": now.isoformat(),
         }).execute()
+    elif purpose == "signup":
+        raise HTTPException(
+            status_code=400,
+            detail="Faça cadastro primeiro com email e telefone.",
+        )
+    else:
+        raise HTTPException(
+            status_code=404,
+            detail="Telefone nao cadastrado. Cadastre-se primeiro com email e telefone.",
+        )
 
     supabase.table("auth_phone_identities").update({
         "last_login_at": now.isoformat(),
@@ -513,7 +532,16 @@ async def verify_whatsapp_code(payload: WhatsAppCodeVerify):
         "provider": "whatsapp_otp",
     }).eq("uid", uid).execute()
 
-    access_token = _create_supabase_token(uid, phone_e164)
+    # Look up email for the JWT (unified auth: single UID has both email and phone)
+    user_email = ""
+    try:
+        user_resp = supabase.auth.admin.get_user_by_id(uid)
+        if user_resp and user_resp.user and user_resp.user.email:
+            user_email = user_resp.user.email
+    except Exception:
+        pass
+
+    access_token = _create_supabase_token(uid, phone_e164, email=user_email)
     return {
         "access_token": access_token,
         "uid": uid,
@@ -521,3 +549,138 @@ async def verify_whatsapp_code(payload: WhatsAppCodeVerify):
         "phone": _mask_phone(phone_e164),
         "phone_e164": phone_e164,
     }
+
+
+@router.post("/register")
+async def register_user(payload: RegisterRequest):
+    """Unified registration: email (required) + phone (required) + name.
+
+    Creates a single Supabase Auth user with both email and phone linked
+    to the same UID. Password is optional — if omitted, login is only via
+    WhatsApp OTP.
+    """
+    logger = logging.getLogger("ogni")
+    email = payload.email.strip().lower()
+    phone_e164 = _normalize_phone_br(payload.phone)
+    name = payload.name.strip()
+
+    # Validate email format
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        raise HTTPException(status_code=400, detail="Email invalido.")
+
+    supabase = get_supabase_client()
+
+    # Check email availability
+    try:
+        existing = supabase.auth.admin.list_users()
+        for u in existing:
+            if u.email and u.email.lower() == email:
+                raise HTTPException(status_code=409, detail="Email ja cadastrado.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("list_users failed during register: %s", exc)
+        raise HTTPException(status_code=503, detail="Servico temporariamente indisponivel.")
+
+    # Check phone availability
+    identity_doc_id = _get_identity_doc_id(phone_e164)
+    try:
+        phone_check = supabase.table("auth_phone_identities") \
+            .select("uid") \
+            .eq("identity_id", identity_doc_id) \
+            .maybe_single() \
+            .execute()
+        if phone_check.data:
+            raise HTTPException(status_code=409, detail="Telefone ja cadastrado.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("phone identity check failed during register: %s", exc)
+        raise HTTPException(status_code=503, detail="Servico temporariamente indisponivel.")
+
+    # Create user in Supabase Auth
+    password = payload.password or secrets.token_urlsafe(32)
+    try:
+        user_resp = supabase.auth.admin.create_user({
+            "email": email,
+            "password": password,
+            "email_confirm": True,
+            "user_metadata": {"name": name, "phone": phone_e164},
+            "app_metadata": {"role": "psychologist", "provider": "email", "providers": ["email"]},
+        })
+        uid = user_resp.user.id
+    except Exception as exc:
+        err_msg = str(exc).lower()
+        if "already" in err_msg or "registered" in err_msg or "exists" in err_msg:
+            raise HTTPException(status_code=409, detail="Email ja cadastrado.")
+        logger.error("create_user failed during register: %s", exc)
+        raise HTTPException(status_code=503, detail="Erro ao criar usuario.")
+
+    # Create phone identity linked to same UID
+    now = datetime.now(timezone.utc)
+    try:
+        supabase.table("auth_phone_identities").insert({
+            "identity_id": identity_doc_id,
+            "uid": uid,
+            "phone": phone_e164,
+            "provider": "whatsapp_otp",
+            "verified_at": now.isoformat(),
+            "last_login_at": now.isoformat(),
+        }).execute()
+    except Exception as exc:
+        logger.error("phone identity insert failed for uid=%s: %s", uid, exc)
+        # Non-fatal: user exists, can link phone later
+
+    has_password = bool(payload.password)
+    response = {
+        "uid": uid,
+        "email": email,
+        "phone": _mask_phone(phone_e164),
+        "methods": ["email", "whatsapp"] if has_password else ["whatsapp"],
+    }
+
+    if not has_password:
+        response["next_step"] = "verify_otp"
+    else:
+        # Generate access token for immediate login
+        access_token = _create_supabase_token(uid, phone_e164, email=email)
+        response["access_token"] = access_token
+
+    return response
+
+
+@router.get("/check-availability")
+async def check_availability(email: str = "", phone: str = ""):
+    """Check if email and/or phone are available for registration.
+
+    Returns {email: {available: bool}, phone: {available: bool}}.
+    Missing query params are omitted from the response.
+    """
+    result = {}
+    supabase = get_supabase_client()
+
+    if email:
+        email_clean = email.strip().lower()
+        try:
+            users = supabase.auth.admin.list_users()
+            email_taken = any(
+                u.email and u.email.lower() == email_clean for u in users
+            )
+        except Exception:
+            email_taken = False
+        result["email"] = {"available": not email_taken}
+
+    if phone:
+        try:
+            phone_e164 = _normalize_phone_br(phone)
+            identity_doc_id = _get_identity_doc_id(phone_e164)
+            phone_check = supabase.table("auth_phone_identities") \
+                .select("uid") \
+                .eq("identity_id", identity_doc_id) \
+                .maybe_single() \
+                .execute()
+            result["phone"] = {"available": not bool(phone_check.data)}
+        except ValueError:
+            result["phone"] = {"available": False}
+
+    return result
