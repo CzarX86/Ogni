@@ -3,6 +3,7 @@ import { ref, onMounted, computed } from 'vue'
 import { api } from '../services/api'
 import { useUIPreferences } from '../composables/useUIPreferences'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Separator } from '@/components/ui/separator'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
@@ -28,6 +29,8 @@ import {
   User
 } from 'lucide-vue-next'
 import AvailabilityManager from '@/components/agenda/AvailabilityManager.vue'
+import AvailabilityManagerMobile from '@/components/agenda/AvailabilityManagerMobile.vue'
+import { useMediaQuery } from '@/composables/useMediaQuery'
 import WhatsappSettings from '@/components/integrations/WhatsappSettings.vue'
 import MessageTemplateEditor from '@/components/settings/MessageTemplateEditor.vue'
 import WhatsAppNotificationToggles from '@/components/settings/WhatsAppNotificationToggles.vue'
@@ -76,8 +79,10 @@ const settings = ref({
     start: '07:00',
     end: '20:00'
   },
+  cancellation_window_hours: 24,
   availability: {}
 })
+const isDesktop = useMediaQuery('(min-width: 768px)')
 const isLoading = ref(true)
 const isSaving = ref(false)
 const isDrafting = ref(false)
@@ -137,16 +142,21 @@ const fetchProfile = async () => {
 const handleSave = async () => {
   try {
     isSaving.value = true
-    await Promise.all([
-      api.post('/psychologists/settings', settings.value),
-      savePreferencesNow(),
-      api.post('/psychologists/profile', {
-        name: profile.value.name,
-        phone: profile.value.phone?.trim(),
-        crp: profile.value.crp,
-        bio: profile.value.bio,
-      }),
-    ])
+    // 1. Profile first — does not touch settings jsonb column
+    await api.post('/psychologists/profile', {
+      name: profile.value.name,
+      phone: profile.value.phone?.trim(),
+      crp: profile.value.crp,
+      bio: profile.value.bio,
+    })
+    // 2. Settings + UI preferences in single payload — single atomic write to settings jsonb
+    await api.post('/psychologists/settings', {
+      ...settings.value,
+      ui: preferences.value,
+      ui_by_perspective: {
+        [preferences.value.preferredPerspective || 'psychologist']: preferences.value
+      }
+    })
     toast.success('Configurações salvas com sucesso!')
   } catch (error) {
     console.error('Failed to save settings:', error)
@@ -274,7 +284,7 @@ onMounted(async () => {
         </div>
         <p class="app-subtitle ml-10">Configure o comportamento e a estética do Ogni.</p>
       </div>
-      <Button @click="handleSave" :disabled="isSaving" variant="neu" class="rounded-2xl px-8 bg-slate-900 text-white h-12 shadow-lg hover:shadow-xl hover:-translate-y-0.5 active:scale-95 transition-all duration-300 w-full md:w-auto">
+      <Button @click="handleSave" :disabled="isSaving" variant="neu" class="rounded-[1.25rem] px-8 h-12 w-full md:w-auto">
         <Save v-if="!isSaving" class="w-4 h-4 mr-2" />
         {{ isSaving ? 'Salvando...' : 'Salvar Alterações' }}
       </Button>
@@ -283,19 +293,19 @@ onMounted(async () => {
     <div class="flex flex-col lg:flex-row gap-8 items-start">
       <!-- Sidebar Navigation -->
       <aside class="w-full lg:w-72 shrink-0 animate-fade-in-up delay-75">
-        <nav class="flex lg:flex-col gap-2 p-1 bg-white/40 backdrop-blur-md rounded-[2rem] border border-white/60 shadow-sm overflow-x-auto lg:overflow-x-visible no-scrollbar">
+        <nav class="flex lg:flex-col gap-2 p-1 glass rounded-[2rem] overflow-x-auto lg:overflow-x-visible no-scrollbar">
           <button 
             v-for="cat in categories" 
             :key="cat.id"
             @click="activeCategory = cat.id"
             :class="[
-              'flex items-center gap-3 px-4 py-3.5 rounded-2xl transition-all duration-300 text-left whitespace-nowrap lg:whitespace-normal',
+              'flex items-center gap-3 px-4 py-3.5 rounded-[1.25rem] transition-all duration-300 text-left whitespace-nowrap lg:whitespace-normal',
               activeCategory === cat.id 
-                ? 'bg-slate-900 text-white shadow-md shadow-slate-900/10 scale-[1.02]' 
-                : 'text-slate-500 hover:bg-white/60 hover:text-slate-900'
+                ? 'bg-slate-900 text-white shadow-md shadow-slate-900/10 scale-[1.02]'
+                : 'text-slate-700 hover:bg-white/80 hover:text-slate-900'
             ]"
           >
-            <component :is="cat.icon" :class="['w-5 h-5 shrink-0', activeCategory === cat.id ? 'text-white' : 'text-slate-400']" />
+            <component :is="cat.icon" :class="['w-5 h-5 shrink-0', activeCategory === cat.id ? 'text-white' : 'text-slate-500']" />
             <div class="flex flex-col">
               <span class="text-sm font-bold leading-none">{{ cat.name }}</span>
               <span class="hidden lg:block text-[10px] opacity-60 mt-0.5 leading-none">{{ cat.description }}</span>
@@ -303,12 +313,12 @@ onMounted(async () => {
           </button>
         </nav>
 
-        <div class="hidden lg:flex flex-col mt-6 p-6 rounded-[2rem] bg-indigo-50/50 border border-indigo-100/50">
+        <div class="hidden lg:flex flex-col mt-6 p-6 rounded-[2rem] bg-paper-darker/60 border border-amber-200/50">
           <div class="flex items-center gap-2 mb-2">
-            <Zap class="w-4 h-4 text-indigo-600" />
-            <span class="text-xs font-bold text-indigo-900 uppercase tracking-widest">Dica Rápida</span>
+            <Zap class="w-4 h-4 text-amber-600" />
+            <span class="text-xs font-black text-amber-800 uppercase tracking-widest">Dica Rápida</span>
           </div>
-          <p class="text-xs text-indigo-700/80 leading-relaxed">
+          <p class="text-xs text-amber-700/80 leading-relaxed">
             As configurações de interface são aplicadas instantaneamente em todos os seus dispositivos sincronizados.
           </p>
         </div>
@@ -319,21 +329,21 @@ onMounted(async () => {
         <!-- PERFIL -->
         <div v-if="activeCategory === 'perfil'">
           <Card class="app-card-soft mb-6">
-            <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-50/30">
+            <CardHeader class="border-b border-slate-200/20 pb-6 bg-paper-darker/50">
               <div class="flex items-center gap-4">
-                <div class="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center">
+                <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center">
                   <User class="w-6 h-6" />
                 </div>
                 <div>
                   <CardTitle class="text-xl font-bold text-slate-800">Perfil do Psicólogo</CardTitle>
-                  <CardDescription class="text-slate-500">Defina sua identificação e imagem de perfil.</CardDescription>
+                  <CardDescription class="text-slate-600">Defina sua identificação e imagem de perfil.</CardDescription>
                 </div>
               </div>
             </CardHeader>
             <CardContent class="p-8">
               <div class="flex flex-col lg:flex-row gap-8">
                 <div class="flex items-center gap-4">
-                  <Avatar class="w-20 h-20 rounded-[1.5rem] shadow-md">
+                  <Avatar class="w-20 h-20 rounded-[1.25rem] shadow-md">
                     <AvatarImage :src="profileAvatar" />
                     <AvatarFallback class="bg-slate-900 text-white text-xl font-bold">{{ profileInitials }}</AvatarFallback>
                   </Avatar>
@@ -365,20 +375,20 @@ onMounted(async () => {
 
               <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-8">
                 <div class="grid gap-2">
-                  <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Nome Completo</Label>
-                  <Input v-model="profile.name" class="rounded-2xl bg-white/60 border border-slate-100 h-12 shadow-sm" />
+                  <Label class="ml-1 text-slate-500 font-black uppercase tracking-widest text-[10px]">Nome Completo</Label>
+                  <Input v-model="profile.name" class="rounded-[1.25rem] bg-white/60 border border-slate-100 h-12 shadow-sm" />
                 </div>
                 <div class="grid gap-2">
-                  <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">WhatsApp</Label>
-                  <Input v-model="profile.phone" placeholder="(11) 99999-9999" class="rounded-2xl bg-white/60 border border-slate-100 h-12 shadow-sm" />
+                  <Label class="ml-1 text-slate-500 font-black uppercase tracking-widest text-[10px]">WhatsApp</Label>
+                  <Input v-model="profile.phone" placeholder="(11) 99999-9999" class="rounded-[1.25rem] bg-white/60 border border-slate-100 h-12 shadow-sm" />
                 </div>
                 <div class="grid gap-2">
-                  <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">CRP</Label>
-                  <Input v-model="profile.crp" class="rounded-2xl bg-white/60 border border-slate-100 h-12 shadow-sm" />
+                  <Label class="ml-1 text-slate-500 font-black uppercase tracking-widest text-[10px]">CRP</Label>
+                  <Input v-model="profile.crp" class="rounded-[1.25rem] bg-white/60 border border-slate-100 h-12 shadow-sm" />
                 </div>
                 <div class="grid gap-2 md:col-span-2">
-                  <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Bio</Label>
-                  <Textarea v-model="profile.bio" class="rounded-2xl bg-white/60 border border-slate-100 min-h-[80px] shadow-sm" />
+                  <Label class="ml-1 text-slate-500 font-black uppercase tracking-widest text-[10px]">Bio</Label>
+                  <Textarea v-model="profile.bio" class="rounded-[1.25rem] bg-white/60 border border-slate-100 min-h-[80px] shadow-sm" />
                 </div>
               </div>
             </CardContent>
@@ -387,51 +397,90 @@ onMounted(async () => {
         
         <!-- ATENDIMENTO -->
         <div v-if="activeCategory === 'atendimento'" class="space-y-6">
-          <Card class="app-card-soft flex flex-col hover:shadow-md transition-all duration-500">
-            <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-50/30">
+          <Card class="app-card-soft flex flex-col hover:shadow-md hover:scale-[1.01] transition-all duration-500">
+            <CardHeader class="border-b border-slate-200/20 pb-6 bg-paper-darker/50">
               <div class="flex items-center gap-4">
-                <div class="w-12 h-12 rounded-2xl bg-orange-100 text-orange-600 flex items-center justify-center">
+                <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center">
                   <Calendar class="w-6 h-6" />
                 </div>
                 <div>
                   <CardTitle class="text-xl font-bold text-slate-800">Horários de Trabalho</CardTitle>
-                  <CardDescription class="text-slate-500">Defina o intervalo padrão para sua agenda.</CardDescription>
+                  <CardDescription class="text-slate-600">Defina o intervalo padrão para sua agenda.</CardDescription>
                 </div>
               </div>
             </CardHeader>
             <CardContent class="p-8">
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-6 max-w-md">
                 <div class="grid gap-3">
-                  <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Início do Expediente</Label>
-                  <Input type="time" v-model="settings.working_hours.start" class="rounded-2xl bg-white/60 border border-slate-100 h-14 shadow-sm font-bold text-center text-lg focus:ring-slate-400" />
+                  <Label class="ml-1 text-slate-500 font-black uppercase tracking-widest text-[10px]">Início do Expediente</Label>
+                  <Input type="time" v-model="settings.working_hours.start" class="rounded-[1.25rem] bg-white/60 border border-slate-100 h-14 shadow-sm font-bold text-center text-lg focus:ring-slate-400" />
                 </div>
                 <div class="grid gap-3">
-                  <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Fim do Expediente</Label>
-                  <Input type="time" v-model="settings.working_hours.end" class="rounded-2xl bg-white/60 border border-slate-100 h-14 shadow-sm font-bold text-center text-lg focus:ring-slate-400" />
+                  <Label class="ml-1 text-slate-500 font-black uppercase tracking-widest text-[10px]">Fim do Expediente</Label>
+                  <Input type="time" v-model="settings.working_hours.end" class="rounded-[1.25rem] bg-white/60 border border-slate-100 h-14 shadow-sm font-bold text-center text-lg focus:ring-slate-400" />
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card class="app-card-soft flex flex-col hover:shadow-md transition-all duration-500">
-            <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-50/30">
+          <Card class="app-card-soft flex flex-col hover:shadow-md hover:scale-[1.01] transition-all duration-500 animate-fade-in-up delay-75">
+            <CardHeader class="border-b border-slate-200/20 pb-6 bg-paper-darker/50">
               <div class="flex items-center gap-4">
-                <div class="w-12 h-12 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center">
-                  <Layout class="w-6 h-6" />
+                <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center">
+                  <ShieldCheck class="w-6 h-6" />
                 </div>
                 <div>
-                  <CardTitle class="text-xl font-bold text-slate-800">Grade de Disponibilidade</CardTitle>
-                  <CardDescription class="text-slate-500">Determine quais horários estão abertos para agendamento.</CardDescription>
+                  <CardTitle class="text-xl font-bold text-slate-800">Política de Cancelamento</CardTitle>
+                  <CardDescription class="text-slate-600">Janela de antecedência mínima para cancelamento ou remanejamento sem cobrança.</CardDescription>
                 </div>
               </div>
             </CardHeader>
             <CardContent class="p-8">
-              <AvailabilityManager 
-                v-model="settings.availability" 
-                :start-hour="startHour" 
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-6 max-w-md">
+                <div class="grid gap-3">
+                  <Label class="ml-1 text-slate-500 font-black uppercase tracking-widest text-[10px]">Prazo Limite de Aviso</Label>
+                  <Select v-model="settings.cancellation_window_hours">
+                    <SelectTrigger class="rounded-[1.25rem] bg-white/60 border border-slate-100 h-14 shadow-sm font-bold text-lg focus:ring-slate-400">
+                      <SelectValue placeholder="Selecione a janela" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem :value="0">Sem limite (Qualquer aviso)</SelectItem>
+                      <SelectItem :value="12">12 horas de antecedência</SelectItem>
+                      <SelectItem :value="24">24 horas de antecedência (Padrão)</SelectItem>
+                      <SelectItem :value="48">48 horas de antecedência</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card class="app-card-soft flex flex-col hover:shadow-md hover:scale-[1.01] transition-all duration-500">
+            <CardHeader class="border-b border-slate-200/20 pb-6 bg-paper-darker/50">
+              <div class="flex items-center gap-4">
+                <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center">
+                  <Layout class="w-6 h-6" />
+                </div>
+                <div>
+                  <CardTitle class="text-xl font-bold text-slate-800">Grade de Disponibilidade</CardTitle>
+                  <CardDescription class="text-slate-600">Determine quais horários estão abertos para agendamento.</CardDescription>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent class="p-8">
+              <AvailabilityManager
+                v-if="isDesktop"
+                v-model="settings.availability"
+                :start-hour="startHour"
                 :end-hour="endHour"
               />
-              <div class="mt-8 p-5 rounded-3xl bg-slate-50 border border-slate-100 flex gap-4 items-start">
+              <AvailabilityManagerMobile
+                v-else
+                v-model="settings.availability"
+                :start-hour="startHour"
+                :end-hour="endHour"
+              />
+              <div class="mt-8 p-5 rounded-[1.25rem] bg-paper-darker/50 border border-amber-200/30 flex gap-4 items-start">
                 <ShieldCheck class="w-6 h-6 text-slate-400 mt-0.5" />
                 <div>
                   <h4 class="text-sm font-bold text-slate-700 mb-1 font-ios">Controle de Privacidade</h4>
@@ -446,22 +495,22 @@ onMounted(async () => {
 
         <!-- INTERFACE -->
         <div v-if="activeCategory === 'interface'" class="grid grid-cols-1 gap-6">
-          <Card class="app-card-soft flex flex-col hover:shadow-md transition-all duration-500">
-            <CardHeader class="border-b border-slate-200/20 pb-6 bg-slate-100/30">
-              <div class="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center mb-4 shadow-lg shadow-slate-900/20">
+          <Card class="app-card-soft flex flex-col hover:shadow-md hover:scale-[1.01] transition-all duration-500">
+            <CardHeader class="border-b border-slate-200/20 pb-6 bg-paper-darker/50">
+              <div class="w-12 h-12 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center mb-4 shadow-lg shadow-slate-900/20">
                 <Bot class="w-6 h-6" />
               </div>
               <CardTitle class="text-xl font-bold text-slate-800">Assistente Visual</CardTitle>
-              <CardDescription class="text-slate-500">Aparência e posição da IA na interface.</CardDescription>
+              <CardDescription class="text-slate-600">Aparência e posição da IA na interface.</CardDescription>
             </CardHeader>
             <CardContent class="flex flex-col gap-6 pt-8">
               <div class="grid gap-3">
-                <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Estilo Estético</Label>
+                <Label class="ml-1 text-slate-500 font-black uppercase tracking-widest text-[10px]">Estilo Estético</Label>
                 <Select v-model="orbStyle">
-                  <SelectTrigger class="rounded-2xl bg-white border-slate-100 h-14 shadow-sm focus:ring-slate-200">
+                  <SelectTrigger class="rounded-[1.25rem] bg-white border-slate-100 h-14 shadow-sm focus:ring-slate-200">
                     <SelectValue placeholder="Escolha o estilo" />
                   </SelectTrigger>
-                  <SelectContent class="rounded-2xl border-slate-200 shadow-xl">
+                  <SelectContent class="rounded-[1.25rem] border-slate-200 shadow-xl">
                     <SelectItem value="liquid">Liquid Ink (Orgânico)</SelectItem>
                     <SelectItem value="rorschach">Symmetric Rorschach (Simétrico)</SelectItem>
                   </SelectContent>
@@ -469,12 +518,12 @@ onMounted(async () => {
               </div>
 
               <div class="grid gap-3">
-                <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Posição na Interface</Label>
+                <Label class="ml-1 text-slate-500 font-black uppercase tracking-widest text-[10px]">Posição na Interface</Label>
                 <Select v-model="orbPosition">
-                  <SelectTrigger class="rounded-2xl bg-white border-slate-100 h-14 shadow-sm focus:ring-slate-200">
+                  <SelectTrigger class="rounded-[1.25rem] bg-white border-slate-100 h-14 shadow-sm focus:ring-slate-200">
                     <SelectValue placeholder="Escolha a posição" />
                   </SelectTrigger>
-                  <SelectContent class="rounded-2xl border-slate-200 shadow-xl">
+                  <SelectContent class="rounded-[1.25rem] border-slate-200 shadow-xl">
                     <SelectItem value="navbar">Barra de Navegação (Topo)</SelectItem>
                     <SelectItem value="bottom-right">Canto Inferior Direito</SelectItem>
                   </SelectContent>
@@ -482,12 +531,12 @@ onMounted(async () => {
               </div>
 
               <div class="grid gap-3">
-                <Label class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Densidade da Interface</Label>
+                <Label class="ml-1 text-slate-500 font-black uppercase tracking-widest text-[10px]">Densidade da Interface</Label>
                 <Select v-model="uiDensity">
-                  <SelectTrigger class="rounded-2xl bg-white border-slate-100 h-14 shadow-sm focus:ring-slate-200">
+                  <SelectTrigger class="rounded-[1.25rem] bg-white border-slate-100 h-14 shadow-sm focus:ring-slate-200">
                     <SelectValue placeholder="Escolha o nível de respiro" />
                   </SelectTrigger>
-                  <SelectContent class="rounded-2xl border-slate-200 shadow-xl">
+                  <SelectContent class="rounded-[1.25rem] border-slate-200 shadow-xl">
                     <SelectItem value="compact">Compacto (mais informação)</SelectItem>
                     <SelectItem value="comfortable">Confortável (equilibrado)</SelectItem>
                     <SelectItem value="spacious">Arejado (mais respiro)</SelectItem>
@@ -505,7 +554,7 @@ onMounted(async () => {
         <div v-if="activeCategory === 'ia'">
           <Card class="app-card-soft flex flex-col hover:shadow-md transition-all duration-500 max-w-2xl">
             <CardHeader class="border-b border-slate-200/20 pb-8 bg-slate-50/30">
-              <div class="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center mb-6">
+              <div class="w-14 h-14 rounded-[1.25rem] bg-slate-900 text-white flex items-center justify-center mb-6">
                 <Wand2 class="w-8 h-8" />
               </div>
               <CardTitle class="text-2xl font-bold text-slate-800">Motor de Inteligência</CardTitle>
@@ -513,7 +562,7 @@ onMounted(async () => {
             </CardHeader>
             <CardContent class="p-8 space-y-8">
               <div class="grid gap-4">
-                <Label for="model" class="ml-1 text-slate-500 font-bold uppercase tracking-widest text-[10px]">Modelo de Linguagem (LLM)</Label>
+                <Label for="model" class="ml-1 text-slate-500 font-black uppercase tracking-widest text-[10px]">Modelo de Linguagem (LLM)</Label>
                 <div class="grid grid-cols-1 gap-3">
                   <button 
                     v-for="model in [
@@ -524,9 +573,9 @@ onMounted(async () => {
                     :key="model.id"
                     @click="settings.ai_model = model.id"
                     :class="[
-                      'flex items-start gap-4 p-5 rounded-3xl text-left border transition-all duration-300',
-                      settings.ai_model === model.id 
-                        ? 'bg-slate-900 border-slate-900 shadow-lg' 
+                      'flex items-start gap-4 p-5 rounded-[1.25rem] text-left border transition-all duration-300',
+                      settings.ai_model === model.id
+                        ? 'bg-slate-800 border-slate-700 shadow-md shadow-slate-800/10'
                         : 'bg-white/60 border-slate-100 hover:border-slate-300 hover:bg-white'
                     ]"
                   >
@@ -572,12 +621,12 @@ onMounted(async () => {
                     </Button>
                  </CardHeader>
                  <CardContent class="pb-6">
-                   <Textarea v-model="section.content" class="min-h-[160px] bg-white/50 border border-slate-100 rounded-[1.5rem] resize-none text-slate-600 text-sm leading-relaxed p-6 focus:ring-slate-300 transition-all" placeholder="Escreva o conteúdo da cláusula aqui..." />
+                   <Textarea v-model="section.content" class="min-h-[160px] bg-white/50 border border-slate-100 rounded-[1.25rem] resize-none text-slate-600 text-sm leading-relaxed p-6 focus:ring-slate-300 transition-all" placeholder="Escreva o conteúdo da cláusula aqui..." />
                  </CardContent>
                </Card>
             </div>
             
-            <button @click="addSection" class="w-full min-h-[120px] rounded-[2.5rem] border-2 border-dashed border-slate-200 hover:border-slate-400 hover:bg-white/60 flex flex-col items-center justify-center gap-3 text-slate-400 transition-all group">
+            <button @click="addSection" class="w-full min-h-[120px] rounded-[2rem] border-2 border-dashed border-slate-200 hover:border-slate-400 hover:bg-white/60 flex flex-col items-center justify-center gap-3 text-slate-400 transition-all group">
               <div class="w-12 h-12 rounded-full border-2 border-dashed border-slate-200 flex items-center justify-center group-hover:bg-slate-100 group-hover:border-slate-400 transition-all">
                 <Plus class="w-6 h-6 " />
               </div>

@@ -5,7 +5,7 @@ import { useRouter } from 'vue-router'
 import { api } from '@/services/api'
 import { Button } from '@/components/ui/button'
 import { toast } from '@/components/ui/sonner'
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
+import AppointmentDetailModal from '@/components/agenda/AppointmentDetailModal.vue'
 import { useAIAssistantTasks } from '@/composables/useAIAssistantTasks'
 
 const props = defineProps<{
@@ -19,6 +19,8 @@ const psSettings = ref<any>(null)
 const workingHours = ref({ start: 7, end: 20 })
 const defaultDurationMinutes = ref(50)
 const scrollContainer = ref<HTMLElement | null>(null)
+const selectedDetailAppointmentId = ref<string | null>(null)
+const showDetailModal = ref(false)
 const { createTask, updateTask, registerTaskRequest, clearTaskRequest } = useAIAssistantTasks()
 
 const STATUS = {
@@ -492,54 +494,30 @@ onMounted(async () => {
 
                      <!-- Appointments -->
                      <div class="absolute inset-0 z-20 pointer-events-none">
-                        <HoverCard v-for="app in getAppsForDay(day.iso)" :key="app.id" :open-delay="120">
-                          <HoverCardTrigger asChild>
-                            <div
-                              class="timeline-pill absolute rounded-lg border text-left cursor-pointer transition-all hover:shadow-xl flex items-center px-2.5 shadow-sm overflow-hidden border-l-4 pointer-events-auto gap-2"
-                              :class="getStatusColor(app.status)"
-                              :style="getBlockStyle(app)"
-                            >
-                              <div class="font-bold text-xs leading-tight truncate shadow-sm flex-1">{{ app.patient_name || 'Paciente' }}</div>
-                              <span class="text-[10px] font-bold opacity-80 whitespace-nowrap">{{ formatTime(app.start_time) }}</span>
-                            </div>
-                          </HoverCardTrigger>
-                          <HoverCardContent class="w-[320px] rounded-[1.5rem] border border-[#e4d6bb] bg-[#fffaf0] p-0 shadow-2xl">
-                            <div class="border-b border-[#e4d6bb] px-4 py-3">
-                              <p class="text-sm font-black text-[#1f2430] truncate">{{ app.patient_name || 'Paciente' }}</p>
-                              <p class="text-[10px] font-bold uppercase tracking-widest text-[#7b6a4b] mt-1">
-                                {{ formatTime(app.start_time) }} • {{ getConfirmationStatusLabel(app.status) }}
-                              </p>
-                            </div>
-                            <div class="p-3 space-y-2">
-                              <div class="rounded-xl bg-[#f4ebd8] p-2.5">
-                                <p class="text-[10px] font-black uppercase tracking-widest text-[#7b6a4b]">Confirmação da consulta</p>
-                                <div class="mt-2 flex gap-2">
-                                  <Button size="sm" variant="outline" class="h-8 rounded-full text-xs" @click="updateConfirmationStatus(app.id, STATUS.CONFIRMED)">Confirmado</Button>
-                                  <Button size="sm" variant="outline" class="h-8 rounded-full text-xs" @click="updateConfirmationStatus(app.id, STATUS.PENDING)">Pendente</Button>
-                                </div>
-                              </div>
-                              <div class="rounded-xl bg-[#f4ebd8] p-2.5">
-                                <p class="text-[10px] font-black uppercase tracking-widest text-[#7b6a4b]">Assistente IA</p>
-                                <div class="mt-2 flex flex-col gap-2">
-                                  <Button size="sm" variant="outline" class="h-8 rounded-full text-xs justify-start" @click="sendAiNegotiation(app)">
-                                    Negociar novo horário com IA
-                                  </Button>
-                                  <Button size="sm" variant="outline" class="h-8 rounded-full text-xs justify-start" @click="sendAiCancelOnly(app)">
-                                    Cancelar agora, remarcar depois
-                                  </Button>
-                                </div>
-                              </div>
-                              <Button size="sm" variant="neu" class="h-9 rounded-full w-full text-xs" @click="openPreConsultation(app)">
-                                Abrir pré-consulta no prontuário
-                              </Button>
-                            </div>
-                          </HoverCardContent>
-                        </HoverCard>
+                        <div
+                          v-for="app in getAppsForDay(day.iso)"
+                          :key="app.id"
+                          class="timeline-pill absolute rounded-lg border text-left cursor-pointer transition-all hover:shadow-xl flex items-center px-2.5 shadow-sm overflow-hidden border-l-4 pointer-events-auto gap-2"
+                          :class="getStatusColor(app.status)"
+                          :style="getBlockStyle(app)"
+                          @click="selectedDetailAppointmentId = app.id; showDetailModal = true"
+                        >
+                          <div class="font-bold text-xs leading-tight truncate shadow-sm flex-1">{{ app.patient_name || 'Paciente' }}</div>
+                          <span class="text-[10px] font-bold opacity-80 whitespace-nowrap">{{ formatTime(app.start_time) }}</span>
+                        </div>
                      </div>
                  </div>
              </div>
           </div>
       </div>
+
+    <AppointmentDetailModal
+      :open="showDetailModal"
+      :appointment-id="selectedDetailAppointmentId"
+      @close="showDetailModal = false"
+      @updated="fetchRangeData"
+      @deleted="fetchRangeData"
+    />
   </div>
 </template>
 

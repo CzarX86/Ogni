@@ -9,6 +9,7 @@ import { useAppointments, type Appointment } from '@/composables/useAppointments
 import { api } from '@/services/api'
 import AppointmentForm from './AppointmentForm.vue'
 import BillingSummary from '@/components/finance/BillingSummary.vue'
+import AppointmentDetailModal from '@/components/agenda/AppointmentDetailModal.vue'
 import { Spinner } from '@/components/ui/spinner'
 
 const { appointments, isLoading, fetchAppointments, createSlot, schedulePatient, updateStatus } = useAppointments()
@@ -21,6 +22,8 @@ const showContextMenu = ref(false)
 const contextMenuX = ref(0)
 const contextMenuY = ref(0)
 const activeEventId = ref<string | null>(null)
+const selectedDetailAppointmentId = ref<string | null>(null)
+const showDetailModal = ref(false)
 const loading = ref(false)
 const patients = ref<any[]>([])
 
@@ -79,21 +82,21 @@ function handleDateClick(info: any) {
 function handleEventClick(info: any) {
   const extendedProps = info.event.extendedProps
 
-  // Cancelled appointments are terminal - no context menu
-  if (extendedProps.status === 'cancelado') {
-    return
-  }
+  // Cancelled appointments are terminal
+  if (extendedProps.status === 'cancelado') return
 
-  // Show context menu
-  activeEventId.value = info.event.id
-  contextMenuX.value = info.jsEvent.clientX
-  contextMenuY.value = info.jsEvent.clientY
-  showContextMenu.value = true
+  selectedDetailAppointmentId.value = info.event.id
+  showDetailModal.value = true
 }
 
 function closeContextMenu() {
   showContextMenu.value = false
   activeEventId.value = null
+}
+
+function refreshCalendar() {
+  const calendarApi = calendarRef.value?.getApi()
+  if (calendarApi) calendarApi.refetchEvents()
 }
 
 async function handleStatusChange(newStatus: string) {
@@ -224,59 +227,14 @@ const calendarOptions = computed(() => ({
       @close="showBilling = false"
     />
 
-    <!-- Status context menu (click on existing appointment) -->
-    <div
-      v-if="showContextMenu"
-      class="fixed z-50 bg-white shadow-lg rounded-lg border p-2"
-      :style="{ top: contextMenuY + 'px', left: contextMenuX + 'px' }"
-      @click.stop
-    >
-      <template v-if="currentStatus === 'agendado'">
-        <button
-          @click="handleStatusChange('confirmado')"
-          class="block w-full text-left px-3 py-1.5 hover:bg-gray-100 rounded text-sm"
-        >
-          Confirmar
-        </button>
-        <button
-          @click="handleStatusChange('cancelado')"
-          class="block w-full text-left px-3 py-1.5 hover:bg-gray-100 rounded text-sm text-red-600"
-        >
-          Cancelar
-        </button>
-      </template>
-      <template v-else-if="currentStatus === 'confirmado'">
-        <button
-          @click="handleStatusChange('realizado')"
-          class="block w-full text-left px-3 py-1.5 hover:bg-gray-100 rounded text-sm"
-        >
-          Marcar Presenca
-        </button>
-        <button
-          @click="handleStatusChange('cancelado')"
-          class="block w-full text-left px-3 py-1.5 hover:bg-gray-100 rounded text-sm text-red-600"
-        >
-          Cancelar
-        </button>
-      </template>
-      <template v-else-if="currentStatus === 'realizado'">
-        <div class="px-3 py-1.5 text-sm text-gray-400 italic">
-          Ja finalizada
-        </div>
-      </template>
-      <template v-else-if="currentStatus === 'cancelado'">
-        <div class="px-3 py-1.5 text-sm text-gray-400 italic">
-          Ja cancelada
-        </div>
-      </template>
-    </div>
-
-    <!-- Click overlay to close context menu -->
-    <div
-      v-if="showContextMenu"
-      class="fixed inset-0 z-40"
-      @click="closeContextMenu"
+    <AppointmentDetailModal
+      :open="showDetailModal"
+      :appointment-id="selectedDetailAppointmentId"
+      @close="showDetailModal = false"
+      @updated="refreshCalendar"
+      @deleted="refreshCalendar"
     />
+
   </div>
 </template>
 
