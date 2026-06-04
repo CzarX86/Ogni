@@ -34,7 +34,7 @@ from pydantic import BaseModel
 import calendar
 
 router = APIRouter(prefix="/finance", tags=["finance"])
-logger = logging.getLogger("psicosecretary")
+logger = logging.getLogger("ogni")
 ACCOUNTANT_LINK_COLLECTION = "psychologist_accountant_links"
 
 RECURRING_EXPENSE_DEFAULTS: list[dict] = [
@@ -1313,8 +1313,8 @@ async def run_mock_subscription_payment(
         ),
         payee=MockParty(
             entity_type="platform",
-            entity_id="psicosecretary",
-            display_name="PsicoSecretary Plataforma",
+            entity_id="ogni",
+            display_name="Ogni Plataforma",
         ),
         description=payload.description or f"Assinatura SaaS ({plan_name}) em modo de teste",
         fee_percent=0.0,
@@ -1428,8 +1428,8 @@ async def run_mock_token_overage_charge(
         ),
         payee=MockParty(
             entity_type="platform",
-            entity_id="psicosecretary",
-            display_name="PsicoSecretary Plataforma",
+            entity_id="ogni",
+            display_name="Ogni Plataforma",
         ),
         description=payload.description or "Cobrança de excedente de tokens (modo teste)",
         fee_percent=0.0,
@@ -1518,8 +1518,8 @@ async def run_mock_ai_feature_charge(
         ),
         payee=MockParty(
             entity_type="platform",
-            entity_id="psicosecretary",
-            display_name="PsicoSecretary Plataforma",
+            entity_id="ogni",
+            display_name="Ogni Plataforma",
         ),
         description=payload.description or f"Uso de funcionalidade IA avançada ({feature_code}) - modo teste",
         fee_percent=0.0,

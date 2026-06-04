@@ -1,4 +1,4 @@
-# Fluxo de Dados e Ciclo de Vida — PsicoSecretary (RorschApp)
+# Fluxo de Dados e Ciclo de Vida — Ogni (RorschApp)
 
 Este documento descreve como os dados fluem entre as diferentes interfaces e agentes ao longo do ciclo de vida da consulta terapêutica.
 

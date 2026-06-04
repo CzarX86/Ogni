@@ -23,7 +23,7 @@ Para gerenciar a agenda dinâmica com sessões semanais fixas e remanejamentos e
 
 ### 1. Banco de Dados & Modelos (Backend)
 
-#### [MODIFY] [patient.py](file:///Users/juliocezar/Dev/PsicoSecretary-/backend/app/models/patient.py)
+#### [MODIFY] [patient.py](file:///Users/juliocezar/Dev/Ogni-/backend/app/models/patient.py)
 * Adicionar campo no modelo `Patient` e `PatientCreate`:
   ```python
   default_appointment: Optional[Dict[str, Any]] = None  # {"day_of_week": int, "time": str}

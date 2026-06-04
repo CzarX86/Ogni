@@ -8,7 +8,7 @@ from app.services.placeholder_engine import substitute_placeholders, build_messa
 from datetime import datetime, timezone
 from pydantic import BaseModel
 
-logger = logging.getLogger("psicosecretary")
+logger = logging.getLogger("ogni")
 
 router = APIRouter(prefix="/appointments", tags=["attendance"])
 

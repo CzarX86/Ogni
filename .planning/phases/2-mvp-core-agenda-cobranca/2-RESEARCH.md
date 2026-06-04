@@ -201,7 +201,7 @@ npm view @fullcalendar/core version      # 6.1.20 confirmed
 ### Recommended Project Structure (additions to existing Phase 1 structure)
 
 ```
-/psicosecretary/
+/ogni/
   supabase/
     migrations/
       00009_create_pgmq_tables.sql        # ALREADY EXISTS from Phase 1

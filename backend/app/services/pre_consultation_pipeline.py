@@ -26,7 +26,7 @@ from app.services.model_router import resolve_model_for_task
 from app.services.whatsapp_dispatcher import whatsapp_dispatcher
 
 
-logger = logging.getLogger("psicosecretary")
+logger = logging.getLogger("ogni")
 
 HISTORY_CONTEXT_EXCLUDED = {
     "canceled",

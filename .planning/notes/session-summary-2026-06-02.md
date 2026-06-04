@@ -65,7 +65,7 @@ Local Supabase assina JWT com ES256, backend só validava HS256.
 ### Role resolution
 `_resolve_user_role()` em `auth.py`:
 1. Query `psychologists.role` (coluna não existe ainda — fallback sempre)
-2. Bootstrap owner emails (`julio.cezar777@gmail.com`, `admin@psicosecretary.com`)
+2. Bootstrap owner emails (`julio.cezar777@gmail.com`, `admin@ogni.com`)
 3. JWT `app_metadata.role` (default: `"psychologist"`)
 
 ### Fragilidades conhecidas

@@ -7,7 +7,7 @@ import AssistantOrbRorschach from '@/components/assistant/orb/AssistantOrbRorsch
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
-// Firebase removed (FNT-01). Using local state for demo interactions.
+// Using local state for demo interactions.
 import {
   Maximize2,
   ThumbsDown,
@@ -98,7 +98,7 @@ function submitInteraction() {
 }
 
 onMounted(() => {
-  // Demo mode: stats start at zero, no Firebase listeners needed.
+  // Demo mode: stats start at zero.
   // Users can interact locally to test the UI.
 })
 </script>

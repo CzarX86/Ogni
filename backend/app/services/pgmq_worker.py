@@ -18,7 +18,7 @@ import os
 from datetime import datetime, date, timezone
 from app.services.supabase import get_supabase_client
 
-logger = logging.getLogger("psicosecretary")
+logger = logging.getLogger("ogni")
 
 QUEUE_NAME = "asaas_events"
 VISIBILITY_TIMEOUT = 60
@@ -97,6 +97,13 @@ async def process_asaas_event(event_body: dict) -> None:
             supabase.table("patient_balances").update({
                 "balance": new_balance,
             }).eq("id", balance_result.data[0]["id"]).execute()
+        else:
+            # Fallback: balance record missing (legacy patients created before hardening)
+            supabase.table("patient_balances").insert({
+                "psychologist_id": rec["psychologist_id"],
+                "patient_id": rec["patient_id"],
+                "balance": max(0, 0 - payment_value),
+            }).execute()
 
 
 async def poll_queue():

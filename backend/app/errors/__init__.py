@@ -1,14 +1,14 @@
 """Error Handling Framework
 
-Unified error handling for PsicoSecretary application.
+Unified error handling for Ogni application.
 """
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timezone
 
 
-class PsicoSecretaryError(Exception):
+class OgniError(Exception):
     """
-    Base exception for all PsicoSecretary errors.
+    Base exception for all Ogni errors.
     
     Attributes:
         message: Human-readable error message
@@ -52,7 +52,7 @@ class PsicoSecretaryError(Exception):
 # Agent Errors
 # ============================================================================
 
-class AgentExecutionError(PsicoSecretaryError):
+class AgentExecutionError(OgniError):
     """Error during agent execution."""
     
     def __init__(self, agent_name: str, reason: str, **context):
@@ -64,7 +64,7 @@ class AgentExecutionError(PsicoSecretaryError):
         )
 
 
-class AgentTimeoutError(PsicoSecretaryError):
+class AgentTimeoutError(OgniError):
     """Agent execution timed out."""
     
     def __init__(self, agent_name: str, timeout_seconds: int):
@@ -76,7 +76,7 @@ class AgentTimeoutError(PsicoSecretaryError):
         )
 
 
-class ToolExecutionError(PsicoSecretaryError):
+class ToolExecutionError(OgniError):
     """Error during tool execution."""
     
     def __init__(self, tool_name: str, reason: str, **context):
@@ -88,7 +88,7 @@ class ToolExecutionError(PsicoSecretaryError):
         )
 
 
-class ToolNotFoundError(PsicoSecretaryError):
+class ToolNotFoundError(OgniError):
     """Requested tool not found."""
     
     def __init__(self, tool_name: str):
@@ -104,7 +104,7 @@ class ToolNotFoundError(PsicoSecretaryError):
 # Data Errors
 # ============================================================================
 
-class DataValidationError(PsicoSecretaryError):
+class DataValidationError(OgniError):
     """Data validation failed."""
     
     def __init__(self, field: str, reason: str, **context):
@@ -116,7 +116,7 @@ class DataValidationError(PsicoSecretaryError):
         )
 
 
-class DataNotFoundError(PsicoSecretaryError):
+class DataNotFoundError(OgniError):
     """Requested data not found."""
     
     def __init__(self, resource_type: str, resource_id: str):
@@ -128,7 +128,7 @@ class DataNotFoundError(PsicoSecretaryError):
         )
 
 
-class DataConflictError(PsicoSecretaryError):
+class DataConflictError(OgniError):
     """Data conflict (e.g., duplicate)."""
     
     def __init__(self, resource_type: str, reason: str):
@@ -144,7 +144,7 @@ class DataConflictError(PsicoSecretaryError):
 # External Service Errors
 # ============================================================================
 
-class ExternalServiceError(PsicoSecretaryError):
+class ExternalServiceError(OgniError):
     """External service error."""
     
     def __init__(self, service_name: str, reason: str, **context):
@@ -156,7 +156,7 @@ class ExternalServiceError(PsicoSecretaryError):
         )
 
 
-class ExternalServiceTimeoutError(PsicoSecretaryError):
+class ExternalServiceTimeoutError(OgniError):
     """External service timeout."""
     
     def __init__(self, service_name: str, timeout_seconds: int):
@@ -168,7 +168,7 @@ class ExternalServiceTimeoutError(PsicoSecretaryError):
         )
 
 
-class ExternalServiceUnavailableError(PsicoSecretaryError):
+class ExternalServiceUnavailableError(OgniError):
     """External service unavailable."""
     
     def __init__(self, service_name: str):
@@ -184,7 +184,7 @@ class ExternalServiceUnavailableError(PsicoSecretaryError):
 # Authentication & Authorization Errors
 # ============================================================================
 
-class AuthenticationError(PsicoSecretaryError):
+class AuthenticationError(OgniError):
     """Authentication failed."""
     
     def __init__(self, reason: str = "Authentication failed"):
@@ -196,7 +196,7 @@ class AuthenticationError(PsicoSecretaryError):
         )
 
 
-class AuthorizationError(PsicoSecretaryError):
+class AuthorizationError(OgniError):
     """Authorization failed (insufficient permissions)."""
     
     def __init__(self, resource: str, action: str):
@@ -212,7 +212,7 @@ class AuthorizationError(PsicoSecretaryError):
 # AI/LLM Errors
 # ============================================================================
 
-class AIModelUnavailableError(PsicoSecretaryError):
+class AIModelUnavailableError(OgniError):
     """AI model unavailable."""
     
     def __init__(self, model_id: str):
@@ -224,7 +224,7 @@ class AIModelUnavailableError(PsicoSecretaryError):
         )
 
 
-class AIModelTimeoutError(PsicoSecretaryError):
+class AIModelTimeoutError(OgniError):
     """AI model timeout."""
     
     def __init__(self, model_id: str, timeout_seconds: int):
@@ -236,7 +236,7 @@ class AIModelTimeoutError(PsicoSecretaryError):
         )
 
 
-class AIModelResponseError(PsicoSecretaryError):
+class AIModelResponseError(OgniError):
     """AI model returned invalid response."""
     
     def __init__(self, model_id: str, reason: str):
@@ -262,11 +262,11 @@ def handle_error(error: Exception) -> Dict[str, Any]:
     Returns:
         Standardized error dictionary
     """
-    if isinstance(error, PsicoSecretaryError):
+    if isinstance(error, OgniError):
         return error.to_dict()
     
     # Wrap unknown exceptions
-    wrapped = PsicoSecretaryError(
+    wrapped = OgniError(
         message=str(error),
         code="internal_error",
         status_code=500,
@@ -277,21 +277,21 @@ def handle_error(error: Exception) -> Dict[str, Any]:
 
 def is_client_error(error: Exception) -> bool:
     """Check if error is a client error (4xx)."""
-    if isinstance(error, PsicoSecretaryError):
+    if isinstance(error, OgniError):
         return 400 <= error.status_code < 500
     return False
 
 
 def is_server_error(error: Exception) -> bool:
     """Check if error is a server error (5xx)."""
-    if isinstance(error, PsicoSecretaryError):
+    if isinstance(error, OgniError):
         return 500 <= error.status_code < 600
     return True
 
 
 def is_retryable_error(error: Exception) -> bool:
     """Check if error is retryable."""
-    if isinstance(error, PsicoSecretaryError):
+    if isinstance(error, OgniError):
         return error.code in {
             "agent_timeout",
             "external_service_timeout",
@@ -317,7 +317,7 @@ def get_error_summary(errors: List[Exception]) -> Dict[str, Any]:
     
     error_codes = {}
     for error in errors:
-        if isinstance(error, PsicoSecretaryError):
+        if isinstance(error, OgniError):
             code = error.code
         else:
             code = type(error).__name__

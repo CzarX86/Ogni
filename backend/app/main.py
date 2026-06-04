@@ -104,7 +104,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="RorschApp API", version="0.1.0", lifespan=lifespan)
 
 # Structured logging
-logger = logging.getLogger("psicosecretary")
+logger = logging.getLogger("ogni")
 if not logger.handlers:
     logging.basicConfig(level=logging.INFO)
 
@@ -239,10 +239,6 @@ def _cors_allow_origins() -> list[str]:
         "http://localhost:8000",
         "http://localhost:4173",
         "https://gestio-digital.web.app",
-        "https://gestio-digital.firebaseapp.com",
-        # Production frontends used in docs/envs
-        "https://psicosecretary.web.app",
-        "https://psicosecretary.firebaseapp.com",
     ]
 
     extra_raw = str(os.getenv("CORS_ALLOW_ORIGINS", "")).strip()

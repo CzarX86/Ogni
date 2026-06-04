@@ -12,7 +12,7 @@ from app.services.supabase import get_supabase_client
 
 # Owner detection is database-driven via the 'role' column in psychologists table.
 # Bootstrap owner emails and JWT app_metadata serve as fallbacks when DB is unreachable.
-_DEFAULT_OWNER_EMAILS = ["julio.cezar777@gmail.com", "admin@psicosecretary.com"]
+_DEFAULT_OWNER_EMAILS = ["julio.cezar777@gmail.com", "admin@ogni.com"]
 _owner_csv = os.getenv("OWNER_EMAILS_CSV", "").strip()
 if _owner_csv:
     _BOOTSTRAP_OWNER_EMAILS = [e.strip().lower() for e in _owner_csv.split(",") if e.strip()]

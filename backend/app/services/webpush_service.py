@@ -15,7 +15,7 @@ class WebPushService:
     def __init__(self) -> None:
         self.public_key = (os.getenv("WEBPUSH_VAPID_PUBLIC_KEY") or "").strip()
         self.private_key = (os.getenv("WEBPUSH_VAPID_PRIVATE_KEY") or "").strip()
-        self.subject = (os.getenv("WEBPUSH_VAPID_SUBJECT") or "mailto:ops@psicosecretary.com").strip()
+        self.subject = (os.getenv("WEBPUSH_VAPID_SUBJECT") or "mailto:ops@ogni.com").strip()
 
     def is_enabled(self) -> bool:
         return bool(self.public_key and self.private_key and webpush is not None)
@@ -37,7 +37,7 @@ class WebPushService:
             }
 
         payload = {
-            "title": str(title or "PsicoSecretary"),
+            "title": str(title or "Ogni"),
             "body": str(body or ""),
             "data": data or {},
         }

@@ -1,6 +1,6 @@
 """Agents Package
 
-This package contains the AI agent implementations for PsicoSecretary.
+This package contains the AI agent implementations for Ogni.
 Includes the main secretary agent, specialized agents, and tool definitions.
 """
 

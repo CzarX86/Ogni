@@ -1,4 +1,4 @@
-# PsicoSecretary Full-Stack Architecture
+# Ogni Full-Stack Architecture
 
 **Analysis Date:** 2026-06-01
 **Branch:** gsd/v1.0-milestone
@@ -34,7 +34,7 @@
 ## 2. Project Structure
 
 ```
-PsicoSecretary-/                         [Monorepo root]
+Ogni-/                         [Monorepo root]
 ├── backend/                             [Python FastAPI backend]
 │   ├── app/
 │   │   ├── main.py                      [FastAPI app factory, CORS, scheduler, router includes]

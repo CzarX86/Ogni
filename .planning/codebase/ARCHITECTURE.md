@@ -246,7 +246,7 @@
 
 ## Cross-Cutting Concerns
 
-**Logging:** Structured JSON logging via `logging.getLogger("psicosecretary")` with HTTP middleware logging method, path, status code, duration (`backend/app/main.py`). Agent operations log via `logging.getLogger(__name__)`.
+**Logging:** Structured JSON logging via `logging.getLogger("ogni")` with HTTP middleware logging method, path, status code, duration (`backend/app/main.py`). Agent operations log via `logging.getLogger(__name__)`.
 
 **Validation:** Pydantic model validation for all data. `validate_cpf_algo()` and `validate_cnpj_algo()` in models for Brazilian tax IDs.
 

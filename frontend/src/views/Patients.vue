@@ -2,6 +2,7 @@
 import { ref, onMounted, watch, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../services/api'
+import { triggerAppointmentsRefresh } from '@/composables/useAppointments'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
@@ -216,7 +217,12 @@ const handleCreatePatient = async () => {
 
     const res: any = await api.post('/patients/', newPatient.value)
     toast.success('Paciente cadastrado no sistema!')
-    
+
+    // Trigger agenda refresh so new appointments appear immediately
+    if (newPatient.value.default_appointment) {
+      triggerAppointmentsRefresh()
+    }
+
     // Auto-generate invite link for the new patient
     const createdName = newPatient.value.name
     await generateInviteLink(res, createdName)

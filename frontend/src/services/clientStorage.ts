@@ -3,7 +3,7 @@ export const APP_STORAGE_KEYS = {
   assistantTasks: 'psico_ai_assistant_tasks_v1',
   whatsappPhonePrefill: 'psico_whatsapp_phone_prefill',
   lastAppointmentType: 'last_appointment_type',
-  uiPreferences: 'psicosecretary-settings-v5',
+  uiPreferences: 'ogni-settings-v5',
   userPerspective: 'user_perspective',
 } as const
 
@@ -83,8 +83,6 @@ const deleteSensitiveIndexedDbDatabases = async () => {
       if (!name) continue
       const lowered = name.toLowerCase()
       const isSensitive =
-        lowered.includes('firebase') ||
-        lowered.includes('firestore') ||
         lowered.includes('workbox')
       if (!isSensitive) continue
       try {

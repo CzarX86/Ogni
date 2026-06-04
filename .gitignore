@@ -1,24 +1,13 @@
 # Dependencies
 node_modules/
 venv/
+.venv/
 __pycache__/
 *.pyc
 .Python
 *.egg-info/
 dist/
 build/
-
-# Firebase
-.firebase/
-.firebase-data/
-firebase-debug.log
-firestore-debug.log
-ui-debug.log
-firestore-export-*/
-
-# Google Cloud
-google-cloud-cli-*.tar.gz
-/tmp/gcloud/
 
 # Build outputs
 frontend/dist/
@@ -32,8 +21,6 @@ backend/.pytest_cache/
 .env.production
 .env.production-local
 .env.development
-backend/serviceAccountKey.json
-backend/gestio-digital-firebase-adminsdk-*.json
 frontend/.env.local
 
 # IDE and editors
@@ -60,7 +47,6 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
-health_check_*.log
 
 # Runtime data
 pids
@@ -68,7 +54,7 @@ pids
 *.seed
 *.pid.lock
 
-# Coverage directory used by tools like istanbul
+# Coverage
 coverage/
 *.lcov
 
@@ -99,7 +85,7 @@ jspm_packages/
 # Yarn Integrity file
 .yarn-integrity
 
-# parcel-bundler cache (https://parceljs.org/)
+# parcel-bundler cache
 .cache
 .parcel-cache
 
@@ -126,45 +112,14 @@ temp/
 .agent/
 .agent copy/
 
-# Evolution API
-evolution/.env
-docker-compose.evolution.yml
-
 # Backup files
 *.bak
 *.backup
 *~
 
-# Deploy artifacts
-deploy-production.sh
-auto_deploy.sh
-deploy.sh
-rollback.sh
-verify_deploy.sh
-quick_deploy.sh
-restart.sh
-health_check_production.sh
-health-check-monitor.sh
-test-local.sh
-vps_diagnose.sh
-
-# Documentation (keep only important ones)
-# DESIGN_SYSTEM.md
-# docs/
-
-# Evolution API
-evolution/.env
-docker-compose.evolution.yml
-
-# Firebase exports (keep only if needed for backup)
-firebase-export-*/
-
 # Sandbox and temporary directories
 sandbox/
 design-system/
 
-# Google Cloud SDK downloads
+# Google Cloud CLI
 google-cloud-cli-*.tar.gz
-
-# Evolution version file (keep tracked for version management)
-# .evolution-version

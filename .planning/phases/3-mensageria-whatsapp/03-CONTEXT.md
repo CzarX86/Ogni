@@ -25,7 +25,7 @@ Disparos automáticos de confirmação e lembrete de consultas via WhatsApp (Evo
 
 ### Chat Psicóloga-Paciente
 
-- **D-09:** Chat inline no app web (PsicoSecretary). Psicóloga digita na interface web, mensagem enviada via Evolution API para o WhatsApp do paciente.
+- **D-09:** Chat inline no app web (Ogni). Psicóloga digita na interface web, mensagem enviada via Evolution API para o WhatsApp do paciente.
 - **D-10:** Histórico completo em tabela `chat_messages` no PostgreSQL: mensagens enviadas (outbound) e recebidas (inbound via webhook da Evolution API). Schema: `id`, `psychologist_id`, `patient_id`, `direction` (inbound/outbound), `body`, `status`, `whatsapp_message_id`, `created_at`.
 - **D-11:** IA secretária em 2 fases: **Fase UAT** — IA sugere respostas no chat, psicóloga aprova antes do envio. **Fase pós-validação** — IA autônoma para respostas simples (confirmações, remarcações), psicóloga assume quando necessário.
 

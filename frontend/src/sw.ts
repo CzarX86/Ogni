@@ -81,7 +81,7 @@ self.addEventListener('push', (event) => {
     }
   })()
 
-  const title = String(payload?.title || 'PsicoSecretary')
+  const title = String(payload?.title || 'Ogni')
   const body = String(payload?.body || 'Você tem uma nova atualização.')
   const url = String(payload?.data?.url || payload?.url || '/')
 

@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import FullCalendar from '@fullcalendar/vue3'
 import dayGridPlugin from '@fullcalendar/daygrid'
 import timeGridPlugin from '@fullcalendar/timegrid'
 import interactionPlugin from '@fullcalendar/interaction'
 import ptBrLocale from '@fullcalendar/core/locales/pt-br'
-import { useAppointments, type Appointment } from '@/composables/useAppointments'
+import { useAppointments, type Appointment, appointmentsVersion } from '@/composables/useAppointments'
 import { api } from '@/services/api'
 import AppointmentForm from './AppointmentForm.vue'
 import BillingSummary from '@/components/finance/BillingSummary.vue'
@@ -129,9 +129,19 @@ async function handleStatusChange(newStatus: string) {
   }
 }
 
+const currentRange = ref<{ start: string; end: string } | null>(null)
+
 function handleDatesSet(info: any) {
-  fetchAppointments(info.start.toISOString(), info.end.toISOString())
+  currentRange.value = { start: info.start.toISOString(), end: info.end.toISOString() }
+  fetchAppointments(currentRange.value.start, currentRange.value.end)
 }
+
+// Refetch when appointmentsVersion bumps (e.g. patient created with default_appointment)
+watch(appointmentsVersion, () => {
+  if (currentRange.value) {
+    fetchAppointments(currentRange.value.start, currentRange.value.end)
+  }
+})
 
 async function handleSave(data: any) {
   showForm.value = false

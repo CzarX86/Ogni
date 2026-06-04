@@ -28,7 +28,7 @@ $$;
 -- 3. Set existing owner emails to 'owner' role
 UPDATE public.psychologists
 SET role = 'owner'
-WHERE email IN ('julio.cezar777@gmail.com', 'admin@psicosecretary.com')
+WHERE email IN ('julio.cezar777@gmail.com', 'admin@ogni.com')
   AND role <> 'owner';
 
 -- 4. Create public.is_owner() helper for RLS policies

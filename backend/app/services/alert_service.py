@@ -6,7 +6,7 @@ from typing import Any, Dict
 
 import httpx
 
-logger = logging.getLogger("psicosecretary")
+logger = logging.getLogger("ogni")
 
 
 async def send_ops_alert(event_type: str, payload: Dict[str, Any]) -> None:
@@ -16,7 +16,7 @@ async def send_ops_alert(event_type: str, payload: Dict[str, Any]) -> None:
         return
 
     body = {
-        "source": "psicosecretary-backend",
+        "source": "ogni-backend",
         "event_type": event_type,
         "payload": payload,
     }

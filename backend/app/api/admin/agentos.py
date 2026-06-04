@@ -1,7 +1,6 @@
 """Admin AgentOS Management Module
 
 Endpoints for managing AgentOS access and monitoring.
-Fully migrated from Firebase to supabase-py.
 """
 from fastapi import APIRouter, Depends, HTTPException
 from typing import Dict, Any

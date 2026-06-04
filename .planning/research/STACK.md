@@ -1,4 +1,4 @@
-# Stack Research: PsicoSecretary Supabase Migration
+# Stack Research: Ogni Supabase Migration
 
 **Date:** 2026-05-19
 **Confidence:** HIGH

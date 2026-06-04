@@ -18,7 +18,7 @@ class RateLimitExceeded(Exception):
 # allowing an attacker to bypass per-hour limits by timing requests around
 # restarts. For production with multiple workers, switch to PostgreSQL-based
 # rate limiting or Redis.
-logger = logging.getLogger("psicosecretary")
+logger = logging.getLogger("ogni")
 logger.warning(
     "Rate limiter is in-memory only. State is lost on restart and does not "
     "scale across multiple instances. Consider using PostgreSQL or Redis for "

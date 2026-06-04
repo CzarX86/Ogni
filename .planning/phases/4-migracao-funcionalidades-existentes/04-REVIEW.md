@@ -254,7 +254,7 @@ This couples two independent security mechanisms. If the Evolution API key is co
 ### CR-13: Hardcoded owner emails with no verification mechanism
 
 **File:** `backend/app/services/auth.py:9`
-**Issue:** Owner emails are hardcoded: `OWNER_EMAILS = ["julio.cezar777@gmail.com", "admin@psicosecretary.com"]`. The `is_owner` function (line 123) checks JWT claims for email match. If a JWT token is forged or the email claim is manipulated, an attacker could gain owner-level access. Additionally, the "local-dev-user" fallback (lines 59, 63-64, 107-108) always returns owner-level email in dev bypass mode.
+**Issue:** Owner emails are hardcoded: `OWNER_EMAILS = ["julio.cezar777@gmail.com", "admin@ogni.com"]`. The `is_owner` function (line 123) checks JWT claims for email match. If a JWT token is forged or the email claim is manipulated, an attacker could gain owner-level access. Additionally, the "local-dev-user" fallback (lines 59, 63-64, 107-108) always returns owner-level email in dev bypass mode.
 
 **Fix:** Use Supabase Auth custom claims to mark owner status. Verify email claim against a configuration source (env var or Supabase table) rather than hardcoded values. Remove the implicit owner status from dev bypass.
 

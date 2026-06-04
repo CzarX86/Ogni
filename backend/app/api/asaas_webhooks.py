@@ -3,7 +3,7 @@ import os
 from fastapi import APIRouter, HTTPException, Request
 from app.services.supabase import get_supabase_client
 
-logger = logging.getLogger("psicosecretary")
+logger = logging.getLogger("ogni")
 
 router = APIRouter(prefix="/asaas", tags=["asaas-webhooks"])
 

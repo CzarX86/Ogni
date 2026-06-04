@@ -1,7 +1,7 @@
 # 🎨 Ogni "Soft Modern" Design System
 ## *Fonte Única de Verdade (Single Source of Truth)*
 
-Este documento unifica e consolida todas as especificações de design, variáveis do Tailwind v4, utilitários físicos (Neumorfismo e Glassmorfismo) e ferramentas de compliance do Ogni (PsicoSecretary). Toda alteração ou criação de UI deve obrigatoriamente aderir a este sistema para manter a experiência de usuário premium e consistente.
+Este documento unifica e consolida todas as especificações de design, variáveis do Tailwind v4, utilitários físicos (Neumorfismo e Glassmorfismo) e ferramentas de compliance do Ogni (Ogni). Toda alteração ou criação de UI deve obrigatoriamente aderir a este sistema para manter a experiência de usuário premium e consistente.
 
 ---
 

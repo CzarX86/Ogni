@@ -81,4 +81,4 @@ Auth (base)
 - **PsicoManager**: R$ 49-99/mês, foco em agendamento
 - **PsiFlow**: Foco em prontuário eletrônico
 - **iClinic**: Foco multi-especialidade médica
-- **Diferencial PsicoSecretary**: AI agents + WhatsApp automation + cobrança integrada ASAAS
+- **Diferencial Ogni**: AI agents + WhatsApp automation + cobrança integrada ASAAS

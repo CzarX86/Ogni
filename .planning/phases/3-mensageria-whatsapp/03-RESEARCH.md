@@ -6,7 +6,7 @@
 
 ## Summary
 
-Esta fase implementa a comunicacao automatica via WhatsApp para o PsicoSecretary: confirmacoes de consulta, lembretes agendados, chat inline psicologa-paciente e templates de mensagem customizaveis. A infraestrutura Evolution API v2.3.7 ja esta rodando via Docker, com um `WhatsAppService` completo e um `WhatsAppDispatcher` funcional que precisa ser migrado de Firestore para PostgreSQL.
+Esta fase implementa a comunicacao automatica via WhatsApp para o Ogni: confirmacoes de consulta, lembretes agendados, chat inline psicologa-paciente e templates de mensagem customizaveis. A infraestrutura Evolution API v2.3.7 ja esta rodando via Docker, com um `WhatsAppService` completo e um `WhatsAppDispatcher` funcional que precisa ser migrado de Firestore para PostgreSQL.
 
 O trabalho divide-se em 4 areas principais: (1) migracao do dispatcher do Firestore para PostgreSQL com nova tabela `whatsapp_outbox`, (2) criacao do sistema de templates com 5 templates padrao e 6 placeholders, (3) template de gatilho de confirmacao ao transicionar status do appointment para "confirmado" e scheduler de lembretes via APScheduler, e (4) chat inline psicologa-paciente com webhook da Evolution API para mensagens inbound e UI de chat no frontend.
 
@@ -30,7 +30,7 @@ O trabalho divide-se em 4 areas principais: (1) migracao do dispatcher do Firest
 - **D-08:** Suporte a texto livre (textarea nas Configuracoes) + preparacao estrutural para WhatsApp Business Templates (Meta-approved) no futuro — campo `provider_template_id` na tabela para quando migrar para API oficial.
 
 #### Chat Psicologa-Paciente
-- **D-09:** Chat inline no app web (PsicoSecretary). Psicologa digita na interface web, mensagem enviada via Evolution API para o WhatsApp do paciente.
+- **D-09:** Chat inline no app web (Ogni). Psicologa digita na interface web, mensagem enviada via Evolution API para o WhatsApp do paciente.
 - **D-10:** Historico completo em tabela `chat_messages` no PostgreSQL: mensagens enviadas (outbound) e recebidas (inbound via webhook da Evolution API).
 - **D-11:** IA secretaria em 2 fases: **Fase UAT** — IA sugere respostas no chat, psicologa aprova antes do envio. **Fase pos-validacao** — IA autonoma para respostas simples.
 

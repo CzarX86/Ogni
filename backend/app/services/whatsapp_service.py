@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-logger = logging.getLogger("psicosecretary")
+logger = logging.getLogger("ogni")
 
 class WhatsAppService:
     def __init__(self):

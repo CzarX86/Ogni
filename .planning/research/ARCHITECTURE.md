@@ -1,4 +1,4 @@
-# Architecture Research: PsicoSecretary Supabase Migration
+# Architecture Research: Ogni Supabase Migration
 
 **Date:** 2026-05-19
 **Confidence:** HIGH

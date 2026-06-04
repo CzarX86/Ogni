@@ -7,7 +7,7 @@ from app.services.alert_service import send_ops_alert
 import os
 import uuid
 
-logger = logging.getLogger("psicosecretary")
+logger = logging.getLogger("ogni")
 
 class HealthCheckService:
     def __init__(self, evolution_api_url: str, api_key: str):

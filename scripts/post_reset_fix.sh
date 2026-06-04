@@ -31,7 +31,7 @@ fi
 
 # 3. Restart Kong to refresh DNS cache
 echo "Restarting Kong..."
-docker restart supabase_kong_psicosecretary 2>/dev/null || echo "  Warning: Could not restart Kong (may not exist)"
+docker restart supabase_kong_ogni 2>/dev/null || echo "  Warning: Could not restart Kong (may not exist)"
 
 echo "=== Done ==="
 echo "Keys updated. Now run: pnpm dev:setup"

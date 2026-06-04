@@ -119,7 +119,7 @@
 
 **Production:**
 - Backend: Python ASGI host (Uvicorn)
-- Frontend: Firebase Hosting (`psicosecretary.web.app`)
+- Frontend: Firebase Hosting (`ogni.web.app`)
 - Database: Supabase Cloud PostgreSQL
 - Auth: Supabase Auth (JWT-based)
 - WhatsApp: Evolution API (self-hosted Docker)

@@ -1,8 +1,8 @@
-# Extending PsicoSecretary - Developer Guide
+# Extending Ogni - Developer Guide
 
 ## Overview
 
-This guide shows you how to extend PsicoSecretary using the new modular architecture.
+This guide shows you how to extend Ogni using the new modular architecture.
 
 ---
 

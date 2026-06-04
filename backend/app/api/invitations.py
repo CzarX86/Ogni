@@ -303,7 +303,7 @@ async def send_invitation_whatsapp(payload: dict, request: Request, user = Depen
         raise HTTPException(status_code=429, detail=f"Limite de envio atingido. Tente novamente em {exc.retry_after_seconds}s.")
 
     # Construct the message
-    public_app_url = os.getenv("PUBLIC_APP_URL", "https://psicosecretary.web.app")
+    public_app_url = os.getenv("PUBLIC_APP_URL", "https://ogni.web.app")
     link = f"{public_app_url.rstrip('/')}/register/{token}"
     patient_name = payload.get("patient_name") or invitation.patient_name or "Paciente"
     message = (

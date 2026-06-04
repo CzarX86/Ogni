@@ -1,7 +1,6 @@
 """Admin Accountants Management Module
 
 Endpoints for managing accountant assignments, claims, and leads.
-Fully migrated from Firebase to supabase-py.
 """
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from typing import List, Optional, Dict, Any

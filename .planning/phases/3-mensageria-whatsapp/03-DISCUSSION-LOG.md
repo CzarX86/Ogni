@@ -78,7 +78,7 @@
 
 | Option | Description | Selected |
 |--------|-------------|----------|
-| Chat inline no app web | Interface de chat dentro do PsicoSecretary | ✓ |
+| Chat inline no app web | Interface de chat dentro do Ogni | ✓ |
 | Redirecionar para WhatsApp | Botao wa.me/<numero> | |
 | Ambos | Chat inline + opcao de abrir WhatsApp | |
 

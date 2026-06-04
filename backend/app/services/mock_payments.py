@@ -18,7 +18,7 @@ MOCK_PAYMENT_NOTICE = (
 MOCK_PAYMENT_HASH_ALGO = "sha256"
 MOCK_PAYMENT_SIGN_ALGO = "hmac-sha256"
 MOCK_PAYMENT_KEY_VERSION = "v1"
-DEFAULT_MOCK_SIGNING_KEY = "psicosecretary_mock_payments_local_only_change_me"
+DEFAULT_MOCK_SIGNING_KEY = "ogni_mock_payments_local_only_change_me"
 
 
 @dataclass(frozen=True)

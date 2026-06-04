@@ -1,6 +1,5 @@
 -- Migration 00018: Create notification_subscriptions table
 -- Supports Web Push subscription management for invitation fallback delivery
--- Migrated from Firebase Firestore collection "notification_subscriptions"
 
 -- ============================================================
 -- 1. Create notification_subscriptions table

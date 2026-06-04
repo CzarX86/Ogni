@@ -28,7 +28,7 @@ from tenacity import (
 
 from fastapi import HTTPException, status
 
-logger = logging.getLogger("psicosecretary")
+logger = logging.getLogger("ogni")
 
 ASAAS_PRODUCTION_URL = "https://api.asaas.com/v3"
 ASAAS_SANDBOX_URL = "https://api-sandbox.asaas.com/v3"

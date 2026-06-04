@@ -1,10 +1,10 @@
-# Project Summary — PsicoSecretary (Ogni)
+# Project Summary — Ogni
 
 ## 🎯 Project Overview
 
-**PsicoSecretary** (codename: **Ogni**) is a multi-tenant SaaS platform for psychotherapy practice management. It covers the complete therapeutic lifecycle: **Before → During (future) → After** consultation, with integrated AI assistance (RorschAI), financial management, and patient engagement tools.
+**Ogni** is a multi-tenant SaaS platform for psychotherapy practice management. It covers the complete therapeutic lifecycle: **Before → During (future) → After** consultation, with integrated AI assistance (RorschAI), financial management, and patient engagement tools.
 
-**Repository**: `/Users/juliocezar/Dev/personal/PsicoSecretary`
+**Repository**: `/Users/juliocezar/Dev/Ogni`
 
 ---
 
@@ -54,7 +54,7 @@
 ## 📁 Project Structure
 
 ```
-PsicoSecretary/
+Ogni/
 ├── backend/
 │   ├── app/
 │   │   ├── api/              # REST endpoints (20+ routers)

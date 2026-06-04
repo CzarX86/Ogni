@@ -129,7 +129,7 @@ async def _verify_captcha_if_enabled(token: Optional[str], ip: str) -> None:
 
 def _otp_message(code: str, ttl_minutes: int) -> str:
     return (
-        "PsicoSecretary - validacao de acesso\n\n"
+        "Ogni - validacao de acesso\n\n"
         f"Seu codigo: {code}\n"
         f"Validade: {ttl_minutes} minutos.\n\n"
         "Se voce nao solicitou este codigo, ignore esta mensagem."

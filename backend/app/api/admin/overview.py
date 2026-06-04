@@ -1,7 +1,6 @@
 """Admin Overview Dashboard Module
 
 Endpoints for admin overview, AI insights, and finance dashboard.
-Fully migrated from Firebase to supabase-py.
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import List, Optional, Dict, Any

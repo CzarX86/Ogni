@@ -1,4 +1,4 @@
-# Requirements: PsicoSecretary
+# Requirements: Ogni
 
 **Defined:** 2026-05-19
 **Core Value:** Uma psicóloga consegue gerenciar sua agenda, registrar presença de pacientes e cobrar corretamente (pacotes mensais ou consultas avulsas) com o mínimo de trabalho manual.

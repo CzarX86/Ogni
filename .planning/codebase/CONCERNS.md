@@ -54,7 +54,7 @@
 
 - **Issue:** `backend/app/services/mock_payments.py` defines a default HMAC signing key as a constant in source code:
   ```python
-  DEFAULT_MOCK_SIGNING_KEY = "psicosecretary_mock_payments_local_only_change_me"
+  DEFAULT_MOCK_SIGNING_KEY = "ogni_mock_payments_local_only_change_me"
   ```
   The `_get_signing_key()` function falls back to this default if `MOCK_PAYMENT_SIGNING_KEY` env var is empty. While there is a runtime check that raises if the key is not configured in production, the fallback path makes it possible to accidentally run with this known key.
 - **Files:** `backend/app/services/mock_payments.py` (lines 23, 97-103)

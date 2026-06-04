@@ -5,7 +5,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: psicosecretary-backend
+    container_name: ogni-backend
     restart: always
     ports:
       - "${PORT:-8080}:8080"
@@ -19,8 +19,8 @@ services:
       - PYTHONDONTWRITEBYTECODE=1
       - PYTHONUNBUFFERED=1
     networks:
-      - psicosecretary-network
+      - ogni-network
 
 networks:
-  psicosecretary-network:
+  ogni-network:
     driver: bridge

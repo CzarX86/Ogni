@@ -185,7 +185,7 @@ supabase gen types typescript --local > frontend/src/types/supabase.ts
 ### Recommended Project Structure
 
 ```
-/psicosecretary/
+/ogni/
   supabase/                          # NEW - Supabase directory
     config.toml                      # Supabase configuration
     migrations/                      # Version-controlled SQL migrations

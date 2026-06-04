@@ -118,7 +118,7 @@ router.push('/agenda')
 
 ### Nada iniciado. Escopo definido em:
 
-`/Users/juliocezar/Dev/PsicoSecretary-/.planning/todos/pending/create-whatsapp-webhook-live-feed.md`
+`/Users/juliocezar/Dev/Ogni-/.planning/todos/pending/create-whatsapp-webhook-live-feed.md`
 
 **Resumo do escopo:**
 - Backend: `GET /admin/whatsapp/webhook-events` no `admin.py` (owner-only)

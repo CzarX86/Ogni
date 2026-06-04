@@ -6,7 +6,7 @@
 
 **Backend (Python):**
 - **Files:** snake_case -- `app/main.py`, `app/services/firebase.py`, `app/models/schemas.py`, `tests/test_usage_tracker.py`
-- **Classes:** PascalCase -- `FirebaseService`, `Appointment`, `Patient`, `PsicoSecretaryError`, `CalendarLinksTest`
+- **Classes:** PascalCase -- `FirebaseService`, `Appointment`, `Patient`, `OgniError`, `CalendarLinksTest`
 - **Functions/Methods:** snake_case -- `create_appointment`, `firebase_service.list`, `get_current_user`, `resolve_model_for_task`
 - **Private helpers:** `_` prefix -- `_get_owned_patient()`, `_hash_text()`, `_create_in_transaction()`, `_compute_text_diff_stats()`
 - **Constants:** UPPER_SNAKE_CASE
@@ -157,7 +157,7 @@ export const isAuthLoading = ref(true)
 
 **Backend -- Custom exception hierarchy in `backend/app/errors/__init__.py`:**
 ```python
-class PsicoSecretaryError(Exception):
+class OgniError(Exception):
     def __init__(self, message: str, code: str, status_code: int = 500,
                  context: Optional[Dict[str, Any]] = None):
         self.message = message

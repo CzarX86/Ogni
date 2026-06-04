@@ -79,7 +79,7 @@ completed: 2026-05-28
 - **Template:** queries active template for `event_type="confirmacao"`
 - **Placeholders:** uses `build_message_context()` + `substitute_placeholders()` from placeholder_engine
 - **Enqueue:** upserts into `whatsapp_outbox` with idempotency_key `confirmacao_{appointment_id}_{psychologist_id}`
-- **Logger:** uses `logging.getLogger("psicosecretary")` — logs each step (disabled toggles, missing template/phone, enqueue success)
+- **Logger:** uses `logging.getLogger("ogni")` — logs each step (disabled toggles, missing template/phone, enqueue success)
 - **Safe by design:** no `Depends()` used — function is internal, not an endpoint; uses `get_supabase_client()` concept but receives supabase as parameter
 
 ### Task 2: Reminder Scheduler Job (main.py)

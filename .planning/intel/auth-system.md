@@ -42,7 +42,7 @@ querying the database `psychologists.role` column (which does not exist).
 
 - **File:** `backend/app/services/auth.py`, function `_resolve_user_role()` (lines 288-300)
 - **Resolution order:**
-  1. Bootstrap owner emails (hardcoded defaults + `OWNER_EMAILS_CSV` env var). Defaults: `["julio.cezar777@gmail.com", "admin@psicosecretary.com"]` (lines 15-20)
+  1. Bootstrap owner emails (hardcoded defaults + `OWNER_EMAILS_CSV` env var). Defaults: `["julio.cezar777@gmail.com", "admin@ogni.com"]` (lines 15-20)
   2. JWT `app_metadata.role` claim (line 300)
   3. Fallback: `"psychologist"` (line 300)
 - **NOTE:** The function does NOT query `psychologists.role` from the database. Role resolution is entirely stateless from bootstrap emails + JWT claims
@@ -74,7 +74,7 @@ querying the database `psychologists.role` column (which does not exist).
 - **File:** `backend/app/services/auth.py`, lines 15-20
 - **Hardcoded defaults:**
   ```python
-  _DEFAULT_OWNER_EMAILS = ["julio.cezar777@gmail.com", "admin@psicosecretary.com"]
+  _DEFAULT_OWNER_EMAILS = ["julio.cezar777@gmail.com", "admin@ogni.com"]
   ```
 - **Override:** `OWNER_EMAILS_CSV` env var (comma-separated, trimmed, lowercased)
 - These emails bypass all role checks and grant `"owner"` access regardless of JWT claims

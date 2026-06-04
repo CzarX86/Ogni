@@ -1,7 +1,7 @@
 ---
 phase: 2-mvp-core-agenda-cobranca
 fixed_at: 2026-05-29T16:00:00Z
-review_path: /Users/juliocezar/Dev/PsicoSecretary-/.planning/phases/2-mvp-core-agenda-cobranca/02-REVIEW.md
+review_path: /Users/juliocezar/Dev/Ogni-/.planning/phases/2-mvp-core-agenda-cobranca/02-REVIEW.md
 iteration: 1
 findings_in_scope: 10
 fixed: 10
@@ -12,7 +12,7 @@ status: all_fixed
 # Phase 2: Code Review Fix Report
 
 **Fixed at:** 2026-05-29T16:00:00Z
-**Source review:** /Users/juliocezar/Dev/PsicoSecretary-/.planning/phases/2-mvp-core-agenda-cobranca/02-REVIEW.md
+**Source review:** /Users/juliocezar/Dev/Ogni-/.planning/phases/2-mvp-core-agenda-cobranca/02-REVIEW.md
 **Iteration:** 1
 
 **Summary:**
@@ -50,7 +50,7 @@ status: all_fixed
 
 **File modified:** `backend/app/api/finance.py`
 **Commit:** 89dab6db
-**Applied fix:** Replaced `.single().execute()` with `.execute()` (`.single()` raises on not-found, making the `if appt_result.data` guard unreachable). Changed `except Exception: pass` to `except Exception as exc: logger.error(...)` to properly log failures. Added `import logging` and `logger = logging.getLogger("psicosecretary")`.
+**Applied fix:** Replaced `.single().execute()` with `.execute()` (`.single()` raises on not-found, making the `if appt_result.data` guard unreachable). Changed `except Exception: pass` to `except Exception as exc: logger.error(...)` to properly log failures. Added `import logging` and `logger = logging.getLogger("ogni")`.
 
 ### WR-04: Duplicate route definition -- PATCH /appointments/{appointment_id}/status
 

@@ -108,7 +108,7 @@
 ## CI/CD & Deployment
 
 **Hosting:**
-- **Frontend:** Firebase Hosting (`https://psicosecretary.web.app`)
+- **Frontend:** Firebase Hosting (`https://ogni.web.app`)
   - Build: `pnpm build` via Vite
   - Deploy: manual (Firebase CLI)
 

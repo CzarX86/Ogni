@@ -1611,7 +1611,7 @@ watch(isLoading, (loading) => {
           <CardHeader>
             <CardTitle class="text-xl">Operação Contábil (Claims + Assignment)</CardTitle>
             <CardDescription>
-              Defina o vínculo oficial contador-psicólogo por tenant ID e aplique claims automaticamente no Firebase.
+              Defina o vínculo oficial contador-psicólogo por tenant ID e aplique claims automaticamente.
             </CardDescription>
           </CardHeader>
           <CardContent class="space-y-5">

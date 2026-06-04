@@ -7,7 +7,7 @@ Sandbox independente para testar uma versao da Orb em Three.js sem mexer no fron
 1. Entre na pasta:
 
 ```bash
-cd /Users/juliocezar/Dev/personal/PsicoSecretary$/sandbox/orb-threejs
+cd /Users/juliocezar/Dev/personal/Ogni$/sandbox/orb-threejs
 ```
 
 2. Suba um servidor estatico simples:

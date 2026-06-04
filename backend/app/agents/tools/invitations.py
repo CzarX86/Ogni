@@ -46,7 +46,7 @@ class InvitationTools:
 
             # 3. Send WhatsApp
             # In production this should come from an environment variable or config
-            public_app_url = os.getenv("PUBLIC_APP_URL", "https://psicosecretary.web.app")
+            public_app_url = os.getenv("PUBLIC_APP_URL", "https://ogni.web.app")
             link = f"{public_app_url.rstrip('/')}/register/{token}"
             message = (
                 f"Olá {name}! 👋\n\n"

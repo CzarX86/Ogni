@@ -5,7 +5,7 @@
 ## Directory Layout
 
 ```
-PsicoSecretary-/
+Ogni-/
 ├── backend/                 # Python FastAPI backend (Supabase + Agno AI)
 │   ├── app/
 │   │   ├── main.py                   # FastAPI app factory, CORS, router includes, APScheduler

@@ -131,7 +131,7 @@ async def calculate_charge_for_appointment(
             "payment_confirmed": True,
         }).eq("id", appointment_id).eq("psychologist_id", psychologist_id).execute()
 
-        # UPSERT patient_balances: check if exists, then insert or update
+        # UPDATE patient_balances (record initialized at patient creation)
         balance_result = (
             supabase.table("patient_balances")
             .select("*")
@@ -141,14 +141,13 @@ async def calculate_charge_for_appointment(
         )
 
         if balance_result.data:
-            # Update existing balance
             existing_balance = float(balance_result.data[0].get("balance", 0) or 0)
             new_balance = existing_balance + charge_amount
             supabase.table("patient_balances").update({
                 "balance": new_balance,
             }).eq("id", balance_result.data[0]["id"]).execute()
         else:
-            # Insert new balance record
+            # Fallback: balance record missing (legacy patients created before hardening)
             supabase.table("patient_balances").insert({
                 "psychologist_id": psychologist_id,
                 "patient_id": patient_id,

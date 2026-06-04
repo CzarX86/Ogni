@@ -1,6 +1,6 @@
 # Motor de Inteligência Artificial (RorschAI) — Especificações
 
-Este documento detalha o funcionamento técnico e os requisitos de especialização dos agentes de IA da plataforma PsicoSecretary.
+Este documento detalha o funcionamento técnico e os requisitos de especialização dos agentes de IA da plataforma Ogni.
 
 ## 1. Visão Geral
 

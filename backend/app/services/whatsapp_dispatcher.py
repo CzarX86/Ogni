@@ -11,7 +11,7 @@ from app.services.rate_limiter import enforce_rate_limit, RateLimitExceeded
 from app.services.supabase import get_supabase_client
 from app.services.whatsapp_service import whatsapp_service
 
-logger = logging.getLogger("psicosecretary")
+logger = logging.getLogger("ogni")
 
 
 def _utc_now() -> datetime:

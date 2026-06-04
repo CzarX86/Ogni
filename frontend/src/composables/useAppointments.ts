@@ -24,6 +24,12 @@ export const STATUS_LABELS: Record<Appointment['status'], string> = {
   cancelado: 'Cancelada',
 }
 
+// Shared reactive refresh trigger across components
+export const appointmentsVersion = ref(0)
+export function triggerAppointmentsRefresh() {
+  appointmentsVersion.value++
+}
+
 export function useAppointments() {
   const appointments = ref<Appointment[]>([])
   const isLoading = ref(false)

@@ -1,6 +1,4 @@
 """Admin Billing Matrix Management Module
-
-Fully migrated from Firebase to supabase-py.
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import List, Optional, Dict, Any

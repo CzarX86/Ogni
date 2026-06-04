@@ -23,7 +23,7 @@ const form = ref({
   monthly_capacity: undefined as number | undefined,
   services_csv: 'Fechamento mensal, Livro caixa, Imposto de renda, Emissão de guias',
   notes: '',
-  referral_source: 'convite_admin_psicosecretary',
+  referral_source: 'convite_admin_ogni',
 })
 
 const serviceItems = computed(() =>
@@ -106,7 +106,7 @@ const submitLead = async () => {
             </div>
             <div class="flex gap-3">
               <ShieldCheck class="w-4 h-4 mt-0.5 text-emerald-600" />
-              <p>Vínculo por tenant feito pelo admin com claims automáticas no Firebase Auth.</p>
+              <p>Vínculo por tenant feito pelo admin com claims automáticas no sistema.</p>
             </div>
           </CardContent>
         </Card>

@@ -2,7 +2,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Depends, Query
 from app.services.supabase import get_supabase_client
 
-logger = logging.getLogger("psicosecretary")
+logger = logging.getLogger("ogni")
 from app.services.auth import get_psychologist_id
 from app.services.clinical_ai import get_clinical_ai_service
 from app.services.evolution_ai import get_evolution_ai_service

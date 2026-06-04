@@ -1,4 +1,4 @@
-# Roadmap — PsicoSecretary
+# Roadmap — Ogni
 
 ## Fase 1: Fundação Supabase + Auth + Inventário
 **Objetivo:** Setup do Supabase local, inventário de collections Firestore, modelagem PostgreSQL,

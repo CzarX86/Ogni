@@ -1,6 +1,6 @@
 # Antigravity Rules: "Soft Modern" Design System
 
-When building or modifying UI components in this project, **always** adhere to the "Soft Modern" aesthetic documented in [DESIGN_SYSTEM.md](file:///Users/juliocezar/Dev/personal/PsicoSecretary$/DESIGN_SYSTEM.md).
+When building or modifying UI components in this project, **always** adhere to the "Soft Modern" aesthetic documented in [DESIGN_SYSTEM.md](file:///Users/juliocezar/Dev/personal/Ogni$/DESIGN_SYSTEM.md).
 
 ## 🚀 AI Constraints & Priorities
 
@@ -17,4 +17,4 @@ When building or modifying UI components in this project, **always** adhere to t
 - **Text**: `#1C1C1E` (Slate 900)
 - **Glass**: Backdrop-blur 12px, 70% opacity.
 
-_Reference the root [DESIGN_SYSTEM.md](file:///Users/juliocezar/Dev/personal/PsicoSecretary$/DESIGN_SYSTEM.md) for full layout and geometry specifications._
+_Reference the root [DESIGN_SYSTEM.md](file:///Users/juliocezar/Dev/personal/Ogni$/DESIGN_SYSTEM.md) for full layout and geometry specifications._

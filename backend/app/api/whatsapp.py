@@ -23,7 +23,7 @@ the psychologist's settings for UI consumption.
 """
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
-logger = logging.getLogger("psicosecretary")
+logger = logging.getLogger("ogni")
 
 # ---------------------------------------------------------------------------
 # Validation constants

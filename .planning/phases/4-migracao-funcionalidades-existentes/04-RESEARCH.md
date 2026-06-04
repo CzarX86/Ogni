@@ -549,7 +549,7 @@ def generate_embedding(text: str) -> List[float]:
 ## Sources
 
 ### Primary (HIGH confidence)
-- Codebase files at `/Users/juliocezar/Dev/PsicoSecretary-/backend/app/` — full FirebaseService usage audit via grep
+- Codebase files at `/Users/juliocezar/Dev/Ogni-/backend/app/` — full FirebaseService usage audit via grep
 - Supabase migration files at `supabase/migrations/00001-00011` — existing schema verified
 - `CONTEXT.md` (Phase 4) — D-01 through D-04 decisions
 - `patients.py` — proven supabase-py CRUD pattern (verified in codebase)

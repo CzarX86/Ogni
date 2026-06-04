@@ -2,9 +2,6 @@
 -- AI-03: ai_safety_events, ai_alert_queue for crisis detection
 -- Feedback: chat_feedback, ai_review_queue for AI feedback curation
 -- Agent support: clinical_knowledge for knowledge base, tenant_preferences for agent memory
--- Migrated from Firebase Firestore collections:
---   ai_safety_events, ai_alert_queue, chat_feedback, ai_review_queue,
---   clinical_knowledge_docs / clinical_docs, tenant_preferences
 
 -- ============================================================
 -- 1. Create ai_safety_events table (AI-03 crisis detection)

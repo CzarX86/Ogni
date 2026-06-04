@@ -1,4 +1,4 @@
-# Research Summary: PsicoSecretary Supabase Migration
+# Research Summary: Ogni Supabase Migration
 
 **Date:** 2026-05-19
 **Synthesized from:** STACK.md, FEATURES.md, ARCHITECTURE.md, PITFALLS.md

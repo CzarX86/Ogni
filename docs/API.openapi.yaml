@@ -1,10 +1,10 @@
 openapi: 3.0.3
 info:
-  title: PsicoSecretary API
-  description: API for the PsicoSecretary SaaS platform.
+  title: Ogni API
+  description: API for the Ogni SaaS platform.
   version: 1.0.0
 servers:
-  - url: https://api.psicosecretary.com/v1
+  - url: https://api.ogni.com/v1
 tags:
   - name: Agenda
   - name: Financeiro
